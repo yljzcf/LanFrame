@@ -295,6 +295,20 @@ func (ps *Peers) knownAddr(addr string) bool {
 	return false
 }
 
+// appPortAt：这个 IP 的电脑上开着审片程序（最近发现过）的话，返回程序的端口，否则返回 0。
+func (ps *Peers) appPortAt(ip string) int {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	for _, p := range ps.byID {
+		host, port, err := net.SplitHostPort(p.Addr)
+		if err == nil && host == ip && time.Since(time.UnixMilli(p.LastSeen)) < onlineTimeout {
+			n, _ := strconv.Atoi(port)
+			return n
+		}
+	}
+	return 0
+}
+
 // lanInterfaces 是能在局域网里组播的网卡。排除回环、点对点网卡（VPN 和代理软件的虚拟网卡）
 // 和没有内网地址的网卡，否则开着代理时广播可能只发进了虚拟网卡。
 func lanInterfaces() []net.Interface {

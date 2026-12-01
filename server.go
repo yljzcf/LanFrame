@@ -292,12 +292,28 @@ func (a *App) index(w http.ResponseWriter, r *http.Request) {
 		w.Write(data)
 		return
 	}
-	// 同事用浏览器打开这台电脑的地址时，看到的是下载和加入引导
+	// 同事用浏览器打开这台电脑的地址时（包括点分享链接），看到的是下载和加入引导。
+	// 分享链接由网页转到对方自己电脑上的程序打开，AppPort 是那个程序的端口，不知道对方开着程序时是 0。
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	guideTmpl.Execute(w, map[string]any{
-		"Name":  a.config().Nickname,
-		"Files": a.downloadFiles(),
+		"Name":    a.config().Nickname,
+		"Files":   a.downloadFiles(),
+		"AppPort": a.visitorAppPort(r),
+		"Port":    a.port,
 	})
+}
+
+// visitorAppPort：用浏览器打开这台电脑地址的人，他的电脑上开着审片程序的话，返回程序的端口，否则返回 0。
+// 自己用局域网地址打开自己时，来源地址也是本机的局域网地址。
+func (a *App) visitorAppPort(r *http.Request) int {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return 0
+	}
+	if slices.Contains(a.lanAddrs(), host) {
+		return a.port
+	}
+	return a.peers.appPortAt(host)
 }
 
 // ---- 本机接口 ----

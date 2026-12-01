@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"lanreview/internal/store"
@@ -83,4 +84,35 @@ func mustIdentity(t *testing.T) *store.Identity {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// 同事点分享链接时看到的引导页：来源电脑上开着审片程序的话，页面带上那个程序的端口，网页直接跳过去。
+func TestGuideAppPort(t *testing.T) {
+	a, err := newApp(t.TempDir(), 28380)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.peers.seen("peer-b", "测试B", "192.168.1.20:28381")
+	h := a.routes()
+	get := func(remote string) string {
+		r := httptest.NewRequest(http.MethodGet, "http://192.168.1.10:28380/", nil)
+		r.RemoteAddr = remote
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("%s 打开引导页返回 %d", remote, w.Code)
+		}
+		return w.Body.String()
+	}
+	if body := get("192.168.1.20:50000"); !strings.Contains(body, "var appPort =  28381 ;") {
+		t.Errorf("开着程序的同事打开时，页面里应该是他程序的端口：\n%s", body)
+	}
+	if body := get("192.168.1.30:50000"); !strings.Contains(body, "var appPort =  0 ;") {
+		t.Errorf("没发现过程序的电脑打开时，端口应该是 0：\n%s", body)
+	}
+	if addrs := a.lanAddrs(); len(addrs) > 0 {
+		if body := get(addrs[0] + ":50000"); !strings.Contains(body, "var appPort =  28380 ;") {
+			t.Errorf("用局域网地址打开自己时，应该跳回本机程序：\n%s", body)
+		}
+	}
 }

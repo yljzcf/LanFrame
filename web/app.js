@@ -1470,15 +1470,19 @@ function renderPeopleList() {
 $('#btn-people').onclick = () => S?.configured && openPeople();
 
 // ---------- 分享视频链接 ----------
-// 链接指向对方自己电脑上的程序（localhost），打开后直接跳到这个视频的这个版本。
+// 链接用这台电脑的局域网地址，同事点开后由这台电脑的引导页转到他自己电脑上的程序，
+// 直接跳到这个视频的这个版本；他还没装程序的话，引导页上能下载。
 
 async function shareVideo() {
   if (!cur) return;
-  const link = `http://localhost:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner })}`;
-  const what = versionedName(cur);
   const addr = (S.addrs || [])[0];
-  const text = `${S.me.name} 分享了视频「${what}」：\n${link}\n`
-    + (addr ? `（需要先打开局域网审片程序。还没装的话，用浏览器打开 http://${addr}:${S.port} 下载）` : '（需要先打开局域网审片程序）');
+  if (!addr) {
+    alert('这台电脑没连上局域网，同事打不开分享链接。');
+    return;
+  }
+  const link = `http://${addr}:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner })}`;
+  const what = versionedName(cur);
+  const text = `${S.me.name} 分享了视频「${what}」：\n${link}\n（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）`;
   try {
     await navigator.clipboard.writeText(text);
     toast('链接已复制，可以直接粘贴到飞书、微信');

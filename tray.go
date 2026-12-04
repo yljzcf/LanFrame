@@ -17,7 +17,7 @@ func (a *App) runTray(url string) {
 		mStatus := systray.AddMenuItem("", "")
 		mStatus.Disable()
 		mOpen := systray.AddMenuItem("打开界面", "在浏览器里打开审片界面")
-		mInbox := systray.AddMenuItem("", "看看谁批注了你的视频、@ 了你、回复了你")
+		mInbox := systray.AddMenuItem("", "看看谁批注了你分享的文件、@ 了你、回复了你")
 		mInbox.Hide()
 		mUpdate := systray.AddMenuItem("", "换上已经下载好的新版本，程序会重启几秒钟")
 		mUpdate.Hide()

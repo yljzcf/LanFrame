@@ -25,7 +25,7 @@ func TestBackupsSaveAndRefresh(t *testing.T) {
 	if e.Title != "EP03" || e.Origin != "A" || e.OriginName != "小A（改名）" || e.Version != 2 || len(e.Holders) != 0 || e.Dir != "" {
 		t.Fatalf("备份的列表项应该照原主人最新的名称和版本：%+v", e)
 	}
-	if !IsVideoName("x.MOV") || IsVideoName("x.mxf") {
-		t.Error("IsVideoName 不对")
+	if !IsMediaName("x.MOV") || !IsMediaName("x.JPG") || !IsMediaName("x.wav") || IsMediaName("x.mxf") || IsMediaName("x.psd") {
+		t.Error("IsMediaName 不对")
 	}
 }

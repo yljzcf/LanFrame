@@ -11,7 +11,9 @@ async function api(path, opts = {}) {
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 
-const video = $('#video');
+const video = $('#video');   // 视频；音频也用它播放
+const still = $('#still');   // 图片
+const waveCv = $('#wave');   // 音频的波形
 const overlay = $('#overlay');
 const octx = overlay.getContext('2d');
 
@@ -28,11 +30,34 @@ let modalKind = null;
 
 // ---------- 小工具 ----------
 
-const fps = () => (cur && cur.fps > 0 ? cur.fps : 25);
-const totalFrames = () => (cur?.frames || Math.round((video.duration || 0) * fps()));
+// 能审的文件按扩展名分成三类，和程序里的 media.KindOf 一样
+const KIND_EXTS = {
+  video: ['mp4', 'm4v', 'mov'],
+  image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'],
+  audio: ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus'],
+};
+const kindOf = (name) => {
+  const ext = (String(name).match(/\.([^.]+)$/)?.[1] || '').toLowerCase();
+  return Object.keys(KIND_EXTS).find((k) => KIND_EXTS[k].includes(ext)) || 'video';
+};
+const kindOfV = (v) => v?.kind || kindOf(v?.name || '');
+const NOUN = { video: '视频', image: '图片', audio: '音频' };
+const KIND_ICON = { video: 'film', image: 'image', audio: 'music' };
+const noun = (v = cur) => NOUN[kindOfV(v)];
+
+// 帧：视频按帧率；音频没有帧，按 1/100 秒算（批注的 frame 存的是百分之一秒）；图片没有时间，帧号一直是 0
+const AUDIO_FPS = 100;
+const fps = () => (cur?.kind === 'audio' ? AUDIO_FPS : cur?.kind === 'image' ? 1 : cur && cur.fps > 0 ? cur.fps : 25);
+const totalFrames = () => (cur?.kind === 'image' ? 0 : cur?.frames || Math.round((video.duration || 0) * fps()));
 const pad2 = (n) => String(n).padStart(2, '0');
-function tc(f) {
-  const r = Math.round(fps());
+// 时间码：视频是 时:分:秒:帧；音频是 时:分:秒.百分之一秒；图片没有
+function tc(f, kind = cur?.kind, rate = fps()) {
+  if (kind === 'image') return '';
+  if (kind === 'audio') {
+    const s = Math.floor(f / AUDIO_FPS);
+    return `${[Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(pad2).join(':')}.${pad2(f % AUDIO_FPS)}`;
+  }
+  const r = Math.round(rate);
   const s = Math.floor(f / r);
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60, f % r].map(pad2).join(':');
 }
@@ -172,14 +197,14 @@ function videoRow(v, ownerId, sub) {
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
   return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${v.fp}">
-    <span class="name-col"><span class="name" title="本地文件：${esc(path)}${esc(holders)}">${esc(versionedName(v))}</span>
+    <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
       ${v.backup ? `<span class="sub-note" title="原主人那边已经没有这个文件，这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
     ${n ? `<span class="badge" title="批注数">${n}</span>` : ''}</div>
     ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
-      ${btn('share', '分享', 'data-vtool="share" title="分享视频：复制一个直接打开这个视频的链接"')}
-      ${btn('export', '导出', 'data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个带截图的网页表格"')}</div>` : ''}`;
+      ${btn('share', '分享', `data-vtool="share" title="分享${noun(v)}：复制一个直接打开这个${noun(v)}的链接"`)}
+      ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
 }
 
 // backupButton 是同事的视频下面的"备份"：拿一份存到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
@@ -188,11 +213,11 @@ function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
   if (v.local) return `<button disabled title="已经备份在你共享文件夹的“备份”里">${ico('check')}<span>备份</span></button>`;
   if ((S.downloads || []).some((d) => d.fp === v.fp && dlActive(d))) return `<button disabled title="正在备份，点左上角“下载”能看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
-  return btn('backup', '备份', 'data-vtool="backup" title="备份视频：拿一份原片存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"');
+  return btn('backup', '备份', `data-vtool="backup" title="备份${noun(v)}：拿一份原文件存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"`);
 }
 
 function renderVideos() {
-  const groups = [{ id: S.me.id, name: '我的视频', online: true, videos: S.mine || [], mine: true }];
+  const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
   for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], keyMismatch: p.keyMismatch, files: p.files });
   const backing = (S.downloads || []).filter((d) => d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
   const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing]);
@@ -201,10 +226,10 @@ function renderVideos() {
   let html = groups.map((g) => {
     let items = groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0)).join('')).join('');
     if (!items) {
-      const why = g.mine ? '"分享"里还没有视频' : g.keyMismatch ? '团队口令和你的不一样，看不到对方的视频' : '没有分享视频';
+      const why = g.mine ? '"分享"里还没有视频、图片或音频' : g.keyMismatch ? '团队口令和你的不一样，看不到对方分享的东西' : '没有分享视频、图片或音频';
       items = `<div class="empty-group">${why}</div>`;
     }
-    const files = g.mine ? btn('folder', '文件', 'class="mini files-btn" data-open-share title="打开共享文件夹里的“分享”，要给同事看的视频和文件放在这里"')
+    const files = g.mine ? btn('folder', '文件', 'class="mini files-btn" data-open-share title="打开共享文件夹里的“分享”，要给同事看的视频、图片、音频和其他文件放在这里"')
       : g.online && g.files && !g.keyMismatch
         ? btn('folder', '文件', `class="mini files-btn" data-files="${esc(g.id)}" title="浏览和下载 ${esc(g.name)} 共享文件夹里的文件"`) : '';
     return `<div class="group-head"><span class="dot ${g.online ? 'on' : ''}"></span>${esc(g.name)}${!g.mine && !g.online ? '（离线）' : ''}${files}</div>${items}`;
@@ -245,33 +270,24 @@ function selectVideo(ownerId, fp, ref) {
     ownerName = personName(ownerId, ref.ownerName);
   }
   if (!v) return false;
-  cur = { ...v, owner: ownerId, ownerName };
+  cur = { ...v, kind: kindOfV(v), owner: ownerId, ownerName };
   focused = null;
   frame = 0;
   annVersion = null;
   anns = { items: [], deleted: [] };
   $('#empty-hint').hidden = true;
   $('#player').hidden = false;
+  applyKind();
   renderTitle();
-  const meta = [];
-  if (v.width) meta.push(`${v.width}×${v.height}`);
-  if (v.fps) meta.push(`${Math.round(v.fps * 100) / 100} fps`);
-  if (v.codec) meta.push(v.codec);
-  let warn = '';
-  if (!v.fps) warn = '读不到帧率，按 25fps 计算';
-  else if (v.vfr) warn = '可变帧率素材，帧号可能不准';
-  $('#video-meta').textContent = meta.join(' · ') + (warn ? ` · ${warn}` : '');
-  $('#video-meta').classList.toggle('warn', !!warn);
+  renderMeta();
   if (v.placeholder) {
     videoOffline = true;
-    video.removeAttribute('src');
-    video.load();
-    showMsg(`视频所在的电脑不在线，只能看批注和截图。${ownerName || '对方'}上线后会自动加载。`);
+    clearMedia();
+    showMsg(`${noun()}所在的电脑不在线，只能看批注${cur.kind === 'audio' ? '' : '和截图'}。${ownerName || '对方'}上线后会自动加载。`);
   } else if (v.missing) {
     videoOffline = false;
-    video.removeAttribute('src');
-    video.load();
-    showMsg(`这个版本的文件已经不在${ownerName}的电脑上了，只能查看批注和截图。`);
+    clearMedia();
+    showMsg(`这个版本的文件已经不在${ownerName}的电脑上了，只能查看批注${cur.kind === 'audio' ? '' : '和截图'}。`);
   } else {
     reloadVideo();
   }
@@ -284,10 +300,57 @@ function selectVideo(ownerId, fp, ref) {
   return true;
 }
 
+// reloadVideo 打开当前文件：视频、音频交给 <video>，图片交给 <img>
 function reloadVideo() {
   videoOffline = false;
   showMsg('');
-  video.src = `/api/stream/${cur.fp}?owner=${encodeURIComponent(cur.owner)}`;
+  const src = `/api/stream/${cur.fp}?owner=${encodeURIComponent(cur.owner)}`;
+  if (cur.kind === 'image') {
+    clearMedia();
+    still.dataset.fp = cur.fp;
+    still.src = src;
+  } else {
+    still.removeAttribute('src');
+    video.src = src;
+  }
+}
+
+function clearMedia() {
+  video.removeAttribute('src');
+  video.load();
+  still.removeAttribute('src');
+  delete still.dataset.fp;
+}
+
+// applyKind 按当前文件的类型切换播放区（见 style.css 里的 #player[data-kind]）和按钮说明
+function applyKind() {
+  $('#player').dataset.kind = cur.kind;
+  wave = null;
+  $('#btn-annotate').title = cur.kind === 'image' ? '在图上标注（快捷键 C）' : cur.kind === 'audio' ? '批注这个时间点（快捷键 C）' : '批注这一帧（快捷键 C）';
+  $('#btn-play').title = cur.kind === 'audio' ? '播放 / 暂停（空格）；← → 前后 1 秒，按住 Shift 一次 10 秒' : '播放 / 暂停（空格）；← → 逐帧，按住 Shift 一次 10 帧';
+}
+
+// renderMeta 是控制栏中间灰字：视频的分辨率、帧率、编码；图片的尺寸；音频的格式。图片尺寸和音频时长要等浏览器读出来
+function renderMeta() {
+  if (!cur) return;
+  const v = cur;
+  const meta = [];
+  let warn = '';
+  const fmt = extOf(v.name).slice(1).toUpperCase();
+  if (v.kind === 'image') {
+    if (still.naturalWidth && still.dataset.fp === v.fp) meta.push(`${still.naturalWidth}×${still.naturalHeight}`);
+    meta.push(fmt);
+  } else if (v.kind === 'audio') {
+    meta.push(fmt);
+  } else {
+    if (v.width) meta.push(`${v.width}×${v.height}`);
+    if (v.fps) meta.push(`${Math.round(v.fps * 100) / 100} fps`);
+    if (v.codec) meta.push(v.codec);
+    if (!v.fps) warn = '读不到帧率，按 25fps 计算';
+    else if (v.vfr) warn = '可变帧率素材，帧号可能不准';
+  }
+  $('#video-meta').textContent = meta.join(' · ') + (warn ? ` · ${warn}` : '');
+  $('#video-meta').classList.toggle('warn', !!warn);
 }
 
 // 标题：先是带版本号的名称，后面灰字是本地文件名
@@ -295,7 +358,7 @@ function reloadVideo() {
 function renderTitle() {
   const mine = cur.owner === S.me.id;
   const title = `<span class="vname" title="${esc(versionedName(cur))}">${esc(versionedName(cur))}</span>`
-    + (mine ? btn('rename', '改名', 'class="mini" data-ver="rename" title="修改视频名称"') + btn('layers', '版本', 'class="mini" data-ver="adjust" title="调整版本：归到别的视频下面，或者单独拆出来"') : '');
+    + (mine ? btn('rename', '改名', `class="mini" data-ver="rename" title="修改${noun()}名称"`) + btn('layers', '版本', `class="mini" data-ver="adjust" title="调整版本：归到别的${noun()}下面，或者单独拆出来"`) : '');
   const sub = [cur.name, `${personName(cur.owner, cur.ownerName)} 分享${cur.backup ? '（备份版）' : ''}`];
   if (cur.size) sub.push(fmtSize(cur.size));
   if (cur.holders?.length) sub.push(`备份在${cur.holders.join('、')}`);
@@ -356,13 +419,14 @@ $('#player').addEventListener('click', async (e) => {
 });
 
 function openAdjustVersion() {
-  const others = groupVersions(S.mine || []).filter((vs) => vs[0].group !== cur.group);
-  const options = (cur.versions > 1 ? '<option value="">单独作为一个视频</option>' : '')
+  // 视频、图片、音频之间不能互相归成版本
+  const others = groupVersions(S.mine || []).filter((vs) => vs[0].group !== cur.group && kindOfV(vs[0]) === cur.kind);
+  const options = (cur.versions > 1 ? `<option value="">单独作为一个${noun()}</option>` : '')
     + others.map((vs) => `<option value="${vs[0].group}">${esc(videoName(vs[0]))}（${vs[0].versions} 个版本）</option>`).join('');
   openModal('version', `
     <h2>调整版本</h2>
-    <p class="muted">把「${esc(cur.name)}」归到哪个视频下面，作为它的一个版本？版本号按文件修改时间排列，每个版本的批注各自独立。</p>
-    <div class="field">${options ? `<select id="vm-group">${options}</select>` : '<p>你没有其他视频可以归入。</p>'}</div>
+    <p class="muted">把「${esc(cur.name)}」归到哪个${noun()}下面，作为它的一个版本？版本号按文件修改时间排列，每个版本的批注各自独立。</p>
+    <div class="field">${options ? `<select id="vm-group">${options}</select>` : `<p>你没有其他${noun()}可以归入。</p>`}</div>
     <div class="modal-actions"><span class="error" id="vm-err"></span>${btn('x', '取消', 'id="vm-cancel"')}
       ${btn('check', '确定', `class="primary" id="vm-ok" ${options ? '' : 'disabled'}`)}</div>`);
   $('#vm-cancel').onclick = closeModal;
@@ -388,8 +452,8 @@ function openRename() {
   // 默认值：已有名称，否则用最新版本的文件名去掉扩展名和末尾的版本号
   const initial = cur.title || baseName(latest.name);
   openModal('rename', `
-    <h2>修改视频名称</h2>
-    <div class="field"><label>视频名称（同事看到的名字），例如 LAX43_EP03</label>
+    <h2>修改${noun()}名称</h2>
+    <div class="field"><label>${noun()}名称（同事看到的名字），例如 LAX43_EP03</label>
       <input type="text" id="rn-name" maxlength="100" value="${esc(initial)}"></div>
     <label class="row"><input type="checkbox" id="rn-files" checked> 同时把我电脑上的文件改名为"名称_v版本号"</label>
     <div id="rn-preview" class="muted" style="margin-top:8px"></div>
@@ -418,7 +482,7 @@ function openRename() {
       closeModal();
       lastListKey = '';
       await refresh();
-      if (r.failed?.length) alert(`视频名称已修改，但有文件没能改名：\n${r.failed.join('\n')}`);
+      if (r.failed?.length) alert(`${noun()}名称已修改，但有文件没能改名：\n${r.failed.join('\n')}`);
     } catch (e) {
       $('#rn-err').textContent = e.message;
     }
@@ -432,32 +496,49 @@ function showMsg(t) {
   $('#video-msg').textContent = t;
 }
 
-video.addEventListener('error', async () => {
-  if (!cur || !video.error) return;
+// 放不了、显示不了：先看是对方不在线，还是浏览器不支持这个格式
+async function onMediaError(src) {
+  if (!cur) return;
   const fp = cur.fp;
   let offline = false;
   try {
-    const r = await fetch(video.src, { headers: { Range: 'bytes=0-0' } });
+    const r = await fetch(src, { headers: { Range: 'bytes=0-0' } });
     offline = !r.ok;
   } catch { offline = true; }
   if (!cur || cur.fp !== fp) return;
   videoOffline = offline;
+  const cannot = {
+    video: `浏览器无法播放这个文件${cur.codec ? `（编码 ${cur.codec}）` : ''}。目前只支持浏览器能直接解码的格式，比如 H.264 编码的 MP4。`,
+    image: '浏览器无法显示这张图片，文件可能损坏了，或者扩展名和实际格式不一样。',
+    audio: '浏览器无法播放这个音频，文件可能损坏了，或者扩展名和实际格式不一样。',
+  };
   showMsg(offline
-    ? '视频所在的电脑不在线，暂时不能播放。对方上线后会自动恢复，批注和截图仍然可以查看。'
-    : `浏览器无法播放这个文件${cur.codec ? `（编码 ${cur.codec}）` : ''}。目前只支持浏览器能直接解码的格式，比如 H.264 编码的 MP4。`);
-});
+    ? `${noun()}所在的电脑不在线，暂时${cur.kind === 'image' ? '看不了' : '不能播放'}。对方上线后会自动恢复，批注${cur.kind === 'audio' ? '' : '和截图'}仍然可以查看。`
+    : cannot[cur.kind]);
+}
+video.addEventListener('error', () => { if (cur && cur.kind !== 'image' && video.error) onMediaError(video.src); });
+still.addEventListener('error', () => { if (cur && cur.kind === 'image' && still.dataset.fp === cur.fp && still.getAttribute('src')) onMediaError(still.src); });
+still.addEventListener('load', () => { layoutVideo(); renderMeta(); });
 
 // ---------- 画面尺寸 ----------
 
 function layoutVideo() {
   if (!cur) return;
   const area = $('#video-area');
-  const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : (cur.width && cur.height ? cur.width / cur.height : 16 / 9);
   let w = area.clientWidth;
-  let h = w / ratio;
-  if (h > area.clientHeight) {
-    h = area.clientHeight;
-    w = h * ratio;
+  let h;
+  if (cur.kind === 'audio') {
+    // 音频：波形占满宽度，高度不超过宽度的 3/10
+    h = Math.min(area.clientHeight, Math.max(120, w * 0.3));
+  } else {
+    let ratio = cur.width && cur.height ? cur.width / cur.height : 16 / 9;
+    if (cur.kind === 'image' && still.naturalWidth && still.dataset.fp === cur.fp) ratio = still.naturalWidth / still.naturalHeight;
+    else if (cur.kind === 'video' && video.videoWidth && video.videoHeight) ratio = video.videoWidth / video.videoHeight;
+    h = w / ratio;
+    if (h > area.clientHeight) {
+      h = area.clientHeight;
+      w = h * ratio;
+    }
   }
   const wrap = $('#video-wrap');
   wrap.style.width = `${w}px`;
@@ -465,6 +546,11 @@ function layoutVideo() {
   const dpr = window.devicePixelRatio || 1;
   overlay.width = Math.round(w * dpr);
   overlay.height = Math.round(h * dpr);
+  if (cur.kind === 'audio') {
+    waveCv.width = Math.round(w * dpr);
+    waveCv.height = Math.round(h * dpr);
+    drawWave();
+  }
   drawOverlay();
 }
 new ResizeObserver(layoutVideo).observe($('#video-area'));
@@ -481,9 +567,11 @@ function setFrame(f) {
 function onFrameChanged() {
   $('#tc').textContent = tc(frame);
   const total = totalFrames();
-  $('#frame-no').textContent = total ? `帧 ${frame} / ${total - 1}` : '';
+  // 音频这里写总时长
+  $('#frame-no').textContent = !total ? '' : cur?.kind === 'audio' ? `共 ${tc(total)}` : `帧 ${frame} / ${total - 1}`;
   $('#tl-progress').style.width = total ? `${Math.min(100, ((frame + 1) / total) * 100)}%` : '0';
   drawOverlay();
+  drawWave();
 }
 
 // requestVideoFrameCallback 能拿到真正显示出来的那一帧的时间
@@ -505,6 +593,7 @@ if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
 
 function seekFrame(f) {
   if (!cur) return;
+  if (cur.kind === 'image') { setFrame(0); return; }
   const total = totalFrames();
   f = Math.max(0, total ? Math.min(f, total - 1) : f);
   video.pause();
@@ -514,7 +603,7 @@ function seekFrame(f) {
 }
 
 function togglePlay() {
-  if (!cur || editor) return;
+  if (!cur || editor || cur.kind === 'image') return;
   if (video.paused) {
     focused = null;
     video.play().catch(() => {});
@@ -525,7 +614,27 @@ function togglePlay() {
 
 const frameAtTime = () => Math.floor(video.currentTime * fps() + 1e-4);
 
-video.addEventListener('play', () => { setBtn($('#btn-play'), 'pause', '暂停'); drawOverlay(); });
+video.addEventListener('play', () => { setBtn($('#btn-play'), 'pause', '暂停'); drawOverlay(); audioTick(); });
+
+// 音频没有画面帧，requestVideoFrameCallback 不会触发：播放时每次刷新屏幕读一次当前时间，波形上的播放位置跟着走
+let audioRAF = null;
+function audioTick() {
+  if (audioRAF !== null || cur?.kind !== 'audio') return;
+  const step = () => {
+    audioRAF = null;
+    if (cur?.kind !== 'audio') return;
+    setFrame(frameAtTime());
+    if (!video.paused) audioRAF = requestAnimationFrame(step);
+  };
+  audioRAF = requestAnimationFrame(step);
+}
+for (const ev of ['seeked', 'timeupdate', 'durationchange']) {
+  video.addEventListener(ev, () => {
+    if (cur?.kind !== 'audio') return;
+    setFrame(frameAtTime());
+    if (ev === 'durationchange') { onFrameChanged(); renderComments(); } // 时长出来了：总时长、时间轴上的批注位置
+  });
+}
 // 播放中的帧回调可能被节流，暂停时以当前时间为准对齐到整帧，保证画面和帧号一致
 video.addEventListener('pause', () => {
   setBtn($('#btn-play'), 'play', '播放');
@@ -544,12 +653,153 @@ $('#timeline').addEventListener('click', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea') || !cur || modalKind) return;
+  // 视频一次一帧（Shift 10 帧），音频一次 1 秒（Shift 10 秒），图片没有
+  const step = (cur.kind === 'audio' ? AUDIO_FPS : 1) * (e.shiftKey ? 10 : 1);
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }
-  else if (e.key === 'ArrowLeft' && !editor) { e.preventDefault(); seekFrame(frame - (e.shiftKey ? 10 : 1)); }
-  else if (e.key === 'ArrowRight' && !editor) { e.preventDefault(); seekFrame(frame + (e.shiftKey ? 10 : 1)); }
+  else if (e.key === 'ArrowLeft' && !editor && cur.kind !== 'image') { e.preventDefault(); seekFrame(frame - step); }
+  else if (e.key === 'ArrowRight' && !editor && cur.kind !== 'image') { e.preventDefault(); seekFrame(frame + step); }
   else if ((e.key === 'c' || e.key === 'C') && !editor) { e.preventDefault(); openEditor('create'); }
   else if (e.key === 'Escape' && editor) closeEditor();
 });
+
+// ---------- 音频波形 ----------
+// 浏览器把整个音频读下来解码，按画布宽度取每一段的峰值画成竖条；播放过的部分换个颜色。
+// 解码结果降到 8000Hz，只为看个大概的起伏。浏览器解码时先按原采样率整个解出来，48kHz 立体声一分钟要 23MB 内存，
+// 所以太长（超过 20 分钟）、太大的不画，只画一条线，照样能点、能拖。
+
+const WAVE_RATE = 8000;
+const WAVE_BARS = 2000;              // 存下来的峰值个数，画的时候再按画布宽度合并
+const WAVE_MAX_BYTES = 400 << 20;
+const WAVE_MAX_SECONDS = 20 * 60;
+const waveCache = new Map();         // 指纹 -> { peaks } 或 { note }，切回来不用重新解码
+let wave = null;                     // 当前音频的波形：{ fp, peaks } 或 { fp, note }
+let waveLayers = null;               // 画好的两层（没播放的、播放过的），画布大小或波形变了才重画
+
+async function loadWave() {
+  if (cur?.kind !== 'audio' || !video.duration) return;
+  const fp = cur.fp;
+  if (wave?.fp === fp) return;
+  if (waveCache.has(fp)) {
+    wave = { fp, ...waveCache.get(fp) };
+    drawWave();
+    return;
+  }
+  const done = (w) => {
+    if (!w.note || w.keep) waveCache.set(fp, w);
+    if (cur?.fp === fp) { wave = { fp, ...w }; drawWave(); }
+  };
+  if (video.duration > WAVE_MAX_SECONDS || cur.size > WAVE_MAX_BYTES) {
+    done({ note: '音频超过 20 分钟，不显示波形', keep: true });
+    return;
+  }
+  wave = { fp, note: '正在读取波形…' };
+  drawWave();
+  try {
+    const buf = await (await fetch(video.src)).arrayBuffer();
+    if (cur?.fp !== fp) return;
+    const audio = await new OfflineAudioContext(1, 1, WAVE_RATE).decodeAudioData(buf);
+    const chans = [...Array(audio.numberOfChannels).keys()].map((i) => audio.getChannelData(i));
+    const n = Math.min(WAVE_BARS, audio.length);
+    const peaks = new Float32Array(n);
+    let top = 0;
+    for (let i = 0; i < n; i++) {
+      const from = Math.floor((i * audio.length) / n);
+      const to = Math.floor(((i + 1) * audio.length) / n);
+      let m = 0;
+      for (const c of chans) for (let j = from; j < to; j++) m = Math.max(m, Math.abs(c[j]));
+      peaks[i] = m;
+      top = Math.max(top, m);
+    }
+    // 按最响的地方放大，声音小的录音也看得出起伏
+    if (top > 0) for (let i = 0; i < n; i++) peaks[i] /= top;
+    done({ peaks });
+  } catch {
+    done({ note: '读不出波形' });
+  }
+}
+video.addEventListener('loadedmetadata', () => { renderMeta(); loadWave(); });
+
+function waveLayer(peaks, W, H, color) {
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = color;
+  const dpr = window.devicePixelRatio || 1;
+  const bar = Math.max(1, Math.round(2 * dpr));
+  const gap = Math.max(1, Math.round(dpr));
+  for (let x = 0; x < W; x += bar + gap) {
+    const i0 = Math.floor((x / W) * peaks.length);
+    const i1 = Math.max(i0 + 1, Math.floor(((x + bar) / W) * peaks.length));
+    let m = 0;
+    for (let i = i0; i < i1 && i < peaks.length; i++) m = Math.max(m, peaks[i]);
+    const h = Math.max(dpr, m * H * 0.86);
+    g.fillRect(x, (H - h) / 2, bar, h);
+  }
+  return c;
+}
+
+function drawWave() {
+  if (cur?.kind !== 'audio') return;
+  const W = waveCv.width;
+  const H = waveCv.height;
+  if (!W || !H) return;
+  const g = waveCv.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  g.clearRect(0, 0, W, H);
+  const total = totalFrames();
+  const x = total ? Math.min(1, frame / total) * W : 0;
+  if (wave?.peaks) {
+    if (waveLayers?.fp !== wave.fp || waveLayers.W !== W || waveLayers.H !== H) {
+      waveLayers = { fp: wave.fp, W, H, base: waveLayer(wave.peaks, W, H, '#4a5568'), played: waveLayer(wave.peaks, W, H, '#5aa9ff') };
+    }
+    g.drawImage(waveLayers.base, 0, 0);
+    g.save();
+    g.beginPath();
+    g.rect(0, 0, x, H);
+    g.clip();
+    g.drawImage(waveLayers.played, 0, 0);
+    g.restore();
+  } else {
+    g.fillStyle = '#4a5568';
+    g.fillRect(0, H / 2 - dpr, W, 2 * dpr);
+    g.fillStyle = '#5aa9ff';
+    g.fillRect(0, H / 2 - dpr, x, 2 * dpr);
+    if (wave?.note) {
+      g.fillStyle = '#8b8f98';
+      g.font = `${12 * dpr}px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif`;
+      g.textAlign = 'center';
+      g.fillText(wave.note, W / 2, H / 2 - 12 * dpr);
+    }
+  }
+  // 批注的位置：顶上一个小三角
+  if (total) {
+    g.fillStyle = '#ffcc00';
+    for (const a of anns.items) {
+      if (a.replyTo) continue;
+      const mx = ((a.content.frame + 0.5) / total) * W;
+      g.beginPath();
+      g.moveTo(mx - 4 * dpr, 0);
+      g.lineTo(mx + 4 * dpr, 0);
+      g.lineTo(mx, 6 * dpr);
+      g.fill();
+    }
+  }
+  g.fillStyle = '#fff';
+  g.fillRect(Math.round(x - dpr / 2), 0, Math.max(1, Math.round(dpr)), H);
+}
+
+// 在波形上点一下或者拖动，跳到那个位置（写批注时不动）
+function scrubWave(e) {
+  const r = waveCv.getBoundingClientRect();
+  seekFrame(Math.floor(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * totalFrames()));
+}
+waveCv.addEventListener('pointerdown', (e) => {
+  if (!cur || editor || !totalFrames()) return;
+  waveCv.setPointerCapture(e.pointerId);
+  scrubWave(e);
+});
+waveCv.addEventListener('pointermove', (e) => { if (waveCv.hasPointerCapture(e.pointerId)) scrubWave(e); });
 
 // ---------- 画标注 ----------
 
@@ -686,10 +936,14 @@ function removeTextInput() {
 
 // ---------- 写批注 ----------
 
+// mediaReady：文件加载出来了才能批注（视频要有画面截图，图片要有尺寸，音频要有时长）
+const mediaReady = () => (cur.kind === 'image' ? still.naturalWidth > 0 && still.dataset.fp === cur.fp
+  : cur.kind === 'audio' ? video.duration > 0 : video.videoWidth > 0);
+
 function openEditor(mode, ann) {
   if (!cur || editor) return;
-  if (mode === 'create' && !video.videoWidth) {
-    alert('视频还没加载出来，暂时不能批注。');
+  if (mode === 'create' && !mediaReady()) {
+    alert(`${noun()}还没加载出来，暂时不能批注。`);
     return;
   }
   if (mode === 'edit') seekFrame(ann.content.frame);
@@ -706,14 +960,15 @@ function openEditor(mode, ann) {
     mentions: mentionsOf(ann?.content),
   };
   $('#ed-text').value = ann?.content.text || '';
-  $('#ed-frame').textContent = `${mode === 'edit' ? '修改' : '批注'} ${tc(editor.frame)}（帧 ${editor.frame}）`;
+  const where = { video: `${tc(editor.frame)}（帧 ${editor.frame}）`, audio: tc(editor.frame), image: '' }[cur.kind];
+  $('#ed-frame').textContent = `${mode === 'edit' ? '修改' : '批注'} ${where}`;
   if (mode === 'edit') setBtn($('#ed-save'), 'save', '保存');
   else setBtn($('#ed-save'), 'send', '发布');
   $('#ed-save').title = mode === 'edit' ? '保存修改' : '发布批注';
   $('#ed-error').textContent = '';
   $('#editor').hidden = false;
   $('#btn-annotate').disabled = true;
-  overlay.classList.add('drawing');
+  if (cur.kind !== 'audio') overlay.classList.add('drawing'); // 音频没有画面可画
   renderAttachments();
   updateTools();
   drawOverlay();
@@ -776,6 +1031,34 @@ $('#ed-attachments').addEventListener('click', (e) => {
   if (b && editor) { editor.attachments.splice(+b.dataset.i, 1); renderAttachments(); }
 });
 
+// captureShot 是批注的截图：视频是当前帧，图片是原图，音频没有
+async function captureShot() {
+  if (cur.kind === 'audio') return '';
+  if (cur.kind === 'image') return imageShot();
+  return captureFrame();
+}
+
+const canvasBlob = (c, type, q) => new Promise((res) => c.toBlob(res, type, q));
+
+// 图片的截图就用原图：同一张图的批注共用一份（图片按内容去重），原主人不在时也看得到批注画在哪。
+// 程序不收的格式（BMP、AVIF）或者超过 30MB 的，画成 PNG；还是太大就缩到长边 4096 像素存成 JPEG
+async function imageShot() {
+  try {
+    const blob = await (await fetch(still.src)).blob();
+    if (blob.size <= 30 << 20) return await uploadImage(blob);
+  } catch { /* 下面重新画一张 */ }
+  const draw = (scale) => {
+    const c = document.createElement('canvas');
+    c.width = Math.round(still.naturalWidth * scale);
+    c.height = Math.round(still.naturalHeight * scale);
+    c.getContext('2d').drawImage(still, 0, 0, c.width, c.height);
+    return c;
+  };
+  let blob = await canvasBlob(draw(1), 'image/png');
+  if (blob.size > 30 << 20) blob = await canvasBlob(draw(Math.min(1, 4096 / Math.max(still.naturalWidth, still.naturalHeight))), 'image/jpeg', 0.92);
+  return uploadImage(blob);
+}
+
 // 截图取视频原始分辨率的当前帧，存成无损 PNG
 async function captureFrame() {
   if (video.seeking) await new Promise((r) => video.addEventListener('seeked', r, { once: true }));
@@ -796,13 +1079,13 @@ $('#ed-save').onclick = async () => {
     const text = $('#ed-text').value.trim();
     const content = { text, strokes: editor.strokes, attachments: editor.attachments, mentions: pickMentions(text, editor.mentions) };
     if (!content.text && !content.strokes.length && !content.attachments.length) {
-      throw new Error('批注是空的：写点文字、画一笔或者加一张图');
+      throw new Error(cur.kind === 'audio' ? '批注是空的：写点文字或者加一张图' : '批注是空的：写点文字、画一笔或者加一张图');
     }
     if (editor.mode === 'create') {
-      const shot = await captureFrame();
+      const shot = await captureShot();
       const r = await post('/api/annotations', {
         video: { fp: cur.fp, name: cur.name, owner: cur.owner, ownerName: cur.ownerName, fps: fps() },
-        content: { ...content, frame: editor.frame, seconds: editor.frame / fps(), shot },
+        content: { ...content, frame: editor.frame, seconds: editor.frame / fps(), ...(shot ? { shot } : {}) },
       });
       focused = r.id;
     } else {
@@ -838,10 +1121,11 @@ async function loadAnns() {
 function renderComments() {
   const list = $('#comment-list');
   if (!cur) {
-    list.innerHTML = '<div class="muted pad">还没有选视频</div>';
+    list.innerHTML = '<div class="muted pad">还没有选视频、图片或音频</div>';
     $('#tl-markers').innerHTML = '';
     return;
   }
+  drawWave(); // 波形上也标着批注的位置
   const { roots, replies, orphans } = threads();
   const total = totalFrames();
   $('#tl-markers').innerHTML = total
@@ -850,7 +1134,11 @@ function renderComments() {
         title="${esc(nameOf(a.author, a.authorName))}：${esc(a.content.text.slice(0, 40))}"></div>`).join('')
     : '';
   if (!anns.items.length && !anns.deleted.length) {
-    list.innerHTML = '<div class="muted pad">这个视频还没有批注。暂停到想说的那一帧，点"批注"或按 C。</div>';
+    list.innerHTML = `<div class="muted pad">${{
+      video: '这个视频还没有批注。暂停到想说的那一帧，点"批注"或按 C。',
+      image: '这张图片还没有批注。点"批注"或按 C，在图上标出位置、写下意见。',
+      audio: '这段音频还没有批注。播放或者在波形上点到想说的地方，点"批注"或按 C。',
+    }[cur.kind]}</div>`;
     return;
   }
   // 重画前记下回复框的输入位置，重画后还原，同步刷新时不打断正在写的回复
@@ -946,11 +1234,11 @@ function cardHTML(a, replies) {
       <span class="spacer"></span>${edited}
       <span class="muted">${fmtTime(a.created)}</span>
     </div>
-    <div class="card-body">
-      <div class="thumb">${a.content.shot ? `<canvas data-id="${a.id}"></canvas>` : '<div class="no-shot">没有截图</div>'}</div>
+    <div class="card-body ${cur.kind === 'audio' ? 'no-thumb' : ''}">
+      ${cur.kind === 'audio' ? '' : `<div class="thumb">${a.content.shot ? `<canvas data-id="${a.id}"></canvas>` : '<div class="no-shot">没有截图</div>'}</div>`}
       <div class="card-main">
         <div class="text" data-act="expand" title="${open ? '点击收起' : '点击展开完整批注'}">${contentHTML(a.content, open, '（只有画面标注）')}${open ? '<div class="fold">收起</div>' : ''}</div>
-        <div class="tc">${tc(a.content.frame)}</div>
+        ${cur.kind === 'image' ? '' : `<div class="tc">${tc(a.content.frame)}</div>`}
         <div class="actions">${a.canEdit ? btn('edit', '修改', 'data-act="edit"') + btn('trash', '删除', 'data-act="delete" class="danger"') : ''}${btn('reply', '回复', 'data-act="reply"')}</div>
         <div class="history" hidden></div>
         ${replies.length ? `<div class="replies">${replies.map((r) => replyHTML(r, open)).join('')}</div>` : ''}
@@ -1078,7 +1366,7 @@ $('#comment-list').addEventListener('click', async (e) => {
       const what = a.replyTo ? '回复' : '批注';
       const preview = (a.content.text || '（没有文字）').slice(0, 60);
       const ok = await askConfirm(`删除这条${what}？`,
-        `「${preview}」\n\n删除后，所有电脑上的这条${what}${a.replyTo ? '' : '和截图'}都会被清除，不能恢复。`, '删除');
+        `「${preview}」\n\n删除后，所有电脑上的这条${what}${a.replyTo || cur.kind === 'audio' ? '' : '和截图'}都会被清除，不能恢复。`, '删除');
       if (!ok) return;
       await post(`/api/annotations/${a.id}/delete`);
       await loadAnns();
@@ -1236,7 +1524,7 @@ mentionPop.el.addEventListener('mousedown', (e) => {
 document.addEventListener('focusout', (e) => { if (e.target === mentionPop.ta) closeMention(); });
 
 // ---------- 提醒 ----------
-// 我的视频收到的批注、@ 我的、回复我的。程序从批注记录算出来（/api/inbox），已读状态记在本机。
+// 我分享的文件收到的批注、@ 我的、回复我的。程序从批注记录算出来（/api/inbox），已读状态记在本机。
 // 侧栏顶部"提醒"上是未读数；网页开着时新来的弹浏览器通知（网页在前台时只在页面上提示）。
 
 let inboxItems = [];
@@ -1246,7 +1534,7 @@ let pendingFocus = null;    // 从提醒打开视频后，批注加载完要跳�
 let pendingInbox = false;   // 从托盘的"N 条新提醒"打开网页，设置好后打开提醒窗口
 
 const kindText = (it) => (it.kind === 'mention' ? (it.isReply ? '在回复里 @了你' : '@了你')
-  : it.kind === 'reply' ? '回复了你' : it.isReply ? '在你的视频里回复了' : '批注了你的视频');
+  : it.kind === 'reply' ? '回复了你' : it.isReply ? `在你的${NOUN[kindOf(it.video.name)]}里回复了` : `批注了你的${NOUN[kindOf(it.video.name)]}`);
 
 // inboxVideoName 是提醒里的视频名称：优先用现在列表里的（带版本号），找不到用批注里记的文件名
 function inboxVideoName(it) {
@@ -1258,10 +1546,10 @@ function inboxVideoName(it) {
   return it.video.name.replace(/\.[^.]+$/, '');
 }
 
-function inboxTC(it) {
-  const r = Math.round(it.video.fps > 0 ? it.video.fps : 25);
-  const s = Math.floor(it.frame / r);
-  return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60, it.frame % r].map(pad2).join(':');
+// inboxWhere 是提醒里的"哪个文件、什么时间"：图片没有时间
+function inboxWhere(it) {
+  const t = tc(it.frame, kindOf(it.video.name), it.video.fps > 0 ? it.video.fps : 25);
+  return `${inboxVideoName(it)}${t ? ` · ${t}` : ''}`;
 }
 
 async function checkInbox() {
@@ -1269,7 +1557,7 @@ async function checkInbox() {
   const badge = $('#btn-inbox .badge');
   badge.hidden = !ib.unread;
   badge.textContent = ib.unread > 99 ? '99+' : ib.unread;
-  $('#btn-inbox').title = ib.unread ? `${ib.unread} 条新提醒：我的视频收到的批注、@ 我的、回复我的` : '我的视频收到的批注、@ 我的、回复我的';
+  $('#btn-inbox').title = ib.unread ? `${ib.unread} 条新提醒：我分享的文件收到的批注、@ 我的、回复我的` : '我分享的文件收到的批注、@ 我的、回复我的';
   if (pendingInbox && S.configured && !modalKind) { pendingInbox = false; openInbox(); }
   const key = `${ib.newest}|${ib.unread}`;
   if (key === inboxKey) return;
@@ -1294,13 +1582,13 @@ function announce(it) {
   }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   // tag 用记录 ID：开着几个标签页也只弹一次
-  const n = new Notification(title, { body: `${it.text}\n${inboxVideoName(it)} · ${inboxTC(it)}`, tag: it.id, icon: '/favicon.png' });
+  const n = new Notification(title, { body: `${it.text}\n${inboxWhere(it)}`, tag: it.id, icon: '/favicon.png' });
   n.onclick = () => { window.focus(); n.close(); openInboxItem(it); };
 }
 
 function openInbox() {
   openModal('inbox', `<h2>提醒</h2>
-    <div class="row"><span class="muted">我的视频收到的批注、@ 我的、回复我的</span><span class="spacer"></span><span id="ib-actions" class="row"></span></div>
+    <div class="row"><span class="muted">我分享的文件收到的批注、@ 我的、回复我的</span><span class="spacer"></span><span id="ib-actions" class="row"></span></div>
     <div id="inbox-list" class="inbox-list"></div>
     <div class="modal-actions"><span class="error" id="ib-err"></span>${btn('x', '关闭', 'id="ib-close"')}</div>`);
   $('#ib-close').onclick = closeModal;
@@ -1336,8 +1624,8 @@ function renderInboxList() {
   const html = inboxItems.map((it) => `<div class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
       <div class="ib-head"><b>${esc(personName(it.author, it.authorName))}</b><span>${kindText(it)}</span><span class="muted" title="${fmtTime(it.time)}">${fmtAgo(it.time)}</span></div>
       <div class="ib-text">${esc(it.text)}</div>
-      <div class="muted ib-where">${esc(inboxVideoName(it))} · ${inboxTC(it)}</div>
-    </div>`).join('') || '<div class="muted pad">还没有提醒。同事批注你的视频、@ 你、回复你时会出现在这里。</div>';
+      <div class="muted ib-where">${esc(inboxWhere(it))}</div>
+    </div>`).join('') || '<div class="muted pad">还没有提醒。同事批注你分享的文件、@ 你、回复你时会出现在这里。</div>';
   if (box.dataset.html !== html) {
     box.innerHTML = html;
     box.dataset.html = html;
@@ -1480,9 +1768,10 @@ async function shareVideo() {
     alert('这台电脑没连上局域网，同事打不开分享链接。');
     return;
   }
-  const link = `http://${addr}:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner })}`;
+  // k 只给引导页用，标题写"分享了一张图片""一段音频"
+  const link = `http://${addr}:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner, ...(cur.kind === 'video' ? {} : { k: cur.kind }) })}`;
   const what = versionedName(cur);
-  const text = `${S.me.name} 分享了视频「${what}」：\n${link}\n（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）`;
+  const text = `${S.me.name} 分享了${noun()}「${what}」：\n${link}\n（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）`;
   try {
     await navigator.clipboard.writeText(text);
     toast('链接已复制，可以直接粘贴到飞书、微信');
@@ -1547,6 +1836,10 @@ async function exportAnnotations() {
   exporting = true;
   toast('正在生成导出文件…');
   try {
+    // 列：视频有时间码和截图；图片只有截图（画着标注的原图），没有时间；音频只有时间，没有截图
+    const hasTC = cur.kind !== 'image';
+    const hasShot = cur.kind !== 'audio';
+    const tcCell = (f) => (!hasTC ? '' : `<td class="tc">${tc(f)}${cur.kind === 'video' ? `<div class="muted">帧 ${f}</div>` : ''}</td>`);
     const rows = [];
     for (const [i, a] of roots.entries()) {
       let shot = '<span class="muted">没有截图</span>';
@@ -1558,8 +1851,8 @@ async function exportAnnotations() {
         }
       }
       rows.push(`<tr><td>${i + 1}</td>
-        <td class="tc">${tc(a.content.frame)}<div class="muted">帧 ${a.content.frame}</div></td>
-        <td class="shot">${shot}</td>
+        ${tcCell(a.content.frame)}
+        ${hasShot ? `<td class="shot">${shot}</td>` : ''}
         <td><div class="text">${esc(a.content.text)}</div>${await exportImgs(a.content.attachments)}</td>
         <td>${esc(nameOf(a.author, a.authorName))}<div class="muted">${fmtTime(a.created)}${a.history.length > 1 ? ' 已修改' : ''}</div></td>
         <td>${await exportReplies(replies.get(a.id))}</td></tr>`);
@@ -1567,7 +1860,7 @@ async function exportAnnotations() {
     // 原批注被删了的回复：导出时带上回复里存着的原批注内容
     for (const rs of orphans.values()) {
       const q = rs[0].quote;
-      rows.push(`<tr><td>—</td><td class="tc">${tc(rs[0].content.frame)}</td><td class="shot"><span class="muted">—</span></td>
+      rows.push(`<tr><td>—</td>${tcCell(rs[0].content.frame)}${hasShot ? '<td class="shot"><span class="muted">—</span></td>' : ''}
         <td><span class="muted">原批注已被删除${q ? `。原文（${esc(q.authorName)}）：` : ''}</span><div class="text">${q ? esc(q.text) : ''}</div></td>
         <td>${q ? esc(q.authorName) : ''}</td><td>${await exportReplies(rs)}</td></tr>`);
     }
@@ -1593,7 +1886,7 @@ async function exportAnnotations() {
 </style></head><body>
 <h1>${esc(title)}</h1>
 <div class="meta">本地文件：${esc(cur.name)} · 分享者：${esc(cur.ownerName)} · 共 ${roots.length} 条批注 · ${esc(S.me.name)} 导出于 ${now.getFullYear()}-${fmtTime(now.getTime())}</div>
-<table><thead><tr><th>#</th><th>时间码</th><th>截图</th><th>批注</th><th>批注人</th><th>回复</th></tr></thead>
+<table><thead><tr><th>#</th>${hasTC ? `<th>${cur.kind === 'audio' ? '时间' : '时间码'}</th>` : ''}${hasShot ? `<th>${cur.kind === 'image' ? '标注' : '截图'}</th>` : ''}<th>批注</th><th>批注人</th><th>回复</th></tr></thead>
 <tbody>${rows.join('\n')}</tbody></table>
 </body></html>`;
     const stamp = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}-${pad2(now.getHours())}${pad2(now.getMinutes())}`;
@@ -1638,9 +1931,9 @@ function tryOpenLink() {
   if (!hit) {
     if (Date.now() - L.since > 20000) {
       pendingLink = null;
-      alert('找不到分享的视频：分享者可能不在线，或者你们不在同一个局域网、团队口令不一致。');
+      alert('找不到分享的文件：分享者可能不在线，或者你们不在同一个局域网、团队口令不一致。');
     } else {
-      toast('正在查找分享的视频…');
+      toast('正在查找分享的文件…');
     }
     return;
   }
@@ -1891,7 +2184,7 @@ function openSetup(first) {
         <label class="toggle" title="开机启动时不打开浏览器，只在托盘里待命"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
       </div>
       <label class="toggle" title="关掉后不分享视频、不同步批注，同事那边显示你离线"><input type="checkbox" data-toggle="running" ${S.paused ? '' : 'checked'}>启动服务</label>
-      <label class="toggle" title="同事能浏览、下载你的“分享”和“备份”，也能备份你的视频；只能拿，不能改、不能删。关掉后同事仍然能看你的视频"><input type="checkbox" data-toggle="fileShare" ${S.fileShare ? 'checked' : ''}>允许同事下载我共享文件夹里的所有文件</label>
+      <label class="toggle" title="同事能浏览、下载你的“分享”和“备份”，也能备份你分享的视频、图片、音频；只能拿，不能改、不能删。关掉后同事仍然能看你分享的东西"><input type="checkbox" data-toggle="fileShare" ${S.fileShare ? 'checked' : ''}>允许同事下载我共享文件夹里的所有文件</label>
     </div>`}
     <div class="section">
       <div class="section-title">本机信息</div>
@@ -1940,32 +2233,33 @@ function openHelp() {
     <h2>使用说明</h2>
     <h3>看片</h3>
     <ul>
-      <li>左边是大家分享的视频，绿点表示在线，点一下播放原片。</li>
-      <li>空格播放/暂停，← → 逐帧，Shift + ← → 一次 10 帧。</li>
+      <li>左边是大家分享的视频、图片和音频（名字前的图标区分），绿点表示在线，点一下打开原文件。</li>
+      <li>视频：空格播放/暂停，← → 逐帧，Shift + ← → 一次 10 帧。</li>
+      <li>音频：显示波形，点或拖波形跳到那里；← → 前后 1 秒，Shift 一次 10 秒。</li>
     </ul>
     <h3>批注</h3>
     <ul>
-      <li>暂停到那一帧，点"批注"（C），画标注、写文字、贴图，再点"发布"。</li>
+      <li>视频暂停到那一帧、音频停到那个时间、图片直接，点"批注"（C），画标注（音频没有）、写文字、贴图，再点"发布"。</li>
       <li>输入 @ 选同事，对方会收到提醒。</li>
-      <li>点批注的缩略图或时间码跳到那一帧。自己的批注能改、能删，每条都能回复。</li>
+      <li>点批注跳到那一帧（那个时间）、显示画的标注。自己的批注能改、能删，每条都能回复。</li>
       <li>"导出"把当前版本的批注存成网页，可打印成 PDF。</li>
     </ul>
     <h3>提醒</h3>
     <ul>
-      <li>左上角"提醒"：你的视频收到的批注、@ 你的、回复你的，红色数字是未读数。点一条直接跳到那条批注。</li>
+      <li>左上角"提醒"：你分享的文件收到的批注、@ 你的、回复你的，红色数字是未读数。点一条直接跳到那条批注。</li>
       <li>在提醒里点"通知"开启桌面通知，网页开着、在后台时也会弹出。</li>
     </ul>
-    <h3>视频</h3>
+    <h3>分享</h3>
     <ul>
-      <li>给同事看的视频放进共享文件夹的"分享"（"我的视频"旁点"文件"）。</li>
-      <li>名字相近的新文件会问是不是新版本；自己的视频能"改名"、调"版本"。</li>
-      <li>"分享"复制一条链接，同事点开直接看这个视频。</li>
+      <li>给同事看的视频、图片、音频放进共享文件夹的"分享"（"我的分享"旁点"文件"）。连续编号的序列帧不列出。</li>
+      <li>名字相近的新文件会问是不是新版本；自己的文件能"改名"、调"版本"。</li>
+      <li>"分享"复制一条链接，同事点开直接打开这个文件。</li>
     </ul>
     <h3>从同事那里拿文件</h3>
     <ul>
-      <li>点同事名字旁的"文件"勾选下载，或选中视频点"备份"，存到你的"备份"里。</li>
+      <li>点同事名字旁的"文件"勾选下载，或选中视频、图片、音频点"备份"，存到你的"备份"里。</li>
       <li>后台下载，断了会接着下；左上角"下载"看进度，不要的可以删除（移到${S?.os === 'windows' ? '回收站' : '废纸篓'}）。</li>
-      <li>拿来的视频是原主人视频的备份，原主人不在时同事也能从你这里看。</li>
+      <li>拿来的视频、图片、音频是原主人那份的备份，原主人不在时同事也能从你这里看。</li>
     </ul>
     <h3>成员</h3>
     <ul>
@@ -1976,7 +2270,7 @@ function openHelp() {
     <ul>
       <li>程序在托盘里运行（Mac 在顶部菜单栏，Windows 在右下角），关掉网页不会退出。</li>
       <li>分享期间别退出程序、别让电脑睡眠，否则同事看不了。</li>
-      <li>只能播放 H.264 等常见编码，ProRes 不行。</li>
+      <li>只能打开浏览器支持的格式：视频 H.264 等常见编码（ProRes 不行）；图片 JPG、PNG、GIF、WebP、BMP、AVIF；音频 MP3、WAV、M4A、AAC、FLAC、OGG。</li>
       <li>"批注"文件夹会自动同步，不要手动改动。</li>
     </ul>
     <div class="modal-actions">${btn('check', '好的', 'class="primary" id="help-ok"')}</div>`);
@@ -1999,7 +2293,7 @@ async function openFiles(peerId, dir) {
     openModal('files', `<h2>${esc(peer.name)} 的文件</h2>
       <div class="crumbs" id="fl-crumbs"></div>
       <div class="file-list" id="fl-list"></div>
-      <p class="muted">存到你共享文件夹的"备份/${esc(peer.name)}"里。视频会成为备份，${esc(peer.name)}不在时同事也能从你这里看。</p>
+      <p class="muted">存到你共享文件夹的"备份/${esc(peer.name)}"里。视频、图片、音频会成为备份，${esc(peer.name)}不在时同事也能从你这里看。</p>
       <div class="modal-actions"><span class="muted" id="fl-sum"></span><span class="error" id="fl-err"></span>${btn('x', '关闭', 'id="fl-close"')}${btn('download', '下载', 'class="primary" id="fl-ok" disabled title="下载勾选的文件和文件夹"')}</div>`);
     $('#fl-close').onclick = closeModal;
     $('#fl-ok').onclick = startDownload;
@@ -2179,7 +2473,7 @@ async function deleteDownload(id) {
   const trash = S.os === 'windows' ? '回收站' : '废纸篓';
   let body = !d.done ? '还没有下载到文件，只删掉这条下载记录。'
     : `${d.dir ? `文件夹「${d.name}」里已经下好的 ${d.done} 个文件` : `「${d.name}」`}会移到${trash}，需要时可以从${trash}里找回来。这条下载记录也一起删掉。`;
-  if (d.fp && d.done) body += `\n\n这是 ${d.peerName} 的视频的备份，删除后，${d.peerName} 不在时同事就不能从你这里看这个视频了。`;
+  if (d.fp && d.done) body += `\n\n这是 ${d.peerName} 分享的${NOUN[kindOf(d.name || '')]}的备份，删除后，${d.peerName} 不在时同事就不能从你这里看了。`;
   const ok = await askConfirm('删除下载的文件', body, '删除', 'trash', d.done ? `移到${trash}` : '删除记录');
   let err = '';
   if (ok) {

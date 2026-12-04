@@ -3,8 +3,6 @@ package media
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -126,7 +124,5 @@ func (b *Backups) Entries(present []*VideoInfo) []*VideoEntry {
 	return out
 }
 
-// IsVideoName 判断文件名是不是程序能播放的视频。
-func IsVideoName(name string) bool {
-	return videoExts[strings.ToLower(filepath.Ext(name))]
-}
+// IsMediaName 判断文件名是不是程序能审的文件（视频、图片、音频）。
+func IsMediaName(name string) bool { return KindOf(name) != "" }

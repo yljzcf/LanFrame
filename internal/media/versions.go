@@ -165,6 +165,10 @@ func (vs *Versions) Update(videos []*VideoInfo, hasAnn map[string]bool) {
 				if !visible {
 					continue
 				}
+				// 视频、图片、音频之间不算版本：EP03.mp4 和 EP03.png（海报）是两样东西
+				if groupKind(g) != KindOf(v.Name) {
+					continue
+				}
 				if g.Name != "" && baseKey(g.Name) == key {
 					cand = g
 				}
@@ -184,6 +188,14 @@ func (vs *Versions) Update(videos []*VideoInfo, hasAnn map[string]bool) {
 	if changed {
 		vs.saveLocked()
 	}
+}
+
+// groupKind 是版本组里文件的类型（一组里只有一种）。按文件名算，versions.json 里不用另外记。
+func groupKind(g *VersionGroup) string {
+	if len(g.Versions) == 0 {
+		return ""
+	}
+	return KindOf(g.Versions[0].Name)
 }
 
 func (vs *Versions) samePathLocked(v *VideoInfo, gone func(*VideoInfo) bool) (*VersionGroup, int) {
@@ -212,6 +224,9 @@ func (vs *Versions) Move(fp, group string) error {
 		}
 		if to == from {
 			return nil
+		}
+		if groupKind(to) != KindOf(from.Versions[i].Name) {
+			return errors.New("视频、图片、音频不能互相归成版本")
 		}
 	}
 	v := from.Versions[i]

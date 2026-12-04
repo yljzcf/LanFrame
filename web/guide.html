@@ -22,13 +22,13 @@
 </svg>
 <div class="guide">
   <div class="shared" id="shared" hidden>
-    <h1>{{if .Name}}{{.Name}} {{end}}分享了一个视频</h1>
-    <p>视频要在局域网审片程序里看。已经装好的话，先打开程序，再点：</p>
-    <a class="open-app" id="open-app" href="#" title="在你电脑上的局域网审片程序里打开这个视频"><svg class="ico"><use href="#i-play"/></svg>打开</a>
+    <h1>{{if .Name}}{{.Name}} {{end}}分享了<span class="what">一个视频</span></h1>
+    <p>要在局域网审片程序里看。已经装好的话，先打开程序，再点：</p>
+    <a class="open-app" id="open-app" href="#" title="在你电脑上的局域网审片程序里打开"><svg class="ico"><use href="#i-play"/></svg>打开</a>
     <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"打开"。手机、平板上看不了。</p>
   </div>
   <h1>加入局域网审片</h1>
-  <p class="muted">这是{{if .Name}} {{.Name}} {{end}}的电脑。大家的视频都留在各自电脑上，通过局域网直接播放原片、写批注，不需要外网。</p>
+  <p class="muted">这是{{if .Name}} {{.Name}} {{end}}的电脑。大家的视频、图片、音频都留在各自电脑上，通过局域网直接看原文件、写批注，不需要外网。</p>
 
   <h2>1. 下载程序</h2>
   {{if .Files}}
@@ -48,7 +48,7 @@
   <p>程序没有窗口，会自动打开浏览器，填一个用户名、选一个共享目录就能开始。分享视频期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
 </div>
 <script>
-// 点分享链接来的：# 后面是视频。视频在对方自己电脑上的程序里打开（网页接口只给本机用），
+// 点分享链接来的：# 后面是分享的文件（v 指纹、o 分享者、k 类型）。在对方自己电脑上的程序里打开（网页接口只给本机用），
 // 这台电脑发现对方电脑开着审片程序时直接跳过去，否则显示"打开"按钮和安装步骤。
 (function () {
   var p = new URLSearchParams(location.hash.slice(1));
@@ -60,6 +60,7 @@
     return;
   }
   document.getElementById('open-app').href = link;
+  document.querySelector('#shared .what').textContent = { image: '一张图片', audio: '一段音频' }[p.get('k')] || '一个视频';
   document.getElementById('shared').hidden = false;
 })();
 </script>

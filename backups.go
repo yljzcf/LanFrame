@@ -24,7 +24,7 @@ import (
 // 先记再改名，免得扫描先把它当成自己的新视频。转手的备份沿用原来的原主人。
 func (a *App) noteBackup(peerID, local, part string, size int64) {
 	bk := a.getBackups()
-	if bk == nil || !media.IsVideoName(local) {
+	if bk == nil || !media.IsMediaName(local) {
 		return
 	}
 	fp, err := media.Fingerprint(part, size)

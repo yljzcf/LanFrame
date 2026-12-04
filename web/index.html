@@ -49,6 +49,9 @@
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8"/><path d="M7 21v-7h10v7"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <!-- 列表里文件名前面的类型：视频、图片（用上面的 i-image）、音频 -->
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
 </svg>
 <header id="topbar">
   <div class="brand">局域网审片</div>
@@ -83,20 +86,24 @@
   <aside id="sidebar">
     <!-- 常驻在侧栏顶部：提醒（我的视频收到的批注、@ 我的、回复我的）和下载（从同事那里拿的文件） -->
     <div id="side-top">
-      <button id="btn-inbox" title="我的视频收到的批注、@ 我的、回复我的"><svg class="ico"><use href="#i-bell"/></svg><span>提醒</span><span class="badge" hidden></span></button>
+      <button id="btn-inbox" title="我分享的文件收到的批注、@ 我的、回复我的"><svg class="ico"><use href="#i-bell"/></svg><span>提醒</span><span class="badge" hidden></span></button>
       <button id="btn-downloads" title="从同事那里拿的文件"><svg class="ico"><use href="#i-download"/></svg><span>下载</span><span class="badge" hidden></span></button>
     </div>
     <div id="video-list"></div>
   </aside>
 
   <section id="stage">
-    <div id="empty-hint">从左边选一个视频开始审片</div>
-    <div id="player" hidden>
+    <div id="empty-hint">从左边选一个视频、图片或音频开始审片</div>
+    <!-- data-kind 是当前文件的类型（video、image、audio），按类型显示视频、图片或音频波形（见 style.css） -->
+    <div id="player" data-kind="video" hidden>
       <!-- 只在需要分享者确认"是不是新版本"时出现 -->
       <div id="version-bar" hidden></div>
       <div id="video-area">
         <div id="video-wrap">
+          <!-- 音频也用这个元素播放，画面换成下面的波形 -->
           <video id="video" preload="auto" playsinline></video>
+          <img id="still" alt="">
+          <canvas id="wave" title="点击或拖动跳到这个位置"></canvas>
           <canvas id="overlay"></canvas>
           <div id="video-msg" hidden></div>
         </div>
@@ -119,6 +126,8 @@
       </div>
       <div id="editor" hidden>
         <div class="tools">
+          <!-- 画在画面上的工具，音频没有 -->
+          <span class="draw-tools">
           <span class="label">画笔</span>
           <button data-tool="pen" class="tool active" title="自由画"><svg class="ico"><use href="#i-pen"/></svg><span>画笔</span></button>
           <button data-tool="arrow" class="tool"><svg class="ico"><use href="#i-arrow"/></svg><span>箭头</span></button>
@@ -132,6 +141,7 @@
             <button data-color="#ffffff" class="color" style="--c:#ffffff"></button>
           </span>
           <button id="ed-undo" title="撤销一笔"><svg class="ico"><use href="#i-undo"/></svg><span>撤销</span></button>
+          </span>
           <span id="ed-frame" class="muted"></span>
         </div>
         <textarea id="ed-text" placeholder="写下批注（输入 @ 提醒同事，可以直接粘贴图片）"></textarea>
@@ -157,7 +167,7 @@
         <option value="old">按批注时间（最早在前）</option>
       </select>
     </div>
-    <div id="comment-list"><div class="muted pad">还没有选视频</div></div>
+    <div id="comment-list"><div class="muted pad">还没有选视频、图片或音频</div></div>
   </aside>
 </main>
 

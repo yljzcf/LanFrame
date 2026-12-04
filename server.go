@@ -201,8 +201,9 @@ func serveVideoFile(w http.ResponseWriter, r *http.Request, v *media.VideoInfo) 
 		return
 	}
 	defer f.Close()
-	// MOV 里的 H.264 浏览器也能放，统一按 mp4 告诉浏览器
-	w.Header().Set("Content-Type", "video/mp4")
+	// 类型按扩展名给，不让浏览器自己猜：共享文件夹里的东西不能被当成网页打开
+	w.Header().Set("Content-Type", media.ContentType(v.Name))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, v.Name, time.UnixMilli(v.ModTime), f)
 }
 
@@ -613,6 +614,7 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set(h, v)
 			}
 		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(w, resp.Body)
 		return

@@ -132,10 +132,10 @@ func TestBackupPlaysWithoutOwner(t *testing.T) {
 	}
 
 	// C 点"备份视频"：A 不在，从 B 那里按指纹拿，存到自己的"备份/A/"，原主人仍然是 A
-	if err := c.pj().startVideoBackup(a.me().ID, fp); err != nil {
+	if err := c.pj().startVideoBackup(a.me().ID, fp, false); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.pj().startVideoBackup(a.me().ID, fp); err == nil || !strings.Contains(err.Error(), "已经在备份") {
+	if err := c.pj().startVideoBackup(a.me().ID, fp, false); err == nil || !strings.Contains(err.Error(), "已经在备份") {
 		t.Fatalf("同一个视频正在备份时不应该再建一项：%v", err)
 	}
 	if v := waitDownloads(t, c); v[0].State != "done" || v[0].FP != fp {
@@ -151,7 +151,7 @@ func TestBackupPlaysWithoutOwner(t *testing.T) {
 	if _, peers := c.pj().videoView(); findEntry(peers[len(peers)-1].Videos, fp) == nil || !findEntry(peers[len(peers)-1].Videos, fp).Local {
 		t.Fatalf("C 备份完以后应该标着本机有备份：%+v", peers)
 	}
-	if err := c.pj().startVideoBackup(a.me().ID, fp); err == nil {
+	if err := c.pj().startVideoBackup(a.me().ID, fp, false); err == nil {
 		t.Fatal("本机已经有了，不应该再备份")
 	}
 }
@@ -176,7 +176,7 @@ func TestBackupVersionWhenOwnerDeleted(t *testing.T) {
 	defer srv.Close()
 	b.peers.seen(a.me().ID, "A", strings.TrimPrefix(srv.URL, "http://"))
 	syncFrom(b, a)
-	if err := b.pj().startVideoBackup(a.me().ID, fp); err != nil {
+	if err := b.pj().startVideoBackup(a.me().ID, fp, false); err != nil {
 		t.Fatal(err)
 	}
 	waitDownloads(t, b)

@@ -77,6 +77,7 @@ func (a *App) routes() http.Handler {
 	inProject("POST", "/info", (*Project).apiEditInfo)
 	inProject("POST", "/folder", (*Project).apiChangeFolder)
 	inProject("POST", "/fileshare", (*Project).apiFileShare)
+	inProject("POST", "/autobackup", (*Project).apiAutoBackup)
 	inProject("POST", "/people/remove", (*Project).apiRemovePerson)
 	inProject("POST", "/rescan", (*Project).apiRescan)
 	inProject("GET", "/stream/{fp}", (*Project).apiStream)
@@ -395,6 +396,7 @@ func (pj *Project) state() map[string]any {
 		"shareDir":   c.ShareDir,
 		"shareError": pj.shareError(),
 		"fileShare":  !c.NoFileShare,
+		"autoBackup": pj.autoView(),
 		"mine":       mine,
 		"peers":      peers,
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人

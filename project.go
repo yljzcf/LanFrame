@@ -34,6 +34,10 @@ type ProjectConfig struct {
 	ShareDir    string `json:"shareDir"`
 	NoFileShare bool   `json:"noFileShare,omitempty"` // 不让同事下载共享文件夹里的文件（默认开放）
 	Archived    bool   `json:"archived,omitempty"`
+	// 自动备份，见 autobackup.go
+	AutoBackup   bool `json:"autoBackup,omitempty"`
+	AutoBackupMB int  `json:"autoBackupMB,omitempty"` // 不超过这么大的才自动备份，没设时是 autoLimitMB
+	NoAutoBackup bool `json:"noAutoBackup,omitempty"` // 不让同事自动备份我分享的文件
 }
 
 // Project 是正在用的（没归档的）一个项目。
@@ -43,7 +47,8 @@ type Project struct {
 	key     []byte
 	videos  *media.VideoLib
 	members *members
-	inbox   *inbox // 提醒的已读状态，见 notify.go
+	inbox   *inbox     // 提醒的已读状态，见 notify.go
+	auto    *autoState // 自动备份，见 autobackup.go
 
 	mu       sync.Mutex
 	store    *store.Store
@@ -92,7 +97,7 @@ func (a *App) load(c ProjectConfig) (*Project, error) {
 	}
 	return &Project{
 		app: a, id: c.ID, key: key,
-		videos: media.NewVideoLib(), members: loadMembers(filepath.Join(dir, "people.json")), inbox: loadInbox(filepath.Join(dir, "inbox.json")),
+		videos: media.NewVideoLib(), members: loadMembers(filepath.Join(dir, "people.json")), inbox: loadInbox(filepath.Join(dir, "inbox.json")), auto: loadAuto(a.autoPath(c.ID)),
 	}, nil
 }
 
@@ -363,6 +368,8 @@ type projectView struct {
 	Name  string             `json:"name"`
 	Info  *store.ProjectInfo `json:"info,omitempty"`  // 共享文件夹打不开时没有
 	Files bool               `json:"files,omitempty"` // 开放了共享文件夹里的文件给同事下载，见 files.go
+	// 不让同事自动备份，见 autobackup.go。这是请同事的程序照着做，拦不住也不用拦：能看就能点"备份"
+	NoAuto bool `json:"noAuto,omitempty"`
 }
 
 // findProject 问一遍在线的电脑，谁在用这个码。只问项目叫什么，不同步任何东西。
@@ -543,7 +550,7 @@ func (a *App) archiveProject(id string) error {
 		return err
 	}
 	a.detach(id)
-	a.dl.stopProject(id, false)
+	a.dl.pauseProject(id)
 	log.Printf("归档了项目「%s」", pj.config().Name)
 	return nil
 }
@@ -581,7 +588,7 @@ func (a *App) removeProject(id string) error {
 		return errors.New("没有这个项目")
 	}
 	a.detach(id)
-	a.dl.stopProject(id, true)
+	a.dl.drop(func(j *dlJob) bool { return j.Project == id })
 	if err := a.forget(id); err != nil {
 		return err
 	}
@@ -592,7 +599,7 @@ func (a *App) removeProject(id string) error {
 // ---- 局域网接口 ----
 
 func (pj *Project) peerProject(w http.ResponseWriter, r *http.Request) {
-	v := projectView{Name: pj.config().Name, Files: pj.fileShareOn()}
+	v := projectView{Name: pj.config().Name, Files: pj.fileShareOn(), NoAuto: pj.config().NoAutoBackup}
 	if st := pj.getStore(); st != nil {
 		v.Info = st.Info()
 	}

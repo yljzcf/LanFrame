@@ -409,7 +409,7 @@ func (pj *Project) syncPeer(p Device) {
 		}
 		return
 	}
-	pj.members.seen(p, view.Files)
+	pj.members.seen(p, view)
 	st := pj.getStore()
 	if st != nil && view.Info != nil {
 		if changed, err := st.SetInfo(view.Info); err != nil {

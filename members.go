@@ -26,7 +26,8 @@ type Peer struct {
 	Online   bool                `json:"online"` // 程序开着，并且还在这个项目里（没归档、没移除）
 	LastSeen int64               `json:"lastSeen"`
 	Version  string              `json:"version,omitempty"`
-	Files    bool                `json:"files"` // 对方开放了共享文件夹里的文件给同事下载
+	Files    bool                `json:"files"`            // 对方开放了共享文件夹里的文件给同事下载
+	NoAuto   bool                `json:"noAuto,omitempty"` // 对方不让自动备份他分享的文件
 	Videos   []*media.VideoEntry `json:"videos"`
 }
 
@@ -35,6 +36,7 @@ type member struct {
 	active   bool // 最近一次握手时还在这个项目里
 	lastSeen int64
 	files    bool
+	noAuto   bool
 	videos   []*media.VideoEntry
 }
 
@@ -89,7 +91,7 @@ func (ms *members) save() {
 }
 
 // seen 记下一个成员在线。
-func (ms *members) seen(d Device, files bool) {
+func (ms *members) seen(d Device, v projectView) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	p := ms.m[d.ID]
@@ -97,7 +99,7 @@ func (ms *members) seen(d Device, files bool) {
 		p = &member{}
 		ms.m[d.ID] = p
 	}
-	p.active, p.lastSeen, p.files = true, time.Now().UnixMilli(), files
+	p.active, p.lastSeen, p.files, p.noAuto = true, time.Now().UnixMilli(), v.Files, v.NoAuto
 	ms.known[d.ID] = knownPeer{Name: d.Name, LastSeen: p.lastSeen, Version: d.Version}
 }
 
@@ -145,7 +147,7 @@ func (pj *Project) peers() []Peer {
 		d := devices[id]
 		out = append(out, Peer{
 			ID: id, Name: d.Name, Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online,
-			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos,
+			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, NoAuto: m.noAuto, Videos: m.videos,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -328,6 +328,7 @@ func (pj *Project) tick(i int, paused bool) {
 		return
 	}
 	pj.rescan()
+	pj.autoBackup()
 	// 清理被删批注的图片要把图片文件夹整个读一遍，一分钟一次就够了
 	if st := pj.getStore(); st != nil && i%12 == 0 {
 		st.GC()

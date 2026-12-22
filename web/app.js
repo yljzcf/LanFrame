@@ -142,6 +142,7 @@ async function refresh() {
   $('#paused-bar').hidden = !s.paused;
   if (renderUpdate()) return;
   renderUpdateSettings();
+  renderAutoHint();
   $('#share-error').hidden = !S.shareError;
   if ($('#share-error-text').textContent !== (S.shareError || '')) $('#share-error-text').textContent = S.shareError || '';
   renderVideos();
@@ -301,7 +302,7 @@ function videoRow(v, ownerId, sub) {
   return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${v.fp}">
     <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
       ${v.backup ? `<span class="sub-note" title="原主人那边已经没有这个文件，这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
-    ${v.missing ? '<span class="ver">文件已不在</span>' : ''}
+    ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtSize(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
     ${n ? `<span class="badge" title="批注数">${n}</span>` : ''}</div>
     ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
@@ -309,12 +310,18 @@ function videoRow(v, ownerId, sub) {
       ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
 }
 
+// tooBig：开着自动备份时，这个文件是不是因为太大没有自动备份
+function tooBig(v, ownerId) {
+  const ab = S.project?.autoBackup;
+  return !!ab?.on && ownerId !== S.me.id && !v.missing && !v.local && v.size > ab.limitMB * (1 << 20);
+}
+
 // backupButton 是同事的视频下面的"备份"：拿一份存到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
 // 自己的视频没有这个按钮；已经备份过（对勾）、正在备份（转圈）时按钮变灰。
 function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
   if (v.local) return `<button disabled title="已经备份在你共享文件夹的“备份”里">${ico('check')}<span>备份</span></button>`;
-  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d))) return `<button disabled title="正在备份，点左上角“下载”能看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
+  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“下载”能看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
   return btn('backup', '备份', `data-vtool="backup" title="备份${noun(v)}：拿一份原文件存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"`);
 }
 
@@ -327,7 +334,7 @@ function renderVideos() {
   const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
   for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], files: p.files });
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
-  const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing, tourDemo]);
+  const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
   let html = groups.map((g) => {
@@ -2461,6 +2468,7 @@ async function removeProject(id) {
 function openSetup(folder) {
   const pj = S.project;
   const info = pj.info || {};
+  const ab = pj.autoBackup;
   const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
   const people = [{ id: S.me.id, name: nameOf(S.me.id) }, ...S.people.map((p) => ({ id: p.id, name: personName(p.id, p.name) }))];
   if (info.lead && !people.some((p) => p.id === info.lead)) people.push({ id: info.lead, name: info.leadName });
@@ -2476,6 +2484,9 @@ function openSetup(folder) {
     <div class="info-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(pj.shareDir)}</span>${btn('swap', '更换', 'class="mini" id="su-change" title="换一个文件夹，原来的留着不动"')}</div>
     <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
     <label class="toggle" title="同事能浏览、下载你在这个项目里的“分享”和“备份”，也能备份你分享的视频、图片、音频；只能拿，不能改、不能删。关掉后同事仍然能看你分享的东西"><input type="checkbox" data-toggle="fileShare" ${S.fileShare ? 'checked' : ''}><span>允许同事下载我共享文件夹里的所有文件</span></label>
+    <label class="toggle" title="关掉后，同事的程序不会自动把你分享的文件存一份；他们自己点“备份”照常能用"><input type="checkbox" data-toggle="allowAuto" ${ab.allow ? 'checked' : ''}><span>允许同事自动备份我分享的文件</span></label>
+    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动拿一份存到你的“备份”里：对方不在线时也能看，播放更流畅。只备份最新的版本">自动备份同事分享的文件</label>，每个不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
+      <div class="hint" id="su-auto-hint"></div></span></div>
     <div class="row">${btn('backup', '归档', 'id="su-archive" title="收起标签页，不再分享和同步；文件夹留着，随时能恢复"')}${btn('x', '移除', 'id="su-remove" title="从这台电脑上拿掉这个项目；文件夹不删"')}</div>
     <div class="section">
       <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
@@ -2505,9 +2516,24 @@ function openSetup(folder) {
   $('#su-cancel').onclick = closeModal;
   $('#su-update').addEventListener('click', updateAction);
   renderUpdateSettings();
+  renderAutoHint();
+  $('#su-limit').addEventListener('change', async (e) => {
+    const limitMB = Number(e.target.value.trim());
+    try {
+      if (!Number.isInteger(limitMB) || limitMB < 1) throw new Error('大小填一个整数，单位是 MB');
+      await post(`/api/p/${pj.id}/autobackup`, { limitMB });
+      await refresh();
+      err.textContent = '';
+    } catch (ex) {
+      e.target.value = S.project.autoBackup.limitMB;
+      err.textContent = ex.message;
+    }
+  });
   document.querySelectorAll('[data-toggle]').forEach((box) => box.addEventListener('change', async () => {
     try {
       if (box.dataset.toggle === 'fileShare') await post(`/api/p/${pj.id}/fileshare`, { on: box.checked });
+      else if (box.dataset.toggle === 'autoBackup') await post(`/api/p/${pj.id}/autobackup`, { on: box.checked });
+      else if (box.dataset.toggle === 'allowAuto') await post(`/api/p/${pj.id}/autobackup`, { allow: box.checked });
       else await post('/api/toggle', { name: box.dataset.toggle, on: box.checked });
       await refresh();
       const silent = document.querySelector('[data-toggle=silentStart]');
@@ -2623,9 +2649,9 @@ async function startDownload() {
 
 const dlStates = {
   queued: '排队中', running: '下载中', waiting: '等对方上线，上线后自动接着下', paused: '服务已暂停，恢复后接着下',
-  archived: '项目已归档，恢复后接着下', retrying: '网络不稳，正在重试', done: '已下载', partial: '部分文件没下载成功', failed: '下载失败', canceled: '已取消',
+  archived: '项目已归档，恢复后接着下', nospace: '磁盘快满了，先停下', retrying: '网络不稳，正在重试', done: '已下载', partial: '部分文件没下载成功', failed: '下载失败', canceled: '已取消',
 };
-const dlActive = (d) => ['queued', 'running', 'waiting', 'paused', 'archived', 'retrying'].includes(d.state);
+const dlActive = (d) => ['queued', 'running', 'waiting', 'paused', 'archived', 'nospace', 'retrying'].includes(d.state);
 
 function fmtLeft(sec) {
   if (sec < 60) return `${Math.ceil(sec)} 秒`;
@@ -2637,7 +2663,7 @@ let dlSeen = null; // 已经提示过"下载完了"的下载
 
 // renderDownloads 在每次轮询时更新：侧栏顶部"下载"上的数字、下载完的提示、开着的下载列表。
 function renderDownloads() {
-  const list = S.downloads || [];
+  const list = (S.downloads || []).filter((d) => !d.auto); // 自动备份的不打扰，只在下载列表里看得到
   const active = list.filter(dlActive).length;
   // 侧栏顶部的"下载"：下载中的是蓝色数字，没下载成功的是红色数字
   const failed = list.filter((d) => d.state === 'failed' || d.state === 'partial').length;
@@ -2660,6 +2686,33 @@ function renderDownloads() {
     $('#dl-done-bar').hidden = false;
   }
   if (modalKind === 'downloads') renderDownloadList();
+  // 自动备份因为磁盘快满停下时提示一次，腾出空间、下次再停时再提示
+  const ab = S.project.autoBackup;
+  if (!ab.low) autoLowSeen = '';
+  $('#auto-bar').hidden = !ab.low || autoLowSeen === pid;
+  if (ab.low) $('#auto-text').textContent = lowText(ab);
+}
+
+let autoLowSeen = ''; // 关掉过提示的项目
+const lowText = (ab) => `磁盘只剩 ${fmtBytes(ab.free)}，自动备份先停下了。至少要留 20 GB，腾出空间后会自动接着备份。`;
+$('#auto-actions').onclick = (e) => {
+  const act = e.target.closest('[data-act]')?.dataset.act;
+  if (!act) return;
+  autoLowSeen = pid;
+  $('#auto-bar').hidden = true;
+  if (act === 'settings') openSetup();
+};
+
+// renderAutoHint 是"设置"里自动备份下面的一行：还有多少没备份、磁盘剩多少（窗口开着时跟着变）
+function renderAutoHint() {
+  const el = $('#su-auto-hint');
+  const ab = S.project?.autoBackup;
+  if (!el || !ab) return;
+  const many = `${ab.todo} 个，共 ${fmtBytes(ab.bytes)}`;
+  const text = ab.on && ab.low ? lowText(ab)
+    : `${ab.on ? (ab.todo ? `还有 ${many}没备份，一次下一个` : '在线同事分享的都备份好了') : (ab.todo ? `现在打开的话，会备份 ${many}` : '现在没有要备份的')}。${ab.free ? `磁盘剩余 ${fmtBytes(ab.free)}，不到 20 GB 时先停下。` : ''}`;
+  if (el.textContent !== text) el.textContent = text;
+  el.classList.toggle('warn', !!(ab.on && ab.low));
 }
 
 function openDownloads() {
@@ -2681,13 +2734,13 @@ function renderDownloadList() {
     if (d.state === 'running' && d.speed > 0) info.push(`${fmtBytes(Math.round(d.speed))}/秒`, `还要 ${fmtLeft((d.size - d.got) / d.speed)}`);
     const btns = [];
     const id = `data-id="${esc(d.id)}"`;
-    if (dlActive(d)) btns.push(btn('x', '取消', `data-dl-act="cancel" ${id} title="取消下载"`));
+    if (dlActive(d)) btns.push(btn('x', '取消', `data-dl-act="cancel" ${id} title="${d.auto ? '不备份这个，以后也不自动下' : '取消下载'}"`));
     if (['failed', 'partial', 'canceled'].includes(d.state)) btns.push(btn('retry', '重试', `data-dl-act="retry" ${id}`));
     if (d.state !== 'canceled') btns.push(btn('open', '打开', `data-dl-act="reveal" ${id} title="打开所在文件夹"`));
     if (!dlActive(d)) btns.push(btn('trash', '删除', `class="danger" data-dl-act="delete" ${id} title="拿来的文件移到${S.os === 'windows' ? '回收站' : '废纸篓'}，这条记录也删掉"`));
     const errs = [d.err, ...(d.failed || [])].filter(Boolean);
     return `<div class="dl-item ${d.state}">
-      <div class="row"><b class="dl-name">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b><span class="muted">来自 ${esc(d.peerName)}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlStates[d.state] || d.state}</span></div>
+      <div class="row"><b class="dl-name">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b>${d.auto ? '<span class="tag auto" title="自动备份的">自动</span>' : ''}<span class="muted">来自 ${esc(d.peerName)}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlStates[d.state] || d.state}</span></div>
       <div class="progress"><div style="width:${pct.toFixed(1)}%"></div></div>
       <div class="row"><span class="muted">${info.join(' · ')}</span><span class="spacer"></span>${btns.join('')}</div>
       ${errs.map((e) => `<div class="error dl-err">${esc(e)}</div>`).join('')}

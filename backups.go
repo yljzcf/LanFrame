@@ -149,7 +149,8 @@ func (pj *Project) videoView() (mine []*media.VideoEntry, peers []Peer) {
 
 // startVideoBackup 把同事的一个视频备份到本机的"备份/原主人/…"里（列表上的"备份视频"）。
 // 按指纹拿：原主人在线、文件还在就从他那里拿，不然从在线的、存着备份的同事那里拿。
-func (pj *Project) startVideoBackup(owner, fp string) error {
+// auto 是程序自动备份的（见 autobackup.go），不是用户点的。
+func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	if !media.ValidFP(fp) || owner == "" {
 		return errors.New("视频信息不完整")
 	}
@@ -204,6 +205,12 @@ func (pj *Project) startVideoBackup(owner, fp string) error {
 	defer pj.app.dl.mu.Unlock()
 	for _, j := range pj.app.dl.jobs {
 		if j.Project == pj.id && j.FP == fp && !j.finished() {
+			if j.Auto && !auto { // 自动备份排着队的，用户等不及自己点了：提到前面
+				j.Auto = false
+				pj.app.dl.saveLocked()
+				pj.app.dl.kick()
+				return nil
+			}
 			return errors.New("这个视频已经在备份了，左边列表底部能看进度")
 		}
 	}
@@ -221,7 +228,7 @@ func (pj *Project) startVideoBackup(owner, fp string) error {
 	}
 	j := &dlJob{
 		ID: store.RandomHex(8), Project: pj.id, Peer: owner, PeerName: originName, Name: filepath.Base(f.Local), Local: f.Local,
-		FP: fp, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
+		FP: fp, Auto: auto, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
 	}
 	if f.Done {
 		j.doneAt = time.Now()
@@ -239,7 +246,7 @@ func (pj *Project) apiBackupVideo(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	if err := pj.startVideoBackup(body.Owner, body.FP); err != nil {
+	if err := pj.startVideoBackup(body.Owner, body.FP, false); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}

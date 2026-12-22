@@ -319,6 +319,7 @@ const helpTopics = () => [
   { icon: 'download', title: '拿文件', brief: '从同事电脑下载、备份', demo: true, steps: [
     { at: '[data-files], [data-demo=files]', side: 'right', icon: 'folder', title: '浏览同事的文件夹', html: '点同事名字旁的“文件”，勾选要的文件或文件夹下载。' },
     { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '拿来的存在你的“备份”文件夹里。原主人不在时，别的同事也能从你这里看。' },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '不想一个个点', html: '在“设置”里打开自动备份，不太大的文件会自动存一份；超过大小的还是自己点“备份”。' },
     { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `在后台下载，断了会接着下。不要的可以删除，移到${S.os === 'windows' ? '回收站' : '废纸篓'}。` },
   ] },
   { icon: 'help', title: '注意', brief: '别退程序，别动“批注”', steps: [

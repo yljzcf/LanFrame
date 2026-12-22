@@ -63,8 +63,9 @@ type dlJob struct {
 	Created  int64     `json:"created"`
 	Canceled bool      `json:"canceled,omitempty"`
 	// 列表上点"备份视频"建的任务：按指纹拿，原主人（Peer）不在或者已经删了时，从在线的、存着备份的同事那里拿
-	FP  string `json:"fp,omitempty"`
-	Err string `json:"err,omitempty"` // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
+	FP   string `json:"fp,omitempty"`
+	Auto bool   `json:"auto,omitempty"` // 自动备份的，见 autobackup.go
+	Err  string `json:"err,omitempty"`  // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
 
 	speed     float64 // 字节/秒
 	sampleAt  time.Time
@@ -77,10 +78,11 @@ type dlView struct {
 	ID       string   `json:"id"`
 	FP       string   `json:"fp,omitempty"` // "备份视频"的任务才有
 	Project  string   `json:"project"`
+	Auto     bool     `json:"auto,omitempty"`
 	PeerName string   `json:"peerName"`
 	Name     string   `json:"name"`
 	Dir      bool     `json:"dir"`
-	State    string   `json:"state"` // queued running waiting paused archived retrying done partial failed canceled
+	State    string   `json:"state"` // queued running waiting paused archived nospace retrying done partial failed canceled
 	Err      string   `json:"err,omitempty"`
 	Files    int      `json:"files"`
 	Done     int      `json:"done"`
@@ -148,8 +150,8 @@ func (d *downloads) find(id string) *dlJob {
 	return nil
 }
 
-// stateLocked 是一项下载现在的状态。online 是对方在不在线，archived 是项目归档了。
-func (j *dlJob) stateLocked(online, paused, archived bool) string {
+// stateLocked 是一项下载现在的状态。online 是对方在不在线，archived 是项目归档了，low 是磁盘快满了、自动备份停着。
+func (j *dlJob) stateLocked(online, paused, archived, low bool) string {
 	if j.Canceled {
 		return "canceled"
 	}
@@ -175,6 +177,8 @@ func (j *dlJob) stateLocked(online, paused, archived bool) string {
 		return "failed"
 	case archived:
 		return "archived"
+	case active == 0 && low:
+		return "nospace"
 	case active > 0:
 		return "running"
 	case paused:
@@ -494,6 +498,7 @@ func downloadSource(j *dlJob, peers []Peer) (id, addr string) {
 	return "", ""
 }
 
+// scheduleDownloads 安排能开始的下载：用户点的在前；自动备份的只在没有别的在下时才开始，一次一个。
 func (a *App) scheduleDownloads() {
 	// 暂停服务时不走局域网，下载也停下
 	if a.paused() {
@@ -511,26 +516,35 @@ func (a *App) scheduleDownloads() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
-	for _, j := range d.jobs {
-		from := projects[j.Project]
-		if from.pj == nil || j.Canceled || j.Err != "" { // 归档了的项目先不下
-			continue
+	for _, auto := range []bool{false, true} {
+		limit := maxParallel
+		if auto {
+			limit = 1
 		}
-		src, addr := downloadSource(j, from.peers)
-		if addr == "" {
-			continue
-		}
-		for _, f := range j.Files {
-			if d.active >= maxParallel {
-				return
-			}
-			if f.Done || f.Err != "" || f.active || now.Before(f.retryAt) {
+		for _, j := range d.jobs {
+			from := projects[j.Project]
+			if j.Auto != auto || from.pj == nil || j.Canceled || j.Err != "" { // 归档了的项目先不下
 				continue
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			f.active, f.cancel = true, cancel
-			d.active++
-			go from.pj.runDownload(ctx, j, f, src, addr)
+			if auto && from.pj.auto.lowDisk() {
+				continue
+			}
+			src, addr := downloadSource(j, from.peers)
+			if addr == "" {
+				continue
+			}
+			for _, f := range j.Files {
+				if d.active >= limit {
+					break
+				}
+				if f.Done || f.Err != "" || f.active || now.Before(f.retryAt) {
+					continue
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				f.active, f.cancel = true, cancel
+				d.active++
+				go from.pj.runDownload(ctx, j, f, src, addr)
+			}
 		}
 	}
 }
@@ -580,6 +594,9 @@ func (pj *Project) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, ad
 		if j.finished() && !j.Canceled {
 			j.doneAt = time.Now()
 			log.Printf("从 %s 下载完了 %s", j.PeerName, j.Local)
+			if j.Auto {
+				go pj.autoBackup() // 接着备份下一个
+			}
 		}
 	case j.Canceled:
 		os.Remove(f.Local + partExt)
@@ -744,8 +761,9 @@ func (pj *Project) finishFile(peerID string, f *dlFile, part string, size, mtime
 // snapshot 是给网页看的下载列表，最新的在前面。
 func (a *App) downloadsView() []dlView {
 	peers := map[string][]Peer{} // 正在用的项目 -> 里面的同事
+	low := map[string]bool{}
 	for _, pj := range a.active() {
-		peers[pj.id] = pj.peers()
+		peers[pj.id], low[pj.id] = pj.peers(), pj.auto.lowDisk()
 	}
 	paused := a.paused()
 	d := a.dl
@@ -756,12 +774,12 @@ func (a *App) downloadsView() []dlView {
 	for i := len(d.jobs) - 1; i >= 0; i-- {
 		j := d.jobs[i]
 		v := dlView{
-			ID: j.ID, FP: j.FP, Project: j.Project, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir, Files: len(j.Files), Created: j.Created,
+			ID: j.ID, FP: j.FP, Auto: j.Auto, Project: j.Project, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir, Files: len(j.Files), Created: j.Created,
 			Err: j.Err,
 		}
 		here, ok := peers[j.Project]
 		_, addr := downloadSource(j, here)
-		v.State = j.stateLocked(addr != "", paused, !ok)
+		v.State = j.stateLocked(addr != "", paused, !ok, j.Auto && low[j.Project])
 		for _, f := range j.Files {
 			v.Size += f.Size
 			switch {
@@ -798,27 +816,84 @@ func (a *App) downloadsView() []dlView {
 	return out
 }
 
-// stopProject 让一个项目正在下的停下：归档时进度留着，恢复以后接着下；移除时（drop）整个从列表里拿掉，
-// 删掉没下完的部分，已经下完的文件保留。
-func (d *downloads) stopProject(id string, drop bool) {
+// pauseProject 让一个项目正在下的停下，进度留着，项目恢复以后接着下。
+func (d *downloads) pauseProject(id string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, j := range d.jobs {
-		if j.Project != id {
-			continue
-		}
-		j.Canceled = j.Canceled || drop
 		for _, f := range j.Files {
-			if f.active {
+			if j.Project == id && f.active {
 				f.cancel()
-			} else if drop && !f.Done {
-				os.Remove(f.Local + partExt)
 			}
 		}
 	}
-	if drop {
-		d.jobs = slices.DeleteFunc(d.jobs, func(j *dlJob) bool { return j.Project == id })
+}
+
+// drop 把符合的下载从列表里拿掉：正在下的停下，没下完的部分删掉，已经下完的文件保留。
+func (d *downloads) drop(match func(j *dlJob) bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	n := len(d.jobs)
+	d.jobs = slices.DeleteFunc(d.jobs, func(j *dlJob) bool {
+		if !match(j) {
+			return false
+		}
+		j.Canceled = true
+		for _, f := range j.Files {
+			if f.active {
+				f.cancel() // 停下以后 runDownload 删掉 .lanpart
+			} else if !f.Done {
+				os.Remove(f.Local + partExt)
+			}
+		}
+		return true
+	})
+	if len(d.jobs) != n {
+		d.saveLocked()
 	}
+}
+
+// busy 判断一个项目还有没有没下完的。
+func (d *downloads) busy(project string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.ContainsFunc(d.jobs, func(j *dlJob) bool { return j.Project == project && (!j.finished() || hasActive(j)) })
+}
+
+// listed 是一个项目里，下载列表上按指纹拿的那些文件。
+func (d *downloads) listed(project string) map[string]bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	out := map[string]bool{}
+	for _, j := range d.jobs {
+		if j.Project == project && j.FP != "" {
+			out[j.FP] = true
+		}
+	}
+	return out
+}
+
+// trimAuto 只留最近的一些自动备份的记录，免得下载列表越来越长。文件不动。
+func (d *downloads) trimAuto(project string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	extra := -autoKeepDone
+	done := func(j *dlJob) bool { return j.Project == project && j.Auto && j.finished() && !hasActive(j) }
+	for _, j := range d.jobs {
+		if done(j) {
+			extra++
+		}
+	}
+	if extra <= 0 {
+		return
+	}
+	d.jobs = slices.DeleteFunc(d.jobs, func(j *dlJob) bool { // 旧的在前
+		if extra > 0 && done(j) {
+			extra--
+			return true
+		}
+		return false
+	})
 	d.saveLocked()
 }
 
@@ -840,6 +915,9 @@ func (a *App) cancelDownload(id string) error {
 		}
 	}
 	d.saveLocked()
+	if pj := a.project(j.Project); pj != nil && j.Auto {
+		pj.auto.setSkip(j.FP, true) // 不想要的，以后也不自动下
+	}
 	log.Printf("取消了从 %s 下载 %s", j.PeerName, j.Name)
 	return nil
 }
@@ -932,7 +1010,7 @@ func (a *App) deleteDownload(id string) error {
 		d.mu.Unlock()
 		return errors.New("还在下载，先取消再删除")
 	}
-	isDir, local, project := j.Dir, j.Local, j.Project
+	isDir, local, project, fp, auto := j.Dir, j.Local, j.Project, j.FP, j.Auto
 	var done, parts []string
 	for _, f := range j.Files {
 		if f.Done {
@@ -987,6 +1065,9 @@ func (a *App) deleteDownload(id string) error {
 	d.mu.Unlock()
 	log.Printf("把下载的 %s 移到了%s", local, platform.TrashName)
 	if pj := a.project(project); pj != nil {
+		if auto {
+			pj.auto.setSkip(fp, true) // 自己删掉的，不再自动下
+		}
 		go pj.rescan() // 删掉的视频马上从列表里消失，备份按钮也变回来
 	}
 	return nil

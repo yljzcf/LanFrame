@@ -624,7 +624,7 @@ async function onMediaError(src) {
 }
 video.addEventListener('error', () => { if (cur && cur.kind !== 'image' && video.error) onMediaError(video.src); });
 still.addEventListener('error', () => { if (cur && cur.kind === 'image' && still.dataset.fp === cur.fp && still.getAttribute('src')) onMediaError(still.src); });
-still.addEventListener('load', () => { layoutVideo(); renderMeta(); });
+still.addEventListener('load', () => { layoutVideo(); renderMeta(); mediaTour(); });
 
 // ---------- 画面尺寸 ----------
 
@@ -823,7 +823,7 @@ async function loadWave() {
     done({ note: '读不出波形' });
   }
 }
-video.addEventListener('loadedmetadata', () => { renderMeta(); loadWave(); });
+video.addEventListener('loadedmetadata', () => { renderMeta(); loadWave(); mediaTour(); });
 
 function waveLayer(peaks, W, H, color) {
   const c = document.createElement('canvas');
@@ -1079,6 +1079,7 @@ function openEditor(mode, ann) {
   updateTools();
   drawOverlay();
   $('#ed-text').focus();
+  editorTour();
 }
 
 function closeEditor() {
@@ -2224,7 +2225,7 @@ async function updateAction(e) {
 }
 $('#update-actions').onclick = updateAction;
 
-// ---------- 弹窗：设置、使用说明 ----------
+// ---------- 弹窗：设置（说明和引导卡片在 tour.js）----------
 
 function openModal(kind, html) {
   modalKind = kind;
@@ -2394,8 +2395,8 @@ function openAdd() {
       closeModal();
       if (!await switchProject(r.id)) await refresh();
       if (r.note) alert(r.note);
-      if (nick) openHelp();
-      else toast(`已添加项目「${S.project?.name || ''}」`);
+      toast(`已添加项目「${S.project?.name || ''}」`);
+      startTour(!!found.members?.length);
     } catch (e) {
       busy = false;
       if (e.status === 409) await find(); // 刚刚发现有人在用这个码，把是谁的项目给用户看
@@ -2492,14 +2493,7 @@ function openSetup(folder) {
   };
   $('#su-change').onclick = change;
   if (folder) change();
-  $('#su-copy').onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(pj.code);
-      toast('验证码已复制');
-    } catch {
-      getSelection().selectAllChildren($('#su-code')); // 不让写剪贴板时，选中让用户自己复制
-    }
-  };
+  $('#su-copy').onclick = copyCode;
   $('#su-archive').onclick = archiveProject;
   $('#su-remove').onclick = () => removeProject(pj.id);
   $('#su-cancel').onclick = closeModal;
@@ -2535,61 +2529,6 @@ function openSetup(folder) {
       err.textContent = e.message;
     }
   };
-}
-
-function openHelp() {
-  openModal('help', `
-    <h2>使用说明</h2>
-    <h3>项目</h3>
-    <ul>
-      <li>一个验证码就是一个项目，各有自己的共享文件夹、批注、成员和提醒，互不相通。顶上的标签页切换看哪个，没在看的也照常分享和同步。</li>
-      <li>请同事加入：在"设置"里复制验证码发给他。加入或新建别的项目：点标签页旁边的"添加"。</li>
-      <li>做完的项目可以在"设置"里归档，要用时点"添加"恢复。</li>
-    </ul>
-    <h3>看片</h3>
-    <ul>
-      <li>左边是大家分享的视频、图片和音频（名字前的图标区分），绿点表示在线，点一下打开原文件。</li>
-      <li>视频：空格播放/暂停，← → 逐帧，Shift + ← → 一次 10 帧。</li>
-      <li>音频：显示波形，点或拖波形跳到那里；← → 前后 1 秒，Shift 一次 10 秒。</li>
-    </ul>
-    <h3>批注</h3>
-    <ul>
-      <li>视频暂停到那一帧、音频停到那个时间、图片直接，点"批注"（C），画标注（音频没有）、写文字、贴图，再点"发布"。</li>
-      <li>输入 @ 选同事，对方会收到提醒。</li>
-      <li>点批注跳到那一帧（那个时间）、显示画的标注。自己的批注能改、能删，每条都能回复。</li>
-      <li>"导出"把当前版本的批注存成网页，可打印成 PDF。</li>
-    </ul>
-    <h3>提醒</h3>
-    <ul>
-      <li>左上角"提醒"：你分享的文件收到的批注、@ 你的、回复你的，红色数字是未读数。点一条直接跳到那条批注。</li>
-      <li>在提醒里点"通知"开启桌面通知，网页开着、在后台时也会弹出。</li>
-    </ul>
-    <h3>分享</h3>
-    <ul>
-      <li>给同事看的视频、图片、音频放进共享文件夹的"分享"（"我的分享"旁点"文件"）。连续编号的序列帧不列出。</li>
-      <li>名字相近的新文件会问是不是新版本；自己的文件能"改名"、调"版本"。</li>
-      <li>"分享"复制一条链接，同事点开直接打开这个文件。</li>
-    </ul>
-    <h3>从同事那里拿文件</h3>
-    <ul>
-      <li>点同事名字旁的"文件"勾选下载，或选中视频、图片、音频点"备份"，存到你的"备份"里。</li>
-      <li>后台下载，断了会接着下；左上角"下载"看进度，不要的可以删除（移到${S?.os === 'windows' ? '回收站' : '废纸篓'}）。</li>
-      <li>拿来的视频、图片、音频是原主人那份的备份，原主人不在时同事也能从你这里看。</li>
-    </ul>
-    <h3>成员</h3>
-    <ul>
-      <li>右上角"成员"列出这个项目里的人，一台电脑就是一个人。同事没自动出现时，在这里按 IP 添加。</li>
-      <li>新同事用浏览器打开 ${myAddrs()} 下载程序，双击运行，允许防火墙和本地网络访问，再输入项目的验证码。</li>
-    </ul>
-    <h3>注意</h3>
-    <ul>
-      <li>程序在托盘里运行（Mac 在顶部菜单栏，Windows 在右下角），关掉网页不会退出。</li>
-      <li>分享期间别退出程序、别让电脑睡眠，否则同事看不了。</li>
-      <li>只能打开浏览器支持的格式：视频 H.264 等常见编码（ProRes 不行）；图片 JPG、PNG、GIF、WebP、BMP、AVIF；音频 MP3、WAV、M4A、AAC、FLAC、OGG。</li>
-      <li>"批注"文件夹会自动同步，不要手动改动。</li>
-    </ul>
-    <div class="modal-actions">${btn('check', '好的', 'class="primary" id="help-ok"')}</div>`);
-  $('#help-ok').onclick = closeModal;
 }
 
 // ---------- 从同事电脑拿文件 ----------
@@ -2815,6 +2754,8 @@ $('#btn-downloads').onclick = () => S?.project && openDownloads();
 
 $('#btn-help').onclick = () => S?.project && openHelp();
 $('#btn-settings').onclick = () => S?.project && openSetup();
+
+$('#tour').addEventListener('click', onTourClick);
 
 refresh();
 setInterval(refresh, 2000);

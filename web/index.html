@@ -46,6 +46,7 @@
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8"/><path d="M7 21v-7h10v7"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
@@ -61,7 +62,7 @@
   <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个；归档的项目也在这里恢复"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
   <div class="spacer"></div>
   <div id="me"></div>
-  <button id="btn-help" title="使用说明"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
+  <button id="btn-help" title="使用说明，按主题看；也能重看引导卡片"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
   <button id="btn-people" title="这个项目里的人和他们的电脑；同事没自动出现时，在这里按 IP 添加"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
   <button id="btn-settings" title="当前项目的名称、验证码、共享文件夹；用户名、运行选项、本机信息"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
 </header>
@@ -175,6 +176,9 @@
 <div id="toast" hidden></div>
 <!-- 写批注、回复时输入 @ 弹出的成员列表 -->
 <div id="mention-pop" hidden></div>
+<!-- 引导卡片：压暗的一层（挖了洞，洞里的按钮能点）、圈住按钮的框、卡片，见 tour.js -->
+<div id="tour" hidden><div id="tour-shade"></div><div id="tour-ring"></div><div id="tour-card" role="dialog" aria-live="polite"></div></div>
+<script src="/static/tour.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

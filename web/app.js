@@ -149,6 +149,7 @@ async function refresh() {
   checkInbox();
   if (modalKind === 'people') renderPeopleList();
   tryOpenLink();
+  autoStartTour();
   if (cur?.placeholder && findVideo(cur.owner, cur.fp).v && !editor) {
     // 从提醒打开的、当时找不到的视频，现在出现了：按正常的视频重新打开
     selectVideo(cur.owner, cur.fp);
@@ -326,7 +327,7 @@ function renderVideos() {
   const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
   for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], files: p.files });
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
-  const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing]);
+  const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing, tourDemo]);
   if (key === lastListKey) return;
   lastListKey = key;
   let html = groups.map((g) => {
@@ -340,7 +341,9 @@ function renderVideos() {
         ? btn('folder', '文件', `class="mini files-btn" data-files="${esc(g.id)}" title="浏览和下载 ${esc(g.name)} 共享文件夹里的文件"`) : '';
     return `<div class="group-head"><span class="dot ${g.online ? 'on' : ''}"></span>${esc(g.name)}${!g.mine && !g.online ? '（离线）' : ''}${files}</div>${items}`;
   }).join('');
-  if (!(S.peers || []).length) {
+  if (tourDemo) { // 讲"说明"时的示例，见 tour.js
+    if (!cur || !html.includes('data-vtool="backup"') || !html.includes('data-files=')) html += demoListHTML();
+  } else if (!(S.peers || []).length) {
     html += '<div class="empty-group">这个项目里还没有同事。把验证码告诉他们（在"设置"里能复制），加入后会自动出现在这里；没出现的话，点右上角"成员"看看。</div>';
   }
   $('#video-list').innerHTML = html;
@@ -629,7 +632,10 @@ still.addEventListener('load', () => { layoutVideo(); renderMeta(); mediaTour();
 // ---------- 画面尺寸 ----------
 
 function layoutVideo() {
-  if (!cur) return;
+  if (!cur) {
+    if (tourDemo) layoutDemo();
+    return;
+  }
   const area = $('#video-area');
   let w = area.clientWidth;
   let h;
@@ -1228,7 +1234,7 @@ async function loadAnns() {
 function renderComments() {
   const list = $('#comment-list');
   if (!cur) {
-    list.innerHTML = '<div class="muted pad">还没有选视频、图片或音频</div>';
+    list.innerHTML = tourDemo ? demoCommentHTML() : '<div class="muted pad">还没有选视频、图片或音频</div>';
     $('#tl-markers').innerHTML = '';
     return;
   }
@@ -2756,6 +2762,12 @@ $('#btn-help').onclick = () => S?.project && openHelp();
 $('#btn-settings').onclick = () => S?.project && openSetup();
 
 $('#tour').addEventListener('click', onTourClick);
+$('#help').addEventListener('click', onHelpClick);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!$('#help').hidden) closeHelp();
+  else if (tour?.topic) closeTour();
+});
 
 refresh();
 setInterval(refresh, 2000);

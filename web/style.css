@@ -373,20 +373,19 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
 #tour { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
 #tour-shade { position: absolute; inset: 0; background: rgba(0,0,0,.58); pointer-events: auto; }
 #tour.light #tour-shade { display: none; }
-#tour-ring { position: absolute; border: 2px solid var(--accent); border-radius: 9px; box-shadow: 0 0 0 4px rgba(10,132,255,.25); }
+#tour-ring { position: absolute; border: 3px solid var(--accent); border-radius: 9px; box-shadow: 0 0 0 5px rgba(10,132,255,.3); }
 #tour-card {
   position: absolute; width: min(300px, calc(100vw - 20px)); padding: 14px 16px 12px; pointer-events: auto;
-  background: #2c3038; border: 1px solid #454a55; border-radius: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5);
+  background: #2c3038; border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5);
 }
-#tour-card::before {
-  content: ""; position: absolute; width: 10px; height: 10px; background: inherit; transform: rotate(45deg);
-  border: solid #454a55; border-width: 1px 0 0 1px;
+/* 箭头本来朝左，放在哪边由 tour.js 转 */
+#tour-arrow { position: absolute; left: 0; top: 0; width: 40px; height: 26px; overflow: visible; }
+#tour-arrow path {
+  fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 3px rgba(0,0,0,.8)); animation: point 1.1s ease-in-out infinite;
 }
-#tour-card[data-side=""]::before { display: none; }
-#tour-card[data-side=bottom]::before { top: -6px; left: calc(var(--arrow) - 5px); }
-#tour-card[data-side=top]::before { bottom: -6px; left: calc(var(--arrow) - 5px); transform: rotate(225deg); }
-#tour-card[data-side=right]::before { left: -6px; top: calc(var(--arrow) - 5px); transform: rotate(-45deg); }
-#tour-card[data-side=left]::before { right: -6px; top: calc(var(--arrow) - 5px); transform: rotate(135deg); }
+@keyframes point { 0%, 100% { transform: translateX(4px); } 50% { transform: translateX(-3px); } }
+@media (prefers-reduced-motion: reduce) { #tour-arrow path { animation: none; } }
 .tour-head { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .tour-head .ico { width: 18px; height: 18px; color: var(--accent); }
 #tour-card p { margin: 6px 0 10px; color: #c6c9d0; }
@@ -398,12 +397,32 @@ button.quiet { background: none; border-color: transparent; color: var(--muted);
 button.quiet:hover { color: var(--text); }
 kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
 
-/* 说明：主题卡片 */
-.help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.help-card { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; text-align: left; white-space: normal; padding: 12px 14px; border-radius: 9px; }
-.help-card .ico { grid-row: span 2; width: 22px; height: 22px; color: var(--accent); }
+/* 讲"说明"时临时放上的示例 */
+#video-wrap.demo { background: linear-gradient(160deg, #35507a, #6b4b74 55%, #b0704f); }
+#video-wrap.demo #video-msg { background: rgba(0,0,0,.25); }
+.demo-item { display: flex; gap: 8px; align-items: baseline; padding: 7px 12px 7px 26px; background: #2b3a52; }
+.demo-item .name-col { flex: 1; min-width: 0; }
+.demo-item .kind-ico { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; color: var(--muted); }
+.demo-tag { color: var(--muted); border-color: var(--muted); }
+.demo-card { padding: 10px 12px; border-bottom: 1px solid var(--line); background: #2b3a52; }
+.demo-card .actions { display: flex; justify-content: flex-end; }
+.demo-card .actions button { padding: 2px 8px; font-size: 12px; gap: 4px; }
+
+/* 说明：从按钮下面展开的主题 */
+#help { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.35); }
+#help-pop {
+  position: absolute; width: min(440px, calc(100vw - 20px)); max-height: calc(100vh - 80px); padding: 14px;
+  background: #2c3038; border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5);
+}
+#help-pop::before {
+  content: ""; position: absolute; top: -8px; left: calc(var(--arrow) - 7px); width: 14px; height: 14px; background: inherit;
+  transform: rotate(45deg); border: solid var(--accent); border-width: 1px 0 0 1px;
+}
+.help-tip { margin-bottom: 10px; color: #c6c9d0; }
+.help-foot { display: flex; margin-top: 12px; }
+.help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.help-card { display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; text-align: left; white-space: normal; padding: 9px 12px; border-radius: 9px; }
+.help-card:hover { border-color: var(--accent); }
+.help-card .ico { grid-row: span 2; width: 20px; height: 20px; color: var(--accent); }
 .help-card span { font-size: 12px; color: var(--muted); }
-.help-title { display: flex; align-items: center; gap: 8px; }
-.help-title .ico { width: 20px; height: 20px; color: var(--accent); }
-.help-items li { margin-bottom: 10px; }
-@media (max-width: 480px) { .help-grid { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .help-grid { grid-template-columns: 1fr; } }

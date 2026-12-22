@@ -62,7 +62,7 @@
   <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个；归档的项目也在这里恢复"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
   <div class="spacer"></div>
   <div id="me"></div>
-  <button id="btn-help" title="使用说明，按主题看；也能重看引导卡片"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
+  <button id="btn-help" title="使用说明：选一个主题，在界面上指给你看"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
   <button id="btn-people" title="这个项目里的人和他们的电脑；同事没自动出现时，在这里按 IP 添加"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
   <button id="btn-settings" title="当前项目的名称、验证码、共享文件夹；用户名、运行选项、本机信息"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
 </header>
@@ -176,8 +176,15 @@
 <div id="toast" hidden></div>
 <!-- 写批注、回复时输入 @ 弹出的成员列表 -->
 <div id="mention-pop" hidden></div>
-<!-- 引导卡片：压暗的一层（挖了洞，洞里的按钮能点）、圈住按钮的框、卡片，见 tour.js -->
-<div id="tour" hidden><div id="tour-shade"></div><div id="tour-ring"></div><div id="tour-card" role="dialog" aria-live="polite"></div></div>
+<!-- 引导卡片：压暗的一层（挖了洞，洞里的按钮能点）、圈住按钮的框、箭头、卡片，见 tour.js -->
+<div id="tour" hidden>
+  <div id="tour-shade"></div>
+  <div id="tour-ring"></div>
+  <div id="tour-card" role="dialog" aria-live="polite"></div>
+  <svg id="tour-arrow" viewBox="0 0 40 26" aria-hidden="true"><path d="M37 13H6M16 3 5 13l11 10"/></svg>
+</div>
+<!-- 从"说明"按钮下面展开的主题 -->
+<div id="help" hidden><div id="help-pop" role="dialog" aria-label="说明"></div></div>
 <script src="/static/tour.js"></script>
 <script src="/static/app.js"></script>
 </body>

@@ -7,6 +7,8 @@ import (
 	"testing"
 )
 
+const testProject = "0011223344556677"
+
 func newTestIdentity(t *testing.T) *Identity {
 	t.Helper()
 	id, err := LoadIdentity(t.TempDir())
@@ -18,7 +20,7 @@ func newTestIdentity(t *testing.T) *Identity {
 
 func signed(t *testing.T, id *Identity, r *Record) *Record {
 	t.Helper()
-	r.Author = id.ID
+	r.Author, r.Project = id.ID, testProject
 	if err := id.Sign(r); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +29,7 @@ func signed(t *testing.T, id *Identity, r *Record) *Record {
 
 func TestOnlyAuthorCanEditOrDelete(t *testing.T) {
 	author, other := newTestIdentity(t), newTestIdentity(t)
-	st, err := Open(t.TempDir())
+	st, err := Open(t.TempDir(), testProject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +62,7 @@ func TestOnlyAuthorCanEditOrDelete(t *testing.T) {
 func TestDeletedAnnotationStaysDeleted(t *testing.T) {
 	author := newTestIdentity(t)
 	share := t.TempDir()
-	st, _ := Open(share)
+	st, _ := Open(share, testProject)
 	ann := AuthorTag(author.ID) + RandomHex(8)
 	create := signed(t, author, &Record{ID: ann, Type: "create", Ann: ann, Clock: 1,
 		Video: &VideoRef{FP: "f", Owner: author.ID}, Content: &Content{Text: "x"}})
@@ -75,7 +77,7 @@ func TestDeletedAnnotationStaysDeleted(t *testing.T) {
 	}
 	// 有人把旧文件手动放回文件夹，重新打开时也会被清掉
 	writeJSONFile(t, filepath.Join(share, SyncDirName, "records", ann+".json"), create)
-	st2, _ := Open(share)
+	st2, _ := Open(share, testProject)
 	items, deleted := st2.Annotations("f", author.ID)
 	if len(items) != 0 || len(deleted) != 1 {
 		t.Fatalf("重新打开后状态不对：items=%d deleted=%d", len(items), len(deleted))

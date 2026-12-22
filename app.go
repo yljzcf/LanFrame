@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -24,38 +24,33 @@ import (
 )
 
 type Config struct {
-	Nickname    string   `json:"nickname"`
-	ShareDir    string   `json:"shareDir"`
-	TeamKey     string   `json:"teamKey,omitempty"`
-	ManualPeers []string `json:"manualPeers,omitempty"`
-	SilentStart bool     `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
-	Paused      bool     `json:"paused,omitempty"`      // 程序留在后台，但不分享、不同步
-	NoFileShare bool     `json:"noFileShare,omitempty"` // 不让同事下载共享文件夹里的文件（默认开放）
-	// 0.4.0 起共享文件夹分成三个子文件夹，里面的所有文件同事都能下载。从旧版本更新上来的人提示过一次就记下来；
-	// 新设置的人在设置页上已经看到了。LayoutNote 是整理共享文件夹的结果（挪了几项），提示时一起说
-	FileShareNotified bool   `json:"fileShareNotified,omitempty"`
-	LayoutNote        string `json:"layoutNote,omitempty"`
+	Nickname    string          `json:"nickname"`
+	Projects    []ProjectConfig `json:"projects,omitempty"` // 参加的项目，见 project.go
+	ManualPeers []string        `json:"manualPeers,omitempty"`
+	SilentStart bool            `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
+	Paused      bool            `json:"paused,omitempty"`      // 程序留在后台，但不分享、不同步
 }
 
 type App struct {
-	dataDir string
-	port    int
-	videos  *media.VideoLib
-	peers   *Peers
-	client  *http.Client // 访问其他电脑的小请求
-	stream  *http.Client // 转发视频，不设总超时
-	upd     *updater
-	dl      *downloads // 从同事那里拿的文件，见 downloads.go
-	inbox   *inbox     // 提醒的已读状态，见 notify.go
+	dataDir  string
+	port     int
+	peers    *Peers
+	sessions *sessions    // 发给同事的通行证，见 auth.go
+	client   *http.Client // 访问其他电脑的小请求
+	stream   *http.Client // 转发视频，不设总超时
+	upd      *updater
+	dl       *downloads // 从同事那里拿的文件，见 downloads.go
 
 	mu       sync.Mutex
 	id       *store.Identity
 	cfg      Config
-	store    *store.Store
-	versions *media.Versions
-	backups  *media.Backups // 从同事那里拿来的视频，见 internal/media/backups.go
-	onChange func()         // 设置变了时通知托盘刷新，有托盘时才有
-	shareErr string         // 共享文件夹打不开的原因
+	projects []*Project // 正在用的项目，归档的只在配置里
+	revision string     // 项目版本号，见 rev()
+	unread   int        // 上次告诉托盘的未读数
+	onChange func()     // 设置变了时通知托盘刷新，有托盘时才有
+
+	saveMu sync.Mutex // 改配置一次一个，见 editConfig
+	projMu sync.Mutex // 添加、归档、恢复、移除项目一次一个
 }
 
 func newApp(dataDir string, port int) (*App, error) {
@@ -64,21 +59,19 @@ func newApp(dataDir string, port int) (*App, error) {
 		return nil, err
 	}
 	a := &App{
-		dataDir: dataDir,
-		port:    port,
-		id:      id,
-		videos:  media.NewVideoLib(),
-		peers:   newPeers(),
-		upd:     newUpdater(dataDir),
-		dl:      loadDownloads(dataDir),
-		inbox:   loadInbox(dataDir),
-		client:  &http.Client{Timeout: 30 * time.Second},
+		dataDir:  dataDir,
+		port:     port,
+		id:       id,
+		revision: store.RandomHex(8),
+		peers:    newPeers(),
+		sessions: newSessions(),
+		upd:      newUpdater(dataDir),
+		client:   &http.Client{Timeout: 30 * time.Second},
 		stream: &http.Client{Transport: &http.Transport{
 			DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
 			ResponseHeaderTimeout: 10 * time.Second,
 		}},
 	}
-	a.peers.loadKnown(dataDir)
 	data, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
@@ -88,78 +81,39 @@ func newApp(dataDir string, port int) (*App, error) {
 			return nil, err
 		}
 	}
-	if a.cfg.ShareDir != "" {
-		if err := a.openShare(a.cfg.ShareDir, false); err != nil {
+	a.dl = loadDownloads(dataDir, a.cfg.Projects)
+	for _, c := range a.config().Projects {
+		if c.Archived {
+			continue
+		}
+		pj, err := a.load(c)
+		if err != nil {
+			log.Printf("项目「%s」加载失败：%v", c.Name, err)
+			continue
+		}
+		if _, err := pj.openShare(c.ShareDir, false, nil); err != nil {
 			log.Printf("打开共享文件夹失败：%v", err)
 		}
+		a.attach(pj)
 	}
 	return a, nil
 }
 
-// openShare 打开共享文件夹。先整理成三个子文件夹（见 internal/store/layout.go）：从旧版本更新上来的，
-// 或者 move 为真时（用户换了共享文件夹并确认过），把原有的东西挪进"分享"。
-func (a *App) openShare(dir string, move bool) error {
-	layout, err := store.PrepareShare(dir, move)
-	var st *store.Store
-	if err == nil {
-		st, err = store.Open(dir)
-	}
-	if err != nil {
-		a.mu.Lock()
-		a.store, a.versions, a.backups, a.shareErr = nil, nil, nil, shareErrorText(dir, err)
-		a.mu.Unlock()
-		return err
-	}
-	if note := layout.Note(); layout.Migrated && note != "" {
-		c := a.config()
-		c.LayoutNote = note
-		if err := a.saveConfig(c); err != nil {
-			log.Printf("保存整理结果失败：%v", err)
-		}
-	}
-	vs := media.LoadVersions(filepath.Join(st.Dir(), "versions.json"))
-	bk := media.LoadBackups(filepath.Join(st.Dir(), "backups.json"))
-	a.mu.Lock()
-	a.store, a.versions, a.backups, a.shareErr = st, vs, bk, ""
-	a.mu.Unlock()
-	a.rescan()
-	return nil
-}
-
-// shareErrorText 把打不开共享文件夹的原因说成用户能照着做的话。
-func shareErrorText(dir string, err error) string {
-	if errors.Is(err, fs.ErrPermission) && runtime.GOOS == "darwin" {
-		return "macOS 没有允许「局域网审片」访问共享文件夹 " + dir + "。" +
-			"请打开 系统设置 → 隐私与安全性 → 文件与文件夹，找到「局域网审片」，打开对应的文件夹（比如\"桌面文件夹\"）；列表里没有的话，点下面的\"重试\"，系统会弹出询问。" +
-			"程序更新后可能需要重新允许一次；共享文件夹放在桌面、文稿、下载以外的地方（比如个人文件夹下新建一个）就不会被询问。"
-	}
-	if errors.Is(err, fs.ErrNotExist) {
-		return "共享文件夹 " + dir + " 不存在了，可能被移动、删除，或者所在的移动硬盘没接上。请在\"设置\"里重新选择。"
-	}
-	return "打不开共享文件夹 " + dir + "：" + err.Error()
-}
-
-func (a *App) shareError() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.shareErr
-}
-
 // rescan 重新扫描共享文件夹，并把新出现的文件归入版本组。
-func (a *App) rescan() {
-	dir := a.config().ShareDir
+func (pj *Project) rescan() {
+	dir := pj.config().ShareDir
 	if dir == "" {
 		return
 	}
-	a.videos.Scan(dir)
-	if vs, st := a.getVersions(), a.getStore(); vs != nil && st != nil {
+	pj.videos.Scan(dir)
+	if vs, st := pj.getVersions(), pj.getStore(); vs != nil && st != nil {
 		// 备份是同事的视频，不进自己的版本组
-		own, _ := a.getBackups().Split(a.videos.List())
+		own, _ := pj.getBackups().Split(pj.videos.List())
 		vs.Update(own, st.AnnotatedFPs())
 	}
 }
 
-// me 是这台电脑当前的身份，导入身份后会换成新的。
+// me 是这台电脑的身份。
 func (a *App) me() *store.Identity {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -172,25 +126,13 @@ func (a *App) config() Config {
 	return a.cfg
 }
 
-func (a *App) getStore() *store.Store {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.store
-}
-
-func (a *App) getBackups() *media.Backups {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.backups
-}
-
-func (a *App) getVersions() *media.Versions {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.versions
-}
-
-func (a *App) saveConfig(c Config) error {
+// editConfig 改配置并存下来。后台同步也会改（项目名称），所以一次只让一个改，免得互相盖掉。
+func (a *App) editConfig(f func(c *Config)) error {
+	a.saveMu.Lock()
+	defer a.saveMu.Unlock()
+	c := a.config()
+	c.Projects = slices.Clone(c.Projects) // 别处可能正拿着旧的在读
+	f(&c)
 	a.mu.Lock()
 	a.cfg = c
 	a.mu.Unlock()
@@ -219,14 +161,14 @@ func (a *App) paused() bool { return a.config().Paused }
 
 // setPaused 暂停或恢复服务。暂停时程序留在后台：不广播、不同步、不扫描，同事看到的是离线。
 func (a *App) setPaused(on bool) error {
-	c := a.config()
-	c.Paused = on
-	if err := a.saveConfig(c); err != nil {
+	if err := a.editConfig(func(c *Config) { c.Paused = on }); err != nil {
 		return err
 	}
 	platform.SetKeepAwake(!on)
 	if !on {
-		go a.rescan()
+		for _, pj := range a.active() {
+			go pj.rescan()
+		}
 		a.upd.kick(updateKick{github: true}) // 暂停期间没有检查更新，恢复时查一次
 	}
 	log.Printf("服务%s", map[bool]string{true: "已暂停", false: "已恢复"}[on])
@@ -234,9 +176,7 @@ func (a *App) setPaused(on bool) error {
 }
 
 func (a *App) setSilentStart(on bool) error {
-	c := a.config()
-	c.SilentStart = on
-	return a.saveConfig(c)
+	return a.editConfig(func(c *Config) { c.SilentStart = on })
 }
 
 // autostartArgs 是开机启动时用的参数：不转到后台（由系统直接管理），并带上当前的端口和配置目录。
@@ -266,26 +206,12 @@ func (a *App) quit() {
 	os.Exit(0)
 }
 
-func (a *App) setup(nickname, shareDir, teamKey string) error {
-	nickname = strings.TrimSpace(nickname)
-	if nickname == "" || len([]rune(nickname)) > 20 {
+func (a *App) setNickname(name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" || len([]rune(name)) > 20 {
 		return errors.New("用户名不能为空，最多 20 个字")
 	}
-	st, err := os.Stat(shareDir)
-	if err != nil || !st.IsDir() {
-		return errors.New("共享文件夹不存在")
-	}
-	c := a.config()
-	changed := c.ShareDir != shareDir
-	c.Nickname, c.ShareDir, c.TeamKey = nickname, shareDir, strings.TrimSpace(teamKey)
-	c.FileShareNotified = true // 设置页上写着共享文件夹里的文件同事都能下载
-	if err := a.saveConfig(c); err != nil {
-		return err
-	}
-	if changed || a.getStore() == nil {
-		return a.openShare(shareDir, changed) // 换了文件夹时，网页上已经确认过把原有的东西挪进"分享"
-	}
-	return nil
+	return a.editConfig(func(c *Config) { c.Nickname = name })
 }
 
 // Windows 文件名不允许的字符
@@ -293,14 +219,14 @@ var reBadFileChars = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
 
 // renameVideo 修改视频名称；renameFiles 为真时，同时把本机的文件改名为"名称_v版本号"。
 // 指纹只看文件内容，改名后批注照样对得上。返回改名失败的文件说明。
-func (a *App) renameVideo(group, name string, renameFiles bool) ([]string, error) {
+func (pj *Project) renameVideo(group, name string, renameFiles bool) ([]string, error) {
 	name = strings.TrimSpace(name)
 	if name == "" || utf8.RuneCountInString(name) > 100 || reBadFileChars.MatchString(name) || strings.HasSuffix(name, ".") {
 		return nil, errors.New(`名称不能为空，不超过 100 个字，不能包含 \ / : * ? " < > |，也不能以句点结尾`)
 	}
-	vs := a.getVersions()
+	vs := pj.getVersions()
 	if vs == nil {
-		return nil, errors.New("还没有设置共享文件夹")
+		return nil, errors.New("共享文件夹打不开")
 	}
 	members, err := vs.Members(group)
 	if err != nil {
@@ -309,7 +235,7 @@ func (a *App) renameVideo(group, name string, renameFiles bool) ([]string, error
 	var failed []string
 	if renameFiles {
 		for _, m := range members {
-			v := a.videos.Get(m.FP)
+			v := pj.videos.Get(m.FP)
 			if v == nil {
 				continue // 这个版本的文件已经不在了
 			}
@@ -333,22 +259,22 @@ func (a *App) renameVideo(group, name string, renameFiles bool) ([]string, error
 	if err := vs.SetName(group, name); err != nil {
 		return nil, err
 	}
-	a.rescan()
+	pj.rescan()
 	return failed, nil
 }
 
 // fixVersionName 把自己视频的文件名里偏小的版本号改成程序编的号，比如 X_v02.mp4 → X_v06.mp4
 // （版本号规则见 media 的 numberedVersions）。指纹不变，批注不受影响。返回改好的文件名。
-func (a *App) fixVersionName(fp string) (string, error) {
-	vs := a.getVersions()
+func (pj *Project) fixVersionName(fp string) (string, error) {
+	vs := pj.getVersions()
 	if vs == nil {
-		return "", errors.New("还没有设置共享文件夹")
+		return "", errors.New("共享文件夹打不开")
 	}
 	ver, err := vs.VersionOf(fp)
 	if err != nil {
 		return "", err
 	}
-	v := a.videos.Get(fp)
+	v := pj.videos.Get(fp)
 	if v == nil {
 		return "", errors.New("这个版本的文件已经不在了")
 	}
@@ -365,7 +291,7 @@ func (a *App) fixVersionName(fp string) (string, error) {
 		log.Printf("改名失败 %s -> %s：%v", v.Path(), target, err)
 		return "", errors.New("改名失败，文件可能正在被使用（比如同事正在播放），稍后再试")
 	}
-	a.rescan()
+	pj.rescan()
 	return name, nil
 }
 
@@ -379,26 +305,33 @@ func (a *App) start() {
 	go func() {
 		for i := 0; ; i++ {
 			time.Sleep(5 * time.Second)
-			// 共享文件夹打不开时（比如还没允许访问桌面）每 15 秒重试，允许后不用重启就能恢复
-			if dir := a.config().ShareDir; dir != "" && a.getStore() == nil && i%3 == 0 {
-				if a.openShare(dir, false) == nil {
-					log.Printf("共享文件夹已恢复：%s", dir)
-				}
-			}
 			a.checkInbox() // 未读数变了就刷新托盘
-			if i%12 == 0 {
-				a.peers.saveKnown(a.dataDir)
-			}
-			if a.paused() {
-				continue
-			}
-			a.rescan()
-			// 清理被删批注的图片要把图片文件夹整个读一遍，一分钟一次就够了
-			if st := a.getStore(); st != nil && i%12 == 0 {
-				st.GC()
+			for _, pj := range a.active() {
+				pj.tick(i, a.paused())
 			}
 		}
 	}()
+}
+
+// tick 是每个项目每 5 秒做一次的事，i 是第几次。
+func (pj *Project) tick(i int, paused bool) {
+	// 共享文件夹打不开时（比如还没允许访问桌面）每 15 秒重试，允许后不用重启就能恢复
+	if dir := pj.config().ShareDir; dir != "" && pj.getStore() == nil && i%3 == 0 {
+		if _, err := pj.openShare(dir, false, nil); err == nil {
+			log.Printf("共享文件夹已恢复：%s", dir)
+		}
+	}
+	if i%12 == 0 {
+		pj.members.save()
+	}
+	if paused {
+		return
+	}
+	pj.rescan()
+	// 清理被删批注的图片要把图片文件夹整个读一遍，一分钟一次就够了
+	if st := pj.getStore(); st != nil && i%12 == 0 {
+		st.GC()
+	}
 }
 
 // lanAddrs 是本机在局域网里的地址，告诉同事用。

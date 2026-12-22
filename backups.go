@@ -22,16 +22,16 @@ import (
 
 // noteBackup 在一个文件下完、改回原名之前调用：拿来的是同事列表里的视频时，记成原主人视频的备份。
 // 先记再改名，免得扫描先把它当成自己的新视频。转手的备份沿用原来的原主人。
-func (a *App) noteBackup(peerID, local, part string, size int64) {
-	bk := a.getBackups()
+func (pj *Project) noteBackup(peerID, local, part string, size int64) {
+	bk := pj.getBackups()
 	if bk == nil || !media.IsMediaName(local) {
 		return
 	}
 	fp, err := media.Fingerprint(part, size)
-	if err != nil || bk.Has(fp) || a.videos.Get(fp) != nil {
+	if err != nil || bk.Has(fp) || pj.videos.Get(fp) != nil {
 		return // 已经记过；或者自己本来就有这个视频，还算自己的
 	}
-	for _, p := range a.peers.Snapshot() {
+	for _, p := range pj.peers() {
 		if p.ID != peerID {
 			continue
 		}
@@ -43,7 +43,7 @@ func (a *App) noteBackup(peerID, local, part string, size int64) {
 			if v.Origin != "" {
 				origin, name = v.Origin, v.OriginName
 			}
-			if origin == a.me().ID {
+			if origin == pj.app.me().ID {
 				return // 自己的视频，从别人的备份又拿了回来
 			}
 			bk.Add(fp, origin, name, *v)
@@ -54,12 +54,12 @@ func (a *App) noteBackup(peerID, local, part string, size int64) {
 }
 
 // listing 是本机分享的视频列表：自己的带上版本信息，备份带上原主人。
-func (a *App) listing() []*media.VideoEntry {
-	vs, st, bk := a.getVersions(), a.getStore(), a.getBackups()
+func (pj *Project) listing() []*media.VideoEntry {
+	vs, st, bk := pj.getVersions(), pj.getStore(), pj.getBackups()
 	if vs == nil || st == nil {
 		return []*media.VideoEntry{}
 	}
-	own, backups := bk.Split(a.videos.List())
+	own, backups := bk.Split(pj.videos.List())
 	out := []*media.VideoEntry{}
 	for _, e := range vs.Listing(own, st.AnnotatedFPs()) {
 		if !bk.Has(e.FP) { // versions.json 里可能还留着后来才成为备份的视频
@@ -75,8 +75,8 @@ func (a *App) listing() []*media.VideoEntry {
 // videoView 是给本机网页看的视频列表：备份（自己的和同事的）归到原主人名下，在线的备份者记在 holders 里。
 // 优先显示原主人的文件；原主人那边已经删了（文件已不在），或者原主人列表里没有、这次运行里从没见过原主人时，
 // 显示备份版（backup），不替原主人复原文件。/peer/videos 和播放仍然用原始列表，不受影响。
-func (a *App) videoView() (mine []*media.VideoEntry, peers []Peer) {
-	me := a.me().ID
+func (pj *Project) videoView() (mine []*media.VideoEntry, peers []Peer) {
+	me := pj.app.me().ID
 	type held struct {
 		e      *media.VideoEntry
 		holder string
@@ -85,7 +85,7 @@ func (a *App) videoView() (mine []*media.VideoEntry, peers []Peer) {
 	}
 	var backups []held
 	mine = []*media.VideoEntry{}
-	for _, e := range a.listing() {
+	for _, e := range pj.listing() {
 		if e.Origin != "" {
 			backups = append(backups, held{e, "本机", true, true})
 		} else {
@@ -93,11 +93,7 @@ func (a *App) videoView() (mine []*media.VideoEntry, peers []Peer) {
 		}
 	}
 	peers = []Peer{}
-	for _, p := range a.peers.Snapshot() {
-		// 导入身份后，旧电脑如果还开着会用同一个身份出现，不当成同事显示
-		if p.ID == me {
-			continue
-		}
+	for _, p := range pj.peers() {
 		own := []*media.VideoEntry{}
 		for _, e := range p.Videos {
 			if e.Origin != "" {
@@ -153,17 +149,17 @@ func (a *App) videoView() (mine []*media.VideoEntry, peers []Peer) {
 
 // startVideoBackup 把同事的一个视频备份到本机的"备份/原主人/…"里（列表上的"备份视频"）。
 // 按指纹拿：原主人在线、文件还在就从他那里拿，不然从在线的、存着备份的同事那里拿。
-func (a *App) startVideoBackup(owner, fp string) error {
+func (pj *Project) startVideoBackup(owner, fp string) error {
 	if !media.ValidFP(fp) || owner == "" {
 		return errors.New("视频信息不完整")
 	}
-	if owner == a.me().ID {
+	if owner == pj.app.me().ID {
 		return errors.New("这是你自己的视频")
 	}
-	if a.videos.Get(fp) != nil {
+	if pj.videos.Get(fp) != nil {
 		return errors.New("本机已经有这个视频了")
 	}
-	root, err := a.backupRoot()
+	root, err := pj.backupRoot()
 	if err != nil {
 		return err
 	}
@@ -173,7 +169,7 @@ func (a *App) startVideoBackup(owner, fp string) error {
 	// 这个视频的名称和位置：原主人列表里的优先，没有的话用备份者列表里记的（照原主人的）
 	var entry *media.VideoEntry
 	originName := ""
-	peers := a.peers.Snapshot()
+	peers := pj.peers()
 	for _, p := range peers {
 		if p.ID != owner {
 			continue
@@ -204,46 +200,46 @@ func (a *App) startVideoBackup(owner, fp string) error {
 		return fmt.Errorf("%s 所在的磁盘剩余空间不够：要下载 %s，只剩 %s", root, humanSize(entry.Size), humanSize(int64(free)))
 	}
 
-	a.dl.mu.Lock()
-	defer a.dl.mu.Unlock()
-	for _, j := range a.dl.jobs {
-		if j.FP == fp && !j.finished() {
+	pj.app.dl.mu.Lock()
+	defer pj.app.dl.mu.Unlock()
+	for _, j := range pj.app.dl.jobs {
+		if j.Project == pj.id && j.FP == fp && !j.finished() {
 			return errors.New("这个视频已经在备份了，左边列表底部能看进度")
 		}
 	}
-	taken := a.dl.takenPathsLocked()
+	taken := pj.app.dl.takenPathsLocked()
 	f := &dlFile{Path: rel, Local: local, Size: entry.Size, MTime: entry.ModTime}
 	switch {
 	case sameFile(local, f.Size, f.MTime) && !taken[strings.ToLower(local)]:
 		f.Done = true // 文件已经在了（之前拿过，还没扫描到），直接记成备份
 		f.got.Store(f.Size)
-		if bk := a.getBackups(); bk != nil {
+		if bk := pj.getBackups(); bk != nil {
 			bk.Add(fp, owner, originName, *entry)
 		}
 	case taken[strings.ToLower(local)] || fileExists(local):
 		f.Local = uniqueName(filepath.Dir(local), filepath.Base(local), false, taken)
 	}
 	j := &dlJob{
-		ID: store.RandomHex(8), Peer: owner, PeerName: originName, Name: filepath.Base(f.Local), Local: f.Local,
+		ID: store.RandomHex(8), Project: pj.id, Peer: owner, PeerName: originName, Name: filepath.Base(f.Local), Local: f.Local,
 		FP: fp, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
 	}
 	if f.Done {
 		j.doneAt = time.Now()
 	}
-	a.dl.jobs = append(a.dl.jobs, j)
-	a.dl.saveLocked()
-	a.dl.kick()
+	pj.app.dl.jobs = append(pj.app.dl.jobs, j)
+	pj.app.dl.saveLocked()
+	pj.app.dl.kick()
 	log.Printf("开始备份 %s 的视频 %s（%s）到 %s", originName, entry.Name, humanSize(entry.Size), f.Local)
 	return nil
 }
 
-func (a *App) apiBackupVideo(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiBackupVideo(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Owner, FP string }
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	if err := a.startVideoBackup(body.Owner, body.FP); err != nil {
+	if err := pj.startVideoBackup(body.Owner, body.FP); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}

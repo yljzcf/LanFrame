@@ -11,21 +11,15 @@ import (
 
 // 已读：点过的、打开过的视频、全部已读；重启以后还记得。
 func TestInboxRead(t *testing.T) {
-	dataDir := t.TempDir()
-	a, err := newApp(dataDir, 28380)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.openShare(t.TempDir(), false); err != nil {
-		t.Fatal(err)
-	}
+	app := newTestApp(t, "A")
+	a := app.pj()
 	other := mustIdentity(t)
 	st := a.getStore()
 	comment := func(fp string) string {
 		now := time.Now().UnixMilli() + st.NextClock() // 每条都比上一条晚
 		ann := store.AuthorTag(other.ID) + store.RandomHex(8)
-		r := &store.Record{ID: ann, Type: "create", Ann: ann, Clock: st.NextClock(), Time: now,
-			Author: other.ID, AuthorName: "B", Video: &store.VideoRef{FP: fp, Owner: a.me().ID},
+		r := &store.Record{ID: ann, Project: a.id, Type: "create", Ann: ann, Clock: st.NextClock(), Time: now,
+			Author: other.ID, AuthorName: "B", Video: &store.VideoRef{FP: fp, Owner: app.me().ID},
 			Content: &store.Content{Text: "批注"}}
 		if err := other.Sign(r); err != nil {
 			t.Fatal(err)
@@ -38,7 +32,7 @@ func TestInboxRead(t *testing.T) {
 	read := func(body string) {
 		t.Helper()
 		w := httptest.NewRecorder()
-		a.apiInboxRead(w, httptest.NewRequest("POST", "/api/inbox/read", strings.NewReader(body)))
+		a.apiInboxRead(w, httptest.NewRequest("POST", "/inbox/read", strings.NewReader(body)))
 		if w.Code != 200 {
 			t.Fatalf("记已读失败：%d %s", w.Code, w.Body.String())
 		}
@@ -64,7 +58,7 @@ func TestInboxRead(t *testing.T) {
 		t.Fatalf("全部已读以后应该是 0，实际 %d", n)
 	}
 	// 重启后已读状态还在，新来的批注照样是未读
-	a.inbox = loadInbox(dataDir)
+	a.inbox = loadInbox(a.inbox.path)
 	comment("f2")
 	if n := unread(); n != 1 {
 		t.Fatalf("重启后应该只有新来的 1 条未读，实际 %d", n)

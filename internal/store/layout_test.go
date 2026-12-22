@@ -61,7 +61,7 @@ func TestPrepareShareMigrates(t *testing.T) {
 	if res.Migrated || res.Moved != 0 {
 		t.Fatalf("已经整理过，不应该再挪：%+v", res)
 	}
-	st, err := Open(share)
+	st, err := Open(share, testProject)
 	if err != nil || st.Dir() != filepath.Join(share, SyncDirName) {
 		t.Fatalf("批注文件夹应该是\"批注\"：%v %v", st, err)
 	}

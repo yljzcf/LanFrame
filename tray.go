@@ -58,7 +58,7 @@ func (a *App) runTray(url string) {
 				mAuto.Disable()
 			}
 			// 新提醒：Mac 菜单栏图标旁边显示数字，Windows 托盘不能显示文字，写在悬停提示里
-			if n, _ := a.inboxSummary(); n > 0 {
+			if n := a.unreadTotal(); n > 0 {
 				mInbox.SetTitle(fmt.Sprintf("%d 条新提醒", n))
 				mInbox.Show()
 				systray.SetTitle(fmt.Sprint(n))

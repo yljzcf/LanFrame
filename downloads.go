@@ -14,6 +14,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +22,6 @@ import (
 
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
-	"lanreview/internal/update"
 )
 
 // 从同事电脑上拿文件：同事开放的是共享文件夹（见 files.go），这边由程序在后台下载到自己共享文件夹的
@@ -53,6 +53,7 @@ type dlFile struct {
 
 type dlJob struct {
 	ID       string    `json:"id"`
+	Project  string    `json:"project"` // 从哪个项目里拿的，存到这个项目的"备份"里
 	Peer     string    `json:"peer"`
 	PeerName string    `json:"peerName"`
 	Name     string    `json:"name"`  // 存到本机的名字
@@ -63,7 +64,7 @@ type dlJob struct {
 	Canceled bool      `json:"canceled,omitempty"`
 	// 列表上点"备份视频"建的任务：按指纹拿，原主人（Peer）不在或者已经删了时，从在线的、存着备份的同事那里拿
 	FP  string `json:"fp,omitempty"`
-	Err string `json:"err,omitempty"` // 整个任务停下的原因，比如团队口令不一致、本机磁盘满了
+	Err string `json:"err,omitempty"` // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
 
 	speed     float64 // 字节/秒
 	sampleAt  time.Time
@@ -75,10 +76,11 @@ type dlJob struct {
 type dlView struct {
 	ID       string   `json:"id"`
 	FP       string   `json:"fp,omitempty"` // "备份视频"的任务才有
+	Project  string   `json:"project"`
 	PeerName string   `json:"peerName"`
 	Name     string   `json:"name"`
 	Dir      bool     `json:"dir"`
-	State    string   `json:"state"` // queued running waiting paused retrying done partial failed canceled
+	State    string   `json:"state"` // queued running waiting paused archived retrying done partial failed canceled
 	Err      string   `json:"err,omitempty"`
 	Files    int      `json:"files"`
 	Done     int      `json:"done"`
@@ -98,7 +100,8 @@ type downloads struct {
 	kickCh chan struct{}
 }
 
-func loadDownloads(dataDir string) *downloads {
+// loadDownloads 读下载列表。projects 是配置里的项目，已经移除的项目的下载不留。
+func loadDownloads(dataDir string, projects []ProjectConfig) *downloads {
 	d := &downloads{path: filepath.Join(dataDir, "downloads.json"), kickCh: make(chan struct{}, 1)}
 	data, err := os.ReadFile(d.path)
 	if err == nil {
@@ -107,6 +110,9 @@ func loadDownloads(dataDir string) *downloads {
 			d.jobs = nil
 		}
 	}
+	d.jobs = slices.DeleteFunc(d.jobs, func(j *dlJob) bool {
+		return !slices.ContainsFunc(projects, func(c ProjectConfig) bool { return c.ID == j.Project })
+	})
 	// 上次没下完的，进度从已经下好的部分算起
 	for _, j := range d.jobs {
 		for _, f := range j.Files {
@@ -142,8 +148,8 @@ func (d *downloads) find(id string) *dlJob {
 	return nil
 }
 
-// stateLocked 是一项下载现在的状态。online 是对方在不在线。
-func (j *dlJob) stateLocked(online, paused bool) string {
+// stateLocked 是一项下载现在的状态。online 是对方在不在线，archived 是项目归档了。
+func (j *dlJob) stateLocked(online, paused, archived bool) string {
 	if j.Canceled {
 		return "canceled"
 	}
@@ -167,6 +173,8 @@ func (j *dlJob) stateLocked(online, paused bool) string {
 		return "partial"
 	case done+failed == len(j.Files) || j.Err != "":
 		return "failed"
+	case archived:
+		return "archived"
 	case active > 0:
 		return "running"
 	case paused:
@@ -189,14 +197,11 @@ func (j *dlJob) finished() bool {
 }
 
 // backupRoot 是共享文件夹里的"备份"，从同事那里拿的东西都存在这里。共享文件夹打不开时返回原因。
-func (a *App) backupRoot() (string, error) {
-	if a.getStore() == nil {
-		if msg := a.shareError(); msg != "" {
-			return "", errors.New(msg)
-		}
-		return "", errors.New("还没有设置共享文件夹")
+func (pj *Project) backupRoot() (string, error) {
+	if pj.getStore() == nil {
+		return "", errors.New(pj.shareError())
 	}
-	return filepath.Join(a.config().ShareDir, store.BackupDirName), nil
+	return filepath.Join(pj.config().ShareDir, store.BackupDirName), nil
 }
 
 // backupPath 是从同事那里拿的文件存到本机的位置：共享文件夹/备份/来源/剩下的路径。
@@ -239,9 +244,9 @@ func sameFile(local string, size, mtime int64) bool {
 	return d > -2000 && d < 2000
 }
 
-// onlinePeer 返回在线的同事。
-func (a *App) onlinePeer(id string) (Peer, bool) {
-	for _, p := range a.peers.Snapshot() {
+// onlinePeer 返回项目里在线的同事。
+func (pj *Project) onlinePeer(id string) (Peer, bool) {
+	for _, p := range pj.peers() {
 		if p.ID == id && p.Online {
 			return p, true
 		}
@@ -250,32 +255,25 @@ func (a *App) onlinePeer(id string) (Peer, bool) {
 }
 
 // listPeerFiles 向同事要共享文件夹里的文件列表；deep 时把选中的文件夹展开成文件清单。
-func (a *App) listPeerFiles(ctx context.Context, peerID, rel string, deep bool) ([]fileEntry, error) {
-	p, ok := a.onlinePeer(peerID)
+func (pj *Project) listPeerFiles(ctx context.Context, peerID, rel string, deep bool) ([]fileEntry, error) {
+	p, ok := pj.onlinePeer(peerID)
 	if !ok {
 		return nil, errors.New("对方不在线")
 	}
-	u := "http://" + p.Addr + "/peer/files?path=" + url.QueryEscape(rel)
+	u := "/peer/files?path=" + url.QueryEscape(rel)
 	if deep {
 		u += "&deep=1"
 	}
-	req, err := a.peerRequest(ctx, u)
-	if err != nil {
+	resp, err := pj.peerDo(ctx, pj.app.client, p.ID, p.Addr, u, nil)
+	if errors.Is(err, errNotMember) {
 		return nil, err
 	}
-	resp, err := a.client.Do(req)
 	if err != nil {
 		return nil, errors.New("连不上对方，请确认对方的程序开着")
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusForbidden:
-		return nil, errors.New(forbiddenText(resp.Body))
-	case resp.StatusCode != http.StatusOK && !p.Files && !update.Newer(p.Version, "0.3.99"):
-		return nil, errors.New("对方的程序版本太旧，还不能拿文件。等对方自动更新到 0.4.0 以后再试")
-	case resp.StatusCode != http.StatusOK:
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, errors.New(strings.TrimSpace(string(msg)))
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.New(refusedText(resp.Body))
 	}
 	var list []fileEntry
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<20)).Decode(&list); err != nil {
@@ -353,15 +351,16 @@ func (d *downloads) takenPathsLocked() map[string]bool {
 // startDownloads 从同事那里下载选中的文件和文件夹，每一项是一个下载任务。
 // 存到"备份/来源/"里，和已有的合并：已经有一样的文件（大小和修改时间都一样）就不再下，
 // 同名但不一样的存成"名字 (1)"，不覆盖。再拿一次同一个文件夹，等于把备份补全。
-func (a *App) startDownloads(peerID string, paths []string) error {
-	p, ok := a.onlinePeer(peerID)
+func (pj *Project) startDownloads(peerID string, paths []string) error {
+	a := pj.app
+	p, ok := pj.onlinePeer(peerID)
 	if !ok {
 		return errors.New("对方不在线")
 	}
 	if len(paths) == 0 {
 		return errors.New("没有选中文件")
 	}
-	dir, err := a.backupRoot()
+	dir, err := pj.backupRoot()
 	if err != nil {
 		return err
 	}
@@ -381,7 +380,7 @@ func (a *App) startDownloads(peerID string, paths []string) error {
 		if rel = path.Clean(rel); rel == "." || rel == "/" {
 			return errors.New("请选择具体的文件或文件夹")
 		}
-		list, err := a.listPeerFiles(ctx, peerID, rel, true)
+		list, err := pj.listPeerFiles(ctx, peerID, rel, true)
 		if err != nil {
 			return fmt.Errorf("%s：%v", path.Base(rel), err)
 		}
@@ -402,7 +401,7 @@ func (a *App) startDownloads(peerID string, paths []string) error {
 	taken := a.dl.takenPathsLocked()
 	for _, it := range items {
 		j := &dlJob{
-			ID: store.RandomHex(8), Peer: peerID, PeerName: p.Name, Dir: it.dir,
+			ID: store.RandomHex(8), Project: pj.id, Peer: peerID, PeerName: p.Name, Dir: it.dir,
 			Local: backupPath(dir, p.Name, it.rel), Created: time.Now().UnixMilli(), Files: []*dlFile{},
 		}
 		j.Name = filepath.Base(j.Local)
@@ -500,16 +499,24 @@ func (a *App) scheduleDownloads() {
 	if a.paused() {
 		return
 	}
-	peers := a.peers.Snapshot()
+	type source struct {
+		pj    *Project
+		peers []Peer
+	}
+	projects := map[string]source{}
+	for _, pj := range a.active() {
+		projects[pj.id] = source{pj, pj.peers()}
+	}
 	d := a.dl
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	now := time.Now()
 	for _, j := range d.jobs {
-		if j.Canceled || j.Err != "" {
+		from := projects[j.Project]
+		if from.pj == nil || j.Canceled || j.Err != "" { // 归档了的项目先不下
 			continue
 		}
-		src, addr := downloadSource(j, peers)
+		src, addr := downloadSource(j, from.peers)
 		if addr == "" {
 			continue
 		}
@@ -523,7 +530,7 @@ func (a *App) scheduleDownloads() {
 			ctx, cancel := context.WithCancel(context.Background())
 			f.active, f.cancel = true, cancel
 			d.active++
-			go a.runDownload(ctx, j, f, src, addr)
+			go from.pj.runDownload(ctx, j, f, src, addr)
 		}
 	}
 }
@@ -532,7 +539,7 @@ func (a *App) scheduleDownloads() {
 type (
 	errGone  struct{ msg string } // 这个文件拿不到了（对方删了），其他文件照常下
 	errLocal struct{ err error }  // 本机的问题（没权限、磁盘满了），整个任务停下等用户处理
-	errJob   struct{ msg string } // 对方的问题（团队口令不一致、关了文件下载），整个任务停下
+	errJob   struct{ msg string } // 对方的问题（不在这个项目里了、关了文件下载），整个任务停下
 )
 
 var errStalled = errors.New("30 秒没有收到数据，断开重试")
@@ -540,12 +547,9 @@ var errStalled = errors.New("30 秒没有收到数据，断开重试")
 // retryBase 是第一次重试前等的时间，之后每次翻倍，最长 1 分钟。测试里改短。
 var retryBase = 5 * time.Second
 
-// forbiddenText 是对方拒绝时的原因：团队口令不一致，或者对方关闭了文件下载。
-func forbiddenText(body io.Reader) string {
-	msg, _ := io.ReadAll(io.LimitReader(body, 512))
-	if strings.Contains(string(msg), errForbidden.Error()) {
-		return "团队口令和对方的不一致，改成一样的再点\"重试\""
-	}
+// refusedText 是对方拒绝时说的原因，比如关闭了文件下载。
+func refusedText(body io.Reader) string {
+	msg, _ := io.ReadAll(io.LimitReader(body, 1024))
 	if m := strings.TrimSpace(string(msg)); m != "" {
 		return m
 	}
@@ -556,13 +560,13 @@ func (e errGone) Error() string  { return e.msg }
 func (e errLocal) Error() string { return e.err.Error() }
 func (e errJob) Error() string   { return e.msg }
 
-func (a *App) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, addr string) {
-	target := "http://" + addr + "/peer/file?path=" + url.QueryEscape(f.Path)
+func (pj *Project) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, addr string) {
+	target := "/peer/file?path=" + url.QueryEscape(f.Path)
 	if j.FP != "" {
-		target = "http://" + addr + "/peer/video/" + j.FP
+		target = "/peer/video/" + j.FP
 	}
-	progressed, err := a.fetchFile(ctx, src, f, target)
-	d := a.dl
+	progressed, err := pj.fetchFile(ctx, f, src, addr, target)
+	d := pj.app.dl
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	f.active, f.cancel = false, nil
@@ -579,6 +583,7 @@ func (a *App) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, addr st
 		}
 	case j.Canceled:
 		os.Remove(f.Local + partExt)
+	case ctx.Err() != nil: // 项目归档了，先停下，恢复以后接着下
 	case errors.As(err, &gone) && j.FP == "": // "备份视频"的话这台没有了还可以换一台，照常重试
 		f.Err = gone.msg
 	case errors.As(err, &local):
@@ -606,7 +611,7 @@ func (a *App) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, addr st
 // fetchFile 下载一个文件到 本机路径.lanpart，下完核对大小、改回原名，再设成原文件的修改时间。
 // 已经有 .lanpart 时从断点接着下；对方的文件改过的话（If-Range 对不上）对方会返回整个文件，从头下。
 // progressed 表示这一次有没有收到数据。
-func (a *App) fetchFile(ctx context.Context, peerID string, f *dlFile, target string) (progressed bool, err error) {
+func (pj *Project) fetchFile(ctx context.Context, f *dlFile, peerID, addr, target string) (progressed bool, err error) {
 	part := f.Local + partExt
 	if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
 		return false, errLocal{err}
@@ -617,15 +622,12 @@ func (a *App) fetchFile(ctx context.Context, peerID string, f *dlFile, target st
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	req, err := a.peerRequest(ctx, target)
-	if err != nil {
-		return false, err
-	}
+	header := http.Header{}
 	if off > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", off))
-		req.Header.Set("If-Range", time.UnixMilli(f.MTime).UTC().Format(http.TimeFormat))
+		header.Set("Range", fmt.Sprintf("bytes=%d-", off))
+		header.Set("If-Range", time.UnixMilli(f.MTime).UTC().Format(http.TimeFormat))
 	}
-	resp, err := a.stream.Do(req)
+	resp, err := pj.peerDo(ctx, pj.app.stream, peerID, addr, target, header)
 	if err != nil {
 		return false, err
 	}
@@ -652,11 +654,11 @@ func (a *App) fetchFile(ctx context.Context, peerID string, f *dlFile, target st
 			os.Remove(part)
 			return false, errors.New("续传的位置对不上，从头下载")
 		}
-		return false, a.finishFile(peerID, f, part, size, mtime)
+		return false, pj.finishFile(peerID, f, part, size, mtime)
 	case http.StatusNotFound:
 		return false, errGone{"对方已经没有这个文件了"}
 	case http.StatusForbidden:
-		return false, errJob{forbiddenText(resp.Body)}
+		return false, errJob{refusedText(resp.Body)}
 	default:
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
 		return false, fmt.Errorf("对方返回 %d %s", resp.StatusCode, strings.TrimSpace(string(msg)))
@@ -710,13 +712,14 @@ func (a *App) fetchFile(ctx context.Context, peerID string, f *dlFile, target st
 	if got != size {
 		return progressed, fmt.Errorf("收到 %d 字节，应该是 %d 字节，接着下", got, size)
 	}
-	return progressed, a.finishFile(peerID, f, part, size, mtime)
+	return progressed, pj.finishFile(peerID, f, part, size, mtime)
 }
 
 // finishFile 把下完的 .lanpart 改回原名。下载期间有人在本机放了同名文件的话，换一个名字，不覆盖。
 // 改名之前先看是不是同事的视频，是的话记成备份。
-func (a *App) finishFile(peerID string, f *dlFile, part string, size, mtime int64) error {
-	a.dl.mu.Lock()
+func (pj *Project) finishFile(peerID string, f *dlFile, part string, size, mtime int64) error {
+	d := pj.app.dl
+	d.mu.Lock()
 	if size != f.Size || mtime != f.MTime {
 		f.Size, f.MTime = size, mtime
 	}
@@ -724,8 +727,8 @@ func (a *App) finishFile(peerID string, f *dlFile, part string, size, mtime int6
 		f.Local = uniqueName(filepath.Dir(f.Local), filepath.Base(f.Local), false, nil)
 	}
 	local := f.Local
-	a.dl.mu.Unlock()
-	a.noteBackup(peerID, local, part, size)
+	d.mu.Unlock()
+	pj.noteBackup(peerID, local, part, size)
 	if err := os.Rename(part, local); err != nil {
 		return errLocal{err}
 	}
@@ -740,7 +743,10 @@ func (a *App) finishFile(peerID string, f *dlFile, part string, size, mtime int6
 
 // snapshot 是给网页看的下载列表，最新的在前面。
 func (a *App) downloadsView() []dlView {
-	peers := a.peers.Snapshot()
+	peers := map[string][]Peer{} // 正在用的项目 -> 里面的同事
+	for _, pj := range a.active() {
+		peers[pj.id] = pj.peers()
+	}
 	paused := a.paused()
 	d := a.dl
 	d.mu.Lock()
@@ -750,11 +756,12 @@ func (a *App) downloadsView() []dlView {
 	for i := len(d.jobs) - 1; i >= 0; i-- {
 		j := d.jobs[i]
 		v := dlView{
-			ID: j.ID, FP: j.FP, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir, Files: len(j.Files), Created: j.Created,
+			ID: j.ID, FP: j.FP, Project: j.Project, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir, Files: len(j.Files), Created: j.Created,
 			Err: j.Err,
 		}
-		_, addr := downloadSource(j, peers)
-		v.State = j.stateLocked(addr != "", paused)
+		here, ok := peers[j.Project]
+		_, addr := downloadSource(j, here)
+		v.State = j.stateLocked(addr != "", paused, !ok)
 		for _, f := range j.Files {
 			v.Size += f.Size
 			switch {
@@ -789,6 +796,30 @@ func (a *App) downloadsView() []dlView {
 		out = append(out, v)
 	}
 	return out
+}
+
+// stopProject 让一个项目正在下的停下：归档时进度留着，恢复以后接着下；移除时（drop）整个从列表里拿掉，
+// 删掉没下完的部分，已经下完的文件保留。
+func (d *downloads) stopProject(id string, drop bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, j := range d.jobs {
+		if j.Project != id {
+			continue
+		}
+		j.Canceled = j.Canceled || drop
+		for _, f := range j.Files {
+			if f.active {
+				f.cancel()
+			} else if drop && !f.Done {
+				os.Remove(f.Local + partExt)
+			}
+		}
+	}
+	if drop {
+		d.jobs = slices.DeleteFunc(d.jobs, func(j *dlJob) bool { return j.Project == id })
+	}
+	d.saveLocked()
 }
 
 // cancelDownload 取消一项下载：删掉没下完的部分，已经下完的文件保留。
@@ -890,10 +921,6 @@ var trashPath = platform.Trash
 // 文件夹里只有这项下载的文件时整个文件夹一起移走；还有别的东西（再拿一次时另存的、用户自己放的）时只移走这项下载的文件。
 // 没下完的部分直接删掉。只动"备份"里的东西；还在下的要先取消。
 func (a *App) deleteDownload(id string) error {
-	root, err := a.backupRoot()
-	if err != nil {
-		return err
-	}
 	d := a.dl
 	d.mu.Lock()
 	j := d.find(id)
@@ -905,7 +932,7 @@ func (a *App) deleteDownload(id string) error {
 		d.mu.Unlock()
 		return errors.New("还在下载，先取消再删除")
 	}
-	isDir, local := j.Dir, j.Local
+	isDir, local, project := j.Dir, j.Local, j.Project
 	var done, parts []string
 	for _, f := range j.Files {
 		if f.Done {
@@ -916,6 +943,8 @@ func (a *App) deleteDownload(id string) error {
 	}
 	d.mu.Unlock()
 
+	c, _ := a.projectConfig(project)
+	root := filepath.Join(c.ShareDir, store.BackupDirName)
 	for _, p := range append([]string{local}, done...) {
 		if rel, err := filepath.Rel(root, p); err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("%s 不在共享文件夹的\"备份\"里，不能删除", p)
@@ -957,7 +986,9 @@ func (a *App) deleteDownload(id string) error {
 	d.saveLocked()
 	d.mu.Unlock()
 	log.Printf("把下载的 %s 移到了%s", local, platform.TrashName)
-	go a.rescan() // 删掉的视频马上从列表里消失，备份按钮也变回来
+	if pj := a.project(project); pj != nil {
+		go pj.rescan() // 删掉的视频马上从列表里消失，备份按钮也变回来
+	}
 	return nil
 }
 
@@ -987,9 +1018,9 @@ func onlyFiles(dir string, files []string) bool {
 // ---- 本机网页用的接口 ----
 
 // apiPeerFiles 浏览同事共享文件夹里的一层。网页不能直接访问同事的 /peer/，由程序代为去要。
-func (a *App) apiPeerFiles(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiPeerFiles(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	list, err := a.listPeerFiles(r.Context(), q.Get("peer"), q.Get("path"), false)
+	list, err := pj.listPeerFiles(r.Context(), q.Get("peer"), q.Get("path"), false)
 	if err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
@@ -997,7 +1028,7 @@ func (a *App) apiPeerFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, list)
 }
 
-func (a *App) apiStartDownloads(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiStartDownloads(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Peer  string
 		Paths []string
@@ -1006,7 +1037,7 @@ func (a *App) apiStartDownloads(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	if err := a.startDownloads(body.Peer, body.Paths); err != nil {
+	if err := pj.startDownloads(body.Peer, body.Paths); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
@@ -1042,9 +1073,9 @@ func (a *App) apiClearDownloads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-// apiOpenDownloadDir 打开"备份"文件夹。
-func (a *App) apiOpenDownloadDir(w http.ResponseWriter, r *http.Request) {
-	dir, err := a.backupRoot()
+// apiOpenBackup 打开"备份"文件夹。
+func (pj *Project) apiOpenBackup(w http.ResponseWriter, r *http.Request) {
+	dir, err := pj.backupRoot()
 	if err == nil {
 		err = platform.OpenFolder(dir)
 	}
@@ -1056,12 +1087,12 @@ func (a *App) apiOpenDownloadDir(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiOpenShare 打开"分享"文件夹，告诉用户要给同事看的东西放在哪。
-func (a *App) apiOpenShare(w http.ResponseWriter, r *http.Request) {
-	if a.getStore() == nil {
+func (pj *Project) apiOpenShare(w http.ResponseWriter, r *http.Request) {
+	if pj.getStore() == nil {
 		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
 		return
 	}
-	if err := platform.OpenFolder(filepath.Join(a.config().ShareDir, store.OutDirName)); err != nil {
+	if err := platform.OpenFolder(filepath.Join(pj.config().ShareDir, store.OutDirName)); err != nil {
 		httpErr(w, err, http.StatusInternalServerError)
 		return
 	}

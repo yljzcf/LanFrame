@@ -52,8 +52,9 @@ type VideoRef struct {
 // 删除批注也是新增一条 delete 记录。
 type Record struct {
 	ID         string    `json:"id"`
-	Type       string    `json:"type"` // create | edit | delete
-	Ann        string    `json:"ann"`  // 批注 ID，等于 create 记录的 ID
+	Project    string    `json:"project"` // 属于哪个项目（项目标记，见 project.go），别的项目的记录不收
+	Type       string    `json:"type"`    // create | edit | delete
+	Ann        string    `json:"ann"`     // 批注 ID，等于 create 记录的 ID
 	Clock      int64     `json:"clock"`
 	Time       int64     `json:"time"`
 	Author     string    `json:"author"`
@@ -104,13 +105,16 @@ type DeletedView struct {
 type Store struct {
 	mu       sync.Mutex
 	dir      string
+	project  string // 项目标记
+	info     *ProjectInfo
 	recs     map[string]*Record
 	deleted  map[string]*Record // 批注 ID -> 有效的删除记录
 	maxClock int64
 	version  int64
 }
 
-func Open(shareDir string) (*Store, error) {
+// Open 打开一个项目的共享文件夹里的批注。project 是项目标记，只加载、只收下这个项目的记录。
+func Open(shareDir, project string) (*Store, error) {
 	// 共享文件夹本身不存在时不能替用户建（比如移动硬盘没接上，会在本机建出一个同名空文件夹）
 	if st, err := os.Stat(shareDir); err != nil {
 		return nil, err
@@ -118,12 +122,24 @@ func Open(shareDir string) (*Store, error) {
 		return nil, fs.ErrNotExist
 	}
 	dir := syncDirOf(shareDir)
+	info, err := ReadProjectInfo(shareDir)
+	if err != nil {
+		return nil, err
+	}
+	if info != nil && info.Project != project {
+		return nil, &OtherProjectError{info.Name}
+	}
+	if info == nil {
+		if err := shelveOldRecords(dir, project); err != nil {
+			return nil, err
+		}
+	}
 	for _, sub := range []string{"records", "images"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
 			return nil, err
 		}
 	}
-	s := &Store{dir: dir, recs: map[string]*Record{}, deleted: map[string]*Record{}}
+	s := &Store{dir: dir, project: project, info: info, recs: map[string]*Record{}, deleted: map[string]*Record{}}
 	entries, err := os.ReadDir(filepath.Join(dir, "records"))
 	if err != nil {
 		return nil, err
@@ -138,7 +154,7 @@ func Open(shareDir string) (*Store, error) {
 			continue
 		}
 		var r Record
-		if json.Unmarshal(data, &r) != nil || validateRecord(&r) != nil || e.Name() != r.ID+".json" {
+		if json.Unmarshal(data, &r) != nil || validateRecord(&r, project) != nil || e.Name() != r.ID+".json" {
 			log.Printf("忽略无效的批注记录：%s", e.Name())
 			continue
 		}
@@ -157,7 +173,10 @@ func Open(shareDir string) (*Store, error) {
 	return s, nil
 }
 
-func validateRecord(r *Record) error {
+func validateRecord(r *Record, project string) error {
+	if r.Project != project {
+		return errors.New("不是这个项目的批注")
+	}
 	if !reRecordID.MatchString(r.ID) || !reRecordID.MatchString(r.Ann) {
 		return errors.New("ID 格式不对")
 	}
@@ -200,7 +219,7 @@ func validateRecord(r *Record) error {
 
 // Add 校验并保存一条记录。返回 false 表示已存在或被拒绝（比如批注已被删除）。
 func (s *Store) Add(r *Record) (bool, error) {
-	if err := validateRecord(r); err != nil {
+	if err := validateRecord(r, s.project); err != nil {
 		return false, err
 	}
 	s.mu.Lock()

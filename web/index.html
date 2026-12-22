@@ -48,6 +48,7 @@
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></symbol>
   <symbol id="i-start" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M7 3v5h8"/><path d="M7 21v-7h10v7"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <!-- 列表里文件名前面的类型：视频、图片（用上面的 i-image）、音频 -->
   <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
@@ -55,27 +56,26 @@
 </svg>
 <header id="topbar">
   <div class="brand">局域网审片</div>
-  <div id="me"></div>
+  <!-- 每个项目一个标签页，数字是没看的提醒 -->
+  <div id="tabs" role="tablist"></div>
+  <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个；归档的项目也在这里恢复"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
   <div class="spacer"></div>
+  <div id="me"></div>
   <button id="btn-help" title="使用说明"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
-  <button id="btn-people" title="团队里的人和他们的电脑；同事没自动出现时，在这里按 IP 添加"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
-  <button id="btn-settings" title="用户名、团队口令、共享目录、运行选项、本机信息"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
+  <button id="btn-people" title="这个项目里的人和他们的电脑；同事没自动出现时，在这里按 IP 添加"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
+  <button id="btn-settings" title="当前项目的名称、验证码、共享文件夹；用户名、运行选项、本机信息"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
 </header>
 <div id="share-error" hidden>
   <span id="share-error-text"></span>
   <span class="row"><button id="btn-share-retry" class="primary" title="重新打开共享文件夹"><svg class="ico"><use href="#i-retry"/></svg><span>重试</span></button><button id="btn-share-change" title="更换共享文件夹"><svg class="ico"><use href="#i-swap"/></svg><span>更换</span></button></span>
 </div>
 <div id="paused-bar" hidden>
-  <span>服务已暂停：同事看不到你的视频，你也看不到同事的视频和新批注。</span>
+  <span>服务已暂停：所有项目都不分享、不同步，同事看不到你的视频，你也看不到同事的视频和新批注。</span>
   <button id="btn-resume" class="primary" title="恢复服务"><svg class="ico"><use href="#i-play"/></svg><span>恢复</span></button>
 </div>
 <div id="update-bar" hidden>
   <span id="update-text"></span>
   <span class="row" id="update-actions"></span>
-</div>
-<div id="fileshare-bar" hidden>
-  <span id="fileshare-text"></span>
-  <span class="row" id="fileshare-actions"><button class="primary" data-act="ok"><svg class="ico"><use href="#i-check"/></svg><span>好的</span></button><button data-act="settings" title="去设置里看看"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button></span>
 </div>
 <div id="dl-done-bar" hidden>
   <span id="dl-done-text"></span>

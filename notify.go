@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -13,7 +12,7 @@ import (
 )
 
 // 提醒：和我有关的批注、回复、@，从批注记录算出来（internal/store/inbox.go）。
-// 已读状态只记在本机配置目录的 inbox.json 里，不同步给别的电脑。
+// 每个项目各算各的，已读状态只记在本机配置目录的 projects/项目标记/inbox.json 里，不同步给别的电脑。
 
 const inboxLimit = 100 // 提醒列表最多给网页这么多条
 
@@ -30,11 +29,10 @@ type inbox struct {
 	cache  []store.InboxItem // 按批注记录算出来的提醒，记录有变化时重算
 	cached int64             // 算 cache 时批注记录的版本
 	store  *store.Store
-	unread int // 上次告诉托盘的未读数
 }
 
-func loadInbox(dataDir string) *inbox {
-	in := &inbox{path: filepath.Join(dataDir, "inbox.json"), cached: -1}
+func loadInbox(path string) *inbox {
+	in := &inbox{path: path, cached: -1}
 	if data, err := os.ReadFile(in.path); err == nil {
 		if err := json.Unmarshal(data, &in.st); err != nil {
 			log.Printf("提醒的已读记录坏了，从头记：%v", err)
@@ -69,15 +67,15 @@ func (in *inbox) saveLocked() {
 	}
 }
 
-func (a *App) inboxItems() []store.InboxItem {
-	a.inbox.mu.Lock()
-	defer a.inbox.mu.Unlock()
-	return a.inbox.itemsLocked(a.getStore(), a.me().ID)
+func (pj *Project) inboxItems() []store.InboxItem {
+	pj.inbox.mu.Lock()
+	defer pj.inbox.mu.Unlock()
+	return pj.inbox.itemsLocked(pj.getStore(), pj.app.me().ID)
 }
 
 // inboxSummary 是 /api/state 里的提醒概况：未读数，和最新一条的 ID（变了说明有新提醒，网页再来取列表）。
-func (a *App) inboxSummary() (unread int, newest string) {
-	items := a.inboxItems()
+func (pj *Project) inboxSummary() (unread int, newest string) {
+	items := pj.inboxItems()
 	for _, it := range items {
 		if !it.Read {
 			unread++
@@ -89,20 +87,30 @@ func (a *App) inboxSummary() (unread int, newest string) {
 	return unread, newest
 }
 
+// unreadTotal 是所有项目加起来的未读数，给托盘看。
+func (a *App) unreadTotal() int {
+	n := 0
+	for _, pj := range a.active() {
+		u, _ := pj.inboxSummary()
+		n += u
+	}
+	return n
+}
+
 // checkInbox 定时看看未读数变了没有，变了就刷新托盘。
 func (a *App) checkInbox() {
-	n, _ := a.inboxSummary()
-	a.inbox.mu.Lock()
-	changed := n != a.inbox.unread
-	a.inbox.unread = n
-	a.inbox.mu.Unlock()
+	n := a.unreadTotal()
+	a.mu.Lock()
+	changed := n != a.unread
+	a.unread = n
+	a.mu.Unlock()
 	if changed {
 		a.changed()
 	}
 }
 
-func (a *App) apiInbox(w http.ResponseWriter, r *http.Request) {
-	items := a.inboxItems()
+func (pj *Project) apiInbox(w http.ResponseWriter, r *http.Request) {
+	items := pj.inboxItems()
 	if len(items) > inboxLimit {
 		items = items[:inboxLimit]
 	}
@@ -110,7 +118,7 @@ func (a *App) apiInbox(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiInboxRead 记已读：ids 是点过的提醒，fp 是打开过的视频（这个视频的提醒都算看过），all 是"全部已读"。
-func (a *App) apiInboxRead(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs []string
 		FP  string
@@ -120,9 +128,9 @@ func (a *App) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
-	in := a.inbox
+	in := pj.inbox
 	in.mu.Lock()
-	items := in.itemsLocked(a.getStore(), a.me().ID)
+	items := in.itemsLocked(pj.getStore(), pj.app.me().ID)
 	ids := map[string]bool{}
 	for _, id := range body.IDs {
 		ids[id] = true
@@ -155,7 +163,7 @@ func (a *App) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 	}
 	in.mu.Unlock()
 	if changed {
-		a.checkInbox()
+		pj.app.checkInbox()
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }

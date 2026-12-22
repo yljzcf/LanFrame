@@ -59,8 +59,8 @@ func TestUpdateFromPeer(t *testing.T) {
 	defer srv.Close()
 	addr := srv.Listener.Addr().String()
 
-	var info peerInfo
-	if err := b.getJSON(context.Background(), "http://"+addr+"/peer/info", &info); err != nil {
+	info, err := b.fetchInfo(context.Background(), addr)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Version != "0.3.0" || info.Update != "0.3.1" {

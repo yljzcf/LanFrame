@@ -46,19 +46,19 @@ func sharePath(p string) (string, error) {
 	return path.Join(parts...), nil
 }
 
-func (a *App) fileShareOn() bool {
-	c := a.config()
+func (pj *Project) fileShareOn() bool {
+	c := pj.config()
 	return c.ShareDir != "" && !c.NoFileShare
 }
 
 // openShareRoot 打开共享文件夹，之后的访问都不会跳出这个文件夹（包括符号链接）。
 // 打不开时把原因写给对方：关闭了文件下载是 403，同事那边整个下载停下；共享文件夹打不开是 503，同事那边过一会儿重试。
-func (a *App) openShareRoot(w http.ResponseWriter) *os.Root {
-	if !a.fileShareOn() {
+func (pj *Project) openShareRoot(w http.ResponseWriter) *os.Root {
+	if !pj.fileShareOn() {
 		http.Error(w, "对方关闭了文件下载", http.StatusForbidden)
 		return nil
 	}
-	root, err := os.OpenRoot(a.config().ShareDir)
+	root, err := os.OpenRoot(pj.config().ShareDir)
 	if err != nil {
 		http.Error(w, "对方的共享文件夹暂时打不开", http.StatusServiceUnavailable)
 		return nil
@@ -142,13 +142,13 @@ func walkShare(root *os.Root, rel string) ([]fileEntry, error) {
 }
 
 // peerFiles 列出共享文件夹里的一层；带 deep=1 时把选中的文件夹展开成文件清单，下载整个文件夹用。
-func (a *App) peerFiles(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) peerFiles(w http.ResponseWriter, r *http.Request) {
 	rel, err := sharePath(r.URL.Query().Get("path"))
 	if err != nil {
 		httpErr(w, err, http.StatusNotFound)
 		return
 	}
-	root := a.openShareRoot(w)
+	root := pj.openShareRoot(w)
 	if root == nil {
 		return
 	}
@@ -172,13 +172,13 @@ func (a *App) peerFiles(w http.ResponseWriter, r *http.Request) {
 
 // peerFile 把一个文件交给同事。支持 Range，断了能从断点接着下；带 Last-Modified，
 // 续传时对方用 If-Range 判断文件有没有被改过，改过就从头下。
-func (a *App) peerFile(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) peerFile(w http.ResponseWriter, r *http.Request) {
 	rel, err := sharePath(r.URL.Query().Get("path"))
 	if err != nil || rel == "." {
 		httpErr(w, errNoFile, http.StatusNotFound)
 		return
 	}
-	root := a.openShareRoot(w)
+	root := pj.openShareRoot(w)
 	if root == nil {
 		return
 	}

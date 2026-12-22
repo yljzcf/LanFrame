@@ -272,15 +272,15 @@ func (a *App) checkUpdate(k updateKick) {
 }
 
 // updatePeers 是在线、缓存的版本不比自己旧的同事，缓存版本新的在前。exact 不为空时只要缓存的正好是这个版本的。
-func (a *App) updatePeers(exact string) []Peer {
-	var out []Peer
+func (a *App) updatePeers(exact string) []Device {
+	var out []Device
 	for _, p := range a.peers.Snapshot() {
 		usable := update.Valid(p.Update) && !update.Newer(version, p.Update)
 		if p.Online && p.ID != a.me().ID && usable && (exact == "" || p.Update == exact) {
 			out = append(out, p)
 		}
 	}
-	slices.SortStableFunc(out, func(x, y Peer) int {
+	slices.SortStableFunc(out, func(x, y Device) int {
 		switch {
 		case update.Newer(x.Update, y.Update):
 			return -1

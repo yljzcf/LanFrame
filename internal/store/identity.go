@@ -80,33 +80,41 @@ func RandomHex(n int) string {
 	return hex.EncodeToString(b)
 }
 
-func signedBytes(r *Record) ([]byte, error) {
+func (i *Identity) Sign(r *Record) error {
 	c := *r
 	c.Sig = ""
-	return json.Marshal(&c)
-}
-
-func (i *Identity) Sign(r *Record) error {
-	b, err := signedBytes(r)
-	if err != nil {
-		return err
-	}
-	r.Sig = base64.RawURLEncoding.EncodeToString(ed25519.Sign(i.priv, b))
-	return nil
+	sig, err := i.signJSON(&c)
+	r.Sig = sig
+	return err
 }
 
 func verifyRecord(r *Record) bool {
-	pub, err := base64.RawURLEncoding.DecodeString(r.Author)
+	c := *r
+	c.Sig = ""
+	return verifyJSON(r.Author, r.Sig, &c)
+}
+
+// signJSON 对 v 的 JSON 签名。v 里的签名字段要先清空。
+func (i *Identity) signJSON(v any) (string, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(i.priv, b)), nil
+}
+
+func verifyJSON(author, sig string, v any) bool {
+	pub, err := base64.RawURLEncoding.DecodeString(author)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
 		return false
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(r.Sig)
+	s, err := base64.RawURLEncoding.DecodeString(sig)
 	if err != nil {
 		return false
 	}
-	b, err := signedBytes(r)
+	b, err := json.Marshal(v)
 	if err != nil {
 		return false
 	}
-	return ed25519.Verify(ed25519.PublicKey(pub), b, sig)
+	return ed25519.Verify(ed25519.PublicKey(pub), b, s)
 }

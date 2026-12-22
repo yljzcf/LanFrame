@@ -25,6 +25,7 @@
     <h1>{{if .Name}}{{.Name}} {{end}}分享了<span class="what">一个视频</span></h1>
     <p>要在局域网审片程序里看。已经装好的话，先打开程序，再点：</p>
     <a class="open-app" id="open-app" href="#" title="在你电脑上的局域网审片程序里打开"><svg class="ico"><use href="#i-play"/></svg>打开</a>
+    <p class="muted" id="need-code" hidden>它在项目「<span></span>」里，还没加入的话，找{{if .Name}} {{.Name}} {{else}}分享的人{{end}}要这个项目的验证码。</p>
     <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"打开"。手机、平板上看不了。</p>
   </div>
   <h1>加入局域网审片</h1>
@@ -45,22 +46,26 @@
   </ul>
 
   <h2>3. 按网页引导完成设置</h2>
-  <p>程序没有窗口，会自动打开浏览器，填一个用户名、选一个共享目录就能开始。分享视频期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
+  <p>程序没有窗口，会自动打开浏览器，填一个用户名、输入项目的验证码（找{{if .Name}} {{.Name}} {{else}}同事{{end}}要）、选一个放共享文件夹的位置就能开始。分享视频期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
 </div>
 <script>
-// 点分享链接来的：# 后面是分享的文件（v 指纹、o 分享者、k 类型）。在对方自己电脑上的程序里打开（网页接口只给本机用），
+// 点分享链接来的：# 后面是分享的文件（v 指纹、o 分享者、n 项目名称、k 类型）。在对方自己电脑上的程序里打开（网页接口只给本机用），
 // 这台电脑发现对方电脑开着审片程序时直接跳过去，否则显示"打开"按钮和安装步骤。
 (function () {
   var p = new URLSearchParams(location.hash.slice(1));
   if (!p.get('v')) return;
   var appPort = {{.AppPort}};
-  var link = 'http://localhost:' + (appPort || {{.Port}}) + '/#' + new URLSearchParams({ v: p.get('v'), o: p.get('o') || '' });
+  var link = 'http://localhost:' + (appPort || {{.Port}}) + '/#' + new URLSearchParams({ v: p.get('v'), o: p.get('o') || '', n: p.get('n') || '' });
   if (appPort) {
     location.replace(link);
     return;
   }
   document.getElementById('open-app').href = link;
   document.querySelector('#shared .what').textContent = { image: '一张图片', audio: '一段音频' }[p.get('k')] || '一个视频';
+  if (p.get('n')) {
+    document.querySelector('#need-code span').textContent = p.get('n');
+    document.getElementById('need-code').hidden = false;
+  }
   document.getElementById('shared').hidden = false;
 })();
 </script>

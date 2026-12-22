@@ -6,10 +6,15 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 async function api(path, opts = {}) {
   const r = await fetch(path, opts);
   const text = await r.text();
-  if (!r.ok) throw new Error(text.trim() || r.statusText);
+  if (!r.ok) throw Object.assign(new Error(text.trim() || r.statusText), { status: r.status });
   return text ? JSON.parse(text) : null;
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
+
+// 每个项目各有自己的接口，inP 是正在看的项目里的（见"项目和标签页"）
+let pid = '';
+try { pid = localStorage.getItem('project') || ''; } catch { /* 存不了就从第一个项目开始 */ }
+const inP = (path) => `/api/p/${pid}${path}`;
 
 const video = $('#video');   // 视频；音频也用它播放
 const still = $('#still');   // 图片
@@ -119,11 +124,17 @@ const myAddrs = () => (S.addrs || []).map((a) => `<code>http://${a}:${S.port}</c
 // ---------- 状态轮询 ----------
 
 async function refresh() {
+  const asked = pid;
   let s;
-  try { s = await api('/api/state'); } catch { return; }
-  S = s;
-  if (!s.configured) {
-    if (!modalKind) openSetup(true);
+  try { s = await api(`/api/state?p=${pid}`); } catch { return; }
+  if (asked !== pid) return; // 问的时候换了标签页
+  if (s.project && s.project.id !== pid) enterProject(s.project.id); // 第一次打开，或者正在看的项目归档、移除了
+  setState(s);
+  renderTabs();
+  if (!s.me.name || !s.project) {
+    if (cur) leaveVideo();
+    renderVideos();
+    if (!modalKind) openAdd();
     return;
   }
   indexPeople();
@@ -131,8 +142,8 @@ async function refresh() {
   $('#paused-bar').hidden = !s.paused;
   if (renderUpdate()) return;
   renderUpdateSettings();
-  $('#share-error').hidden = !s.shareError;
-  if ($('#share-error-text').textContent !== (s.shareError || '')) $('#share-error-text').textContent = s.shareError || '';
+  $('#share-error').hidden = !S.shareError;
+  if ($('#share-error-text').textContent !== (S.shareError || '')) $('#share-error-text').textContent = S.shareError || '';
   renderVideos();
   renderDownloads();
   checkInbox();
@@ -149,7 +160,16 @@ async function refresh() {
     renderVersionBar();
     if (videoOffline && sourceOnline(cur.fp)) reloadVideo();
   }
-  if (cur && s.annVersion !== annVersion) await loadAnns();
+  if (cur && S.annVersion !== annVersion) await loadAnns();
+}
+
+// setState 记下程序的状态。正在看的项目的东西（列表、成员、批注数……）直接放在 S 上，名称、验证码这些在 S.project 里
+function setState(s) {
+  const p = s.project || {};
+  S = {
+    ...s, mine: p.mine || [], peers: p.peers || [], people: p.people || [], counts: p.counts || {},
+    annVersion: p.annVersion, shareError: p.shareError, fileShare: p.fileShare,
+  };
 }
 
 // sourceOnline 判断现在能不能播放：自己有、原主人在线，或者有人（包括本机）存着备份在线
@@ -158,6 +178,87 @@ function sourceOnline(fp) {
   if ((S.mine || []).some((v) => ok(v, true))) return true;
   return (S.peers || []).some((p) => (p.videos || []).some((v) => ok(v, p.online)));
 }
+
+// ---------- 项目和标签页 ----------
+// 一个验证码是一个项目，各有自己的文件夹、批注、成员和提醒。所有项目都在后台同步，标签页只切换看哪个。
+
+const views = new Map(); // 项目 -> 离开时在看什么，切回来接着看：{ owner, fp, frame }
+let tabsKey = '';
+
+const activeProjects = () => (S?.projects || []).filter((p) => !p.archived);
+const projectName = (id) => (S.projects || []).find((p) => p.id === id)?.name || '';
+
+function renderTabs() {
+  const list = activeProjects();
+  const key = JSON.stringify([pid, list.map((p) => [p.id, p.name, p.unread, p.error])]);
+  if (key === tabsKey) return;
+  tabsKey = key;
+  $('#tabs').innerHTML = list.map((p) => `<div class="tab ${p.id === pid ? 'active' : ''}" role="tab" tabindex="0" aria-selected="${p.id === pid}" data-pid="${p.id}"
+      title="${esc(p.name)}${p.error ? '（共享文件夹打不开）' : ''}${p.unread ? `，${p.unread} 条新提醒` : ''}"><span class="tab-name">${esc(p.name)}</span>${p.error ? '<span class="tab-warn">!</span>' : ''}${p.unread ? `<span class="badge">${p.unread > 99 ? '99+' : p.unread}</span>` : ''}</div>`).join('');
+  $('#tabs .tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+
+const onTab = (e) => { const t = e.target.closest('[data-pid]'); if (t) switchProject(t.dataset.pid); };
+$('#tabs').addEventListener('click', onTab);
+$('#tabs').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  e.stopPropagation(); // 空格不要同时播放视频
+  onTab(e);
+});
+// 标签太多时横向滚动，普通鼠标的滚轮也能滚
+$('#tabs').addEventListener('wheel', (e) => {
+  if (e.deltaX || e.shiftKey) return;
+  e.preventDefault();
+  $('#tabs').scrollLeft += e.deltaY;
+}, { passive: false });
+$('#btn-add').onclick = () => S && openAdd();
+
+// enterProject 把网页换到另一个项目，正在看的文件先收起来。内容等下一次 refresh 拿到
+function enterProject(id) {
+  if (cur) leaveVideo();
+  pid = id;
+  try { localStorage.setItem('project', id); } catch { /* 下次从第一个项目开始 */ }
+  lastListKey = '';
+  namesKey = '';
+}
+
+// switchProject 切换标签页。resume 为真时接着看上次离开时看的文件。用户不想丢下没发布的批注时返回 false
+async function switchProject(id, resume = true) {
+  if (id === pid) return true;
+  if (editor && !confirm('正在写的批注还没发布，确定离开吗？')) return false;
+  if (cur) views.set(pid, { owner: cur.owner, fp: cur.fp, frame });
+  enterProject(id);
+  setState({ ...S, project: null }); // 旧项目的列表马上清掉，新的还没到时点不到
+  renderTabs();
+  await refresh();
+  const v = views.get(id);
+  if (resume && pid === id && v && !cur && selectVideo(v.owner, v.fp) && v.frame) pendingSeek = { fp: v.fp, frame: v.frame };
+  return pid === id;
+}
+
+// leaveVideo 收起正在看的文件，回到什么都没选的样子
+function leaveVideo() {
+  closeEditor();
+  cur = null;
+  focused = null;
+  frame = 0;
+  anns = { items: [], deleted: [] };
+  annVersion = null;
+  videoOffline = false;
+  pendingSeek = null;
+  clearMedia();
+  $('#player').hidden = true;
+  $('#empty-hint').hidden = false;
+  renderComments();
+}
+
+let pendingSeek = null; // 切回标签页时，视频加载出来后跳回离开时的那一帧
+video.addEventListener('loadedmetadata', () => {
+  const p = pendingSeek;
+  pendingSeek = null;
+  if (p && cur?.fp === p.fp && cur.kind !== 'image') seekFrame(p.frame);
+});
 
 // ---------- 视频列表 ----------
 
@@ -212,30 +313,35 @@ function videoRow(v, ownerId, sub) {
 function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
   if (v.local) return `<button disabled title="已经备份在你共享文件夹的“备份”里">${ico('check')}<span>备份</span></button>`;
-  if ((S.downloads || []).some((d) => d.fp === v.fp && dlActive(d))) return `<button disabled title="正在备份，点左上角“下载”能看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
+  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d))) return `<button disabled title="正在备份，点左上角“下载”能看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
   return btn('backup', '备份', `data-vtool="backup" title="备份${noun(v)}：拿一份原文件存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"`);
 }
 
 function renderVideos() {
+  if (!S.project) {
+    lastListKey = '';
+    $('#video-list').innerHTML = '';
+    return;
+  }
   const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
-  for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], keyMismatch: p.keyMismatch, files: p.files });
-  const backing = (S.downloads || []).filter((d) => d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
+  for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], files: p.files });
+  const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
   const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing]);
   if (key === lastListKey) return;
   lastListKey = key;
   let html = groups.map((g) => {
     let items = groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0)).join('')).join('');
     if (!items) {
-      const why = g.mine ? '"分享"里还没有视频、图片或音频' : g.keyMismatch ? '团队口令和你的不一样，看不到对方分享的东西' : '没有分享视频、图片或音频';
+      const why = g.mine ? '"分享"里还没有视频、图片或音频' : '没有分享视频、图片或音频';
       items = `<div class="empty-group">${why}</div>`;
     }
     const files = g.mine ? btn('folder', '文件', 'class="mini files-btn" data-open-share title="打开共享文件夹里的“分享”，要给同事看的视频、图片、音频和其他文件放在这里"')
-      : g.online && g.files && !g.keyMismatch
+      : g.online && g.files
         ? btn('folder', '文件', `class="mini files-btn" data-files="${esc(g.id)}" title="浏览和下载 ${esc(g.name)} 共享文件夹里的文件"`) : '';
     return `<div class="group-head"><span class="dot ${g.online ? 'on' : ''}"></span>${esc(g.name)}${!g.mine && !g.online ? '（离线）' : ''}${files}</div>${items}`;
   }).join('');
   if (!(S.peers || []).length) {
-    html += '<div class="empty-group">还没发现同事的电脑。确认对方已经打开程序；过一会儿还没出现，点右上角"成员"输入对方电脑的 IP。</div>';
+    html += '<div class="empty-group">这个项目里还没有同事。把验证码告诉他们（在"设置"里能复制），加入后会自动出现在这里；没出现的话，点右上角"成员"看看。</div>';
   }
   $('#video-list').innerHTML = html;
 }
@@ -243,7 +349,7 @@ function renderVideos() {
 $('#video-list').addEventListener('click', (e) => {
   const files = e.target.closest('[data-files]')?.dataset.files;
   if (files) { openFiles(files, ''); return; }
-  if (e.target.closest('[data-open-share]')) { post('/api/open-share').catch((err) => alert(err.message)); return; }
+  if (e.target.closest('[data-open-share]')) { post(inP('/open-share')).catch((err) => alert(err.message)); return; }
   // 当前视频名下面的"备份""分享""导出"
   const tool = e.target.closest('[data-vtool]')?.dataset.vtool;
   if (tool === 'share') { shareVideo(); return; }
@@ -304,7 +410,7 @@ function selectVideo(ownerId, fp, ref) {
 function reloadVideo() {
   videoOffline = false;
   showMsg('');
-  const src = `/api/stream/${cur.fp}?owner=${encodeURIComponent(cur.owner)}`;
+  const src = inP(`/stream/${cur.fp}?owner=${encodeURIComponent(cur.owner)}`);
   if (cur.kind === 'image') {
     clearMedia();
     still.dataset.fp = cur.fp;
@@ -394,7 +500,7 @@ async function fixVersionName() {
   const ok = await askConfirm('改正文件名', `「${cur.name}」改成「${to}」。\n\n剪辑软件工程里引用了这个文件的，会显示素材离线。批注不受影响。`, '改正', 'rename');
   if (!ok) return;
   try {
-    await post('/api/versions/fixname', { fp: cur.fp });
+    await post(inP('/versions/fixname'), { fp: cur.fp });
     lastListKey = '';
     await refresh();
     toast(`已改成「${to}」`);
@@ -410,7 +516,7 @@ $('#player').addEventListener('click', async (e) => {
   if (act === 'rename') { openRename(); return; }
   if (act === 'fixname') { fixVersionName(); return; }
   try {
-    await post('/api/versions/answer', { fp: cur.fp, yes: act === 'yes' });
+    await post(inP('/versions/answer'), { fp: cur.fp, yes: act === 'yes' });
     lastListKey = '';
     await refresh();
   } catch (err) {
@@ -432,7 +538,7 @@ function openAdjustVersion() {
   $('#vm-cancel').onclick = closeModal;
   $('#vm-ok').onclick = async () => {
     try {
-      await post('/api/versions/move', { fp: cur.fp, group: $('#vm-group').value });
+      await post(inP('/versions/move'), { fp: cur.fp, group: $('#vm-group').value });
       closeModal();
       lastListKey = '';
       await refresh();
@@ -478,7 +584,7 @@ function openRename() {
   $('#rn-ok').onclick = async () => {
     if (!check()) return;
     try {
-      const r = await post('/api/versions/rename', { group: cur.group, name: $('#rn-name').value.trim(), renameFiles: $('#rn-files').checked });
+      const r = await post(inP('/versions/rename'), { group: cur.group, name: $('#rn-name').value.trim(), renameFiles: $('#rn-files').checked });
       closeModal();
       lastListKey = '';
       await refresh();
@@ -996,7 +1102,7 @@ $('#ed-undo').onclick = () => { editor?.strokes.pop(); drawOverlay(); };
 $('#ed-cancel').onclick = closeEditor;
 
 async function uploadImage(blob) {
-  return (await api('/api/images', { method: 'POST', body: blob })).name;
+  return (await api(inP('/images'), { method: 'POST', body: blob })).name;
 }
 
 // 逐张上传图片，传好一张交给 add；add 返回 false 表示已经用不上了（比如编辑框关了），后面的不再上传
@@ -1024,7 +1130,7 @@ $('#ed-text').addEventListener('paste', (e) => {
 
 function renderAttachments() {
   $('#ed-attachments').innerHTML = editor.attachments
-    .map((n, i) => `<div class="att"><img src="/api/images/${n}"><button data-i="${i}" title="移除">×</button></div>`).join('');
+    .map((n, i) => `<div class="att"><img src="${inP(`/images/${n}`)}"><button data-i="${i}" title="移除">×</button></div>`).join('');
 }
 $('#ed-attachments').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -1083,13 +1189,13 @@ $('#ed-save').onclick = async () => {
     }
     if (editor.mode === 'create') {
       const shot = await captureShot();
-      const r = await post('/api/annotations', {
+      const r = await post(inP('/annotations'), {
         video: { fp: cur.fp, name: cur.name, owner: cur.owner, ownerName: cur.ownerName, fps: fps() },
         content: { ...content, frame: editor.frame, seconds: editor.frame / fps(), ...(shot ? { shot } : {}) },
       });
       focused = r.id;
     } else {
-      await post(`/api/annotations/${editor.ann}/edit`, { content });
+      await post(inP(`/annotations/${editor.ann}/edit`), { content });
       focused = editor.ann;
     }
     closeEditor();
@@ -1107,7 +1213,7 @@ async function loadAnns() {
   if (!cur) return;
   const fp = cur.fp;
   try {
-    const r = await api(`/api/annotations?fp=${fp}`);
+    const r = await api(inP(`/annotations?fp=${fp}`));
     if (!cur || cur.fp !== fp) return;
     anns = r;
     annVersion = r.version;
@@ -1220,7 +1326,7 @@ function contentHTML(c, open, emptyText) {
   const imgs = c.attachments || [];
   const text = c.text ? textHTML(c) : (imgs.length ? '' : `<span class="muted">${emptyText}</span>`);
   if (!open) return `${imgs.length ? `<span class="img-mark">[图片${imgs.length > 1 ? ` ×${imgs.length}` : ''}]</span> ` : ''}${text}`;
-  return `${text}${imgs.length ? `<div class="atts">${imgs.map((n) => `<a href="/api/images/${n}" target="_blank" title="查看原图"><img src="/api/images/${n}"></a>`).join('')}</div>` : ''}`;
+  return `${text}${imgs.length ? `<div class="atts">${imgs.map((n) => `<a href="${inP(`/images/${n}`)}" target="_blank" title="查看原图"><img src="${inP(`/images/${n}`)}"></a>`).join('')}</div>` : ''}`;
 }
 
 // 卡片：上面是批注人和时间；下面左边缩略图，右边依次是批注内容、时间码、按钮；回复嵌在卡片下方。
@@ -1270,7 +1376,7 @@ function replyBoxHTML() {
   const d = replyDraft;
   return `<div class="reply-box">
     <textarea placeholder="写回复（输入 @ 提醒同事，可以直接粘贴图片），Ctrl+Enter 发送">${esc(d.text)}</textarea>
-    ${d.atts.length ? `<div class="reply-atts">${d.atts.map((n, i) => `<div class="att"><img src="/api/images/${n}"><button data-rb="unatt" data-i="${i}" title="移除">×</button></div>`).join('')}</div>` : ''}
+    ${d.atts.length ? `<div class="reply-atts">${d.atts.map((n, i) => `<div class="att"><img src="${inP(`/images/${n}`)}"><button data-rb="unatt" data-i="${i}" title="移除">×</button></div>`).join('')}</div>` : ''}
     <div class="row"><span class="error" id="rb-err"></span><span class="spacer"></span>
       <label class="btn" title="添加图片，也可以直接粘贴">${ico('image')}<span>图片</span><input type="file" accept="image/*" multiple hidden data-rb="file"></label>
       ${btn('x', '取消', 'data-rb="cancel"')}${d.edit ? btn('save', '保存', 'class="primary" data-rb="send"') : btn('send', '发送', 'class="primary" data-rb="send"')}</div>
@@ -1284,7 +1390,7 @@ function loadImg(name) {
       const i = new Image();
       i.onload = () => res(i);
       i.onerror = () => { imgCache.delete(name); rej(new Error('图片还没同步过来')); };
-      i.src = `/api/images/${name}`;
+      i.src = inP(`/images/${name}`);
     }));
   }
   return imgCache.get(name);
@@ -1368,7 +1474,7 @@ $('#comment-list').addEventListener('click', async (e) => {
       const ok = await askConfirm(`删除这条${what}？`,
         `「${preview}」\n\n删除后，所有电脑上的这条${what}${a.replyTo || cur.kind === 'audio' ? '' : '和截图'}都会被清除，不能恢复。`, '删除');
       if (!ok) return;
-      await post(`/api/annotations/${a.id}/delete`);
+      await post(inP(`/annotations/${a.id}/delete`));
       await loadAnns();
     }
   } catch (err) {
@@ -1401,8 +1507,8 @@ async function sendReply() {
   }
   try {
     const mentions = pickMentions(text, d.mentions);
-    if (d.edit) await post(`/api/annotations/${d.edit}/edit`, { content: { text, attachments: d.atts, mentions } });
-    else await post('/api/annotations', { replyTo: d.root, content: { text, attachments: d.atts, mentions } });
+    if (d.edit) await post(inP(`/annotations/${d.edit}/edit`), { content: { text, attachments: d.atts, mentions } });
+    else await post(inP('/annotations'), { replyTo: d.root, content: { text, attachments: d.atts, mentions } });
     replyDraft = null;
     await loadAnns();
   } catch (err) {
@@ -1458,7 +1564,7 @@ function onMentionInput(ta) {
   if (!m || !draftOf(ta)) { closeMention(); return; }
   const q = m[1].toLowerCase();
   // 在线的在前，名字开头就对上的在前
-  const items = (S.people || []).filter((p) => !p.keyMismatch && p.name.toLowerCase().includes(q))
+  const items = (S.people || []).filter((p) => p.name.toLowerCase().includes(q))
     .sort((a, b) => (b.online - a.online) || (b.name.toLowerCase().startsWith(q) - a.name.toLowerCase().startsWith(q)) || a.name.localeCompare(b.name, 'zh'))
     .slice(0, 8);
   if (!items.length) { closeMention(); return; }
@@ -1524,12 +1630,12 @@ mentionPop.el.addEventListener('mousedown', (e) => {
 document.addEventListener('focusout', (e) => { if (e.target === mentionPop.ta) closeMention(); });
 
 // ---------- 提醒 ----------
-// 我分享的文件收到的批注、@ 我的、回复我的。程序从批注记录算出来（/api/inbox），已读状态记在本机。
-// 侧栏顶部"提醒"上是未读数；网页开着时新来的弹浏览器通知（网页在前台时只在页面上提示）。
+// 我分享的文件收到的批注、@ 我的、回复我的。程序从批注记录算出来，已读状态记在本机。
+// 侧栏顶部"提醒"上是这个项目的未读数，别的项目的在标签页上；网页开着时新来的弹浏览器通知（网页在前台时只在页面上提示）。
 
-let inboxItems = [];
-let inboxKey = '';
-let inboxKnown = null;      // 已经见过的提醒，只给之后新来的弹通知；打开网页时已有的不弹
+// 每个项目各记各的：key 是上次看到的概况，变了才再取列表；known 是已经见过的提醒，只给之后新来的弹通知，打开网页时已有的不弹
+const inboxes = new Map();
+const inboxItems = () => inboxes.get(pid)?.items || [];
 let pendingFocus = null;    // 从提醒打开视频后，批注加载完要跳到哪一条
 let pendingInbox = false;   // 从托盘的"N 条新提醒"打开网页，设置好后打开提醒窗口
 
@@ -1553,37 +1659,51 @@ function inboxWhere(it) {
 }
 
 async function checkInbox() {
-  const ib = S.inbox || {};
+  const here = S.projects.find((p) => p.id === pid) || {};
   const badge = $('#btn-inbox .badge');
-  badge.hidden = !ib.unread;
-  badge.textContent = ib.unread > 99 ? '99+' : ib.unread;
-  $('#btn-inbox').title = ib.unread ? `${ib.unread} 条新提醒：我分享的文件收到的批注、@ 我的、回复我的` : '我分享的文件收到的批注、@ 我的、回复我的';
-  if (pendingInbox && S.configured && !modalKind) { pendingInbox = false; openInbox(); }
-  const key = `${ib.newest}|${ib.unread}`;
-  if (key === inboxKey) return;
-  inboxKey = key;
-  try { inboxItems = (await api('/api/inbox')).items || []; } catch { inboxKey = ''; return; }
-  if (inboxKnown === null) {
-    inboxKnown = new Set(inboxItems.map((it) => it.id));
-  } else {
-    const fresh = inboxItems.filter((it) => !inboxKnown.has(it.id));
-    fresh.forEach((it) => inboxKnown.add(it.id));
-    fresh.slice(0, 3).reverse().forEach(announce); // 一下子来很多时只弹最新的几条
+  badge.hidden = !here.unread;
+  badge.textContent = here.unread > 99 ? '99+' : here.unread;
+  $('#btn-inbox').title = here.unread ? `${here.unread} 条新提醒：我分享的文件收到的批注、@ 我的、回复我的` : '我分享的文件收到的批注、@ 我的、回复我的';
+  await Promise.all(activeProjects().map(loadInbox));
+  if (pendingInbox && !modalKind) {
+    pendingInbox = false;
+    // 从托盘来的：这个项目没有新提醒的话，换到有新提醒的那个
+    const to = here.unread ? pid : activeProjects().find((p) => p.unread)?.id || pid;
+    if (await switchProject(to)) openInbox();
   }
-  if (modalKind === 'inbox') renderInboxList();
+}
+
+// loadInbox 看一个项目有没有新提醒，有的话取列表、弹通知
+async function loadInbox(p) {
+  const key = `${p.newest}|${p.unread}`;
+  const ib = inboxes.get(p.id) || { key: '', items: [], known: null };
+  if (key === ib.key) return;
+  ib.key = key;
+  inboxes.set(p.id, ib);
+  try { ib.items = (await api(`/api/p/${p.id}/inbox`)).items || []; } catch { ib.key = ''; return; }
+  if (ib.known === null) {
+    ib.known = new Set(ib.items.map((it) => it.id));
+  } else {
+    const fresh = ib.items.filter((it) => !ib.known.has(it.id));
+    fresh.forEach((it) => ib.known.add(it.id));
+    fresh.slice(0, 3).reverse().forEach((it) => announce(it, p)); // 一下子来很多时只弹最新的几条
+  }
+  if (p.id === pid && modalKind === 'inbox') renderInboxList();
 }
 
 // announce 告诉用户来了新提醒：网页在后台时弹浏览器通知（点通知跳过去），在前台时页面上提示一下
-function announce(it) {
-  const title = `${personName(it.author, it.authorName)} ${kindText(it)}`;
+function announce(it, p) {
+  const elsewhere = p.id !== pid;
+  const who = elsewhere ? it.authorName : personName(it.author, it.authorName);
+  const title = `${elsewhere ? `[${p.name}] ` : ''}${who} ${kindText(it)}`;
   if (!document.hidden && document.hasFocus()) {
-    if (!cur || cur.fp !== it.video.fp) toast(`${title}：${it.text}`);
+    if (elsewhere || !cur || cur.fp !== it.video.fp) toast(`${title}：${it.text}`);
     return;
   }
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
   // tag 用记录 ID：开着几个标签页也只弹一次
   const n = new Notification(title, { body: `${it.text}\n${inboxWhere(it)}`, tag: it.id, icon: '/favicon.png' });
-  n.onclick = () => { window.focus(); n.close(); openInboxItem(it); };
+  n.onclick = () => { window.focus(); n.close(); openInboxItem(it, p.id); };
 }
 
 function openInbox() {
@@ -1597,13 +1717,13 @@ function openInbox() {
     const item = e.target.closest('.inbox-item');
     try {
       if (act === 'all') {
-        await post('/api/inbox/read', { all: true });
+        await post(inP('/inbox/read'), { all: true });
         await refresh();
       } else if (act === 'notify') {
         await Notification.requestPermission();
         renderInboxList();
       } else if (item) {
-        const it = inboxItems.find((x) => x.id === item.dataset.id);
+        const it = inboxItems().find((x) => x.id === item.dataset.id);
         if (it) openInboxItem(it);
       }
     } catch (err) {
@@ -1616,12 +1736,12 @@ function openInbox() {
 function renderInboxList() {
   const box = $('#inbox-list');
   if (!box) return;
-  const unread = inboxItems.filter((it) => !it.read).length;
+  const unread = inboxItems().filter((it) => !it.read).length;
   const canAsk = 'Notification' in window && Notification.permission === 'default';
   const actions = (canAsk ? btn('bell', '通知', 'data-ib="notify" title="开启桌面通知：网页开着、在后台时，新提醒弹出系统通知"') : '')
     + btn('check-all', '已读', `data-ib="all" title="全部标为已读" ${unread ? '' : 'disabled'}`);
   if ($('#ib-actions').innerHTML !== actions) $('#ib-actions').innerHTML = actions;
-  const html = inboxItems.map((it) => `<div class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
+  const html = inboxItems().map((it) => `<div class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
       <div class="ib-head"><b>${esc(personName(it.author, it.authorName))}</b><span>${kindText(it)}</span><span class="muted" title="${fmtTime(it.time)}">${fmtAgo(it.time)}</span></div>
       <div class="ib-text">${esc(it.text)}</div>
       <div class="muted ib-where">${esc(inboxWhere(it))}</div>
@@ -1633,8 +1753,9 @@ function renderInboxList() {
 }
 
 // openInboxItem 打开提醒对应的视频，批注加载完后跳到那一条（applyPendingFocus）
-function openInboxItem(it) {
-  post('/api/inbox/read', { ids: [it.id] }).then(refresh).catch(() => {});
+async function openInboxItem(it, project = pid) {
+  if (!await switchProject(project, false)) return;
+  post(inP('/inbox/read'), { ids: [it.id] }).then(refresh).catch(() => {});
   if (modalKind === 'inbox') closeModal();
   const v = it.video;
   pendingFocus = { fp: v.fp, root: it.root, id: it.ann };
@@ -1672,21 +1793,22 @@ function applyPendingFocus() {
 
 // readCurrentVideo 打开了一个视频、批注也加载出来了，这个视频的提醒就算看过（网页在后台时不算）
 function readCurrentVideo() {
-  if (!cur || document.hidden || !inboxItems.some((it) => !it.read && it.video.fp === cur.fp)) return;
+  if (!cur || document.hidden || !inboxItems().some((it) => !it.read && it.video.fp === cur.fp)) return;
   const fp = cur.fp;
-  inboxItems.forEach((it) => { if (it.video.fp === fp) it.read = true; });
-  post('/api/inbox/read', { fp }).then(refresh).catch(() => {});
+  inboxItems().forEach((it) => { if (it.video.fp === fp) it.read = true; });
+  post(inP('/inbox/read'), { fp }).then(refresh).catch(() => {});
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) readCurrentVideo(); });
 
-$('#btn-inbox').onclick = () => S?.configured && openInbox();
+$('#btn-inbox').onclick = () => S?.project && openInbox();
 
 // ---------- 成员 ----------
 
 function openPeople() {
   openModal('people', `<h2>成员</h2>
-    <p class="muted">一台电脑就是一个人。同事打开程序后一般会自动出现，绿点表示在线；团队口令不一致的不算成员。</p>
+    <p class="muted">项目「${esc(S.project.name)}」里的人，一台电脑就是一个人，绿点表示在线。同事打开程序、加入这个项目后会自动出现。</p>
     <div id="people-list" class="people-list"></div>
+    <div id="outsiders"></div>
     <div class="section">
       <div class="section-title">按 IP 添加电脑 <span class="hint">（同事过一会儿还没出现，比如不在同一网段）</span></div>
       <div class="add-peer"><input type="text" id="ap-addr" placeholder="对方电脑的 IP，例如 192.168.1.20">${btn('plus', '添加', 'class="primary" id="ap-ok" title="按 IP 添加电脑"')}</div>
@@ -1718,11 +1840,11 @@ function openPeople() {
 // removePerson 把离线的人从成员列表里移除。确认窗口会盖住成员窗口，确认或取消后再打开成员窗口。
 async function removePerson(id) {
   const name = personName(id);
-  const ok = await askConfirm('移除成员', `从成员列表里移除「${name}」？\n\n写过的批注不受影响。对方再打开程序、团队口令一致时，会自动回到列表里。`, '移除', 'x');
+  const ok = await askConfirm('移除成员', `从成员列表里移除「${name}」？\n\n写过的批注不受影响。对方再上线时，会自动回到列表里。`, '移除', 'x');
   let err = '';
   if (ok) {
     try {
-      await post('/api/people/remove', { id });
+      await post(inP('/people/remove'), { id });
       lastListKey = '';
       await refresh();
     } catch (e) {
@@ -1745,17 +1867,21 @@ function renderPeopleList() {
     if (p.version) info.push(p.version);
     const rm = me || p.online ? '' : btn('x', '移除', `class="mini" data-rm="${esc(p.id)}" title="从成员列表里移除，比如离职的同事、不再用的电脑；对方再上线时会自动回来"`);
     return `<div class="person"><span class="dot ${me || p.online ? 'on' : ''}"></span>
-      <b>${esc(me ? nameOf(S.me.id) : personName(p.id, p.name))}</b><span class="muted p-code">${esc(p.code)}</span>
-      <span class="muted p-info">${p.keyMismatch ? '<span class="warn">团队口令不一致</span> · ' : ''}${esc(info.filter(Boolean).join(' · '))}</span>${rm}</div>`;
+      <b>${esc(me ? nameOf(S.me.id) : personName(p.id, p.name))}</b>${p.id === S.project.info?.lead ? '<span class="tag lead">负责人</span>' : ''}<span class="muted p-code">${esc(p.code)}</span>
+      <span class="muted p-info">${esc(info.filter(Boolean).join(' · '))}</span>${rm}</div>`;
   };
   const html = row({ ...S.me, version: S.version }, true) + (S.people || []).map((p) => row(p, false)).join('');
   if (box.dataset.html !== html) {
     box.innerHTML = html;
     box.dataset.html = html;
   }
+  // 附近开着程序、不在这个项目里的：同事没出现时，看得出他是没开程序，还是没加入（或者输错了码）
+  const out = S.project.outsiders || [];
+  const near = out.length ? `<p class="muted">附近还有 ${out.length} 台电脑开着程序，但不在这个项目里：${out.map((d) => `<span title="设备码 ${esc(d.code)}，${esc(d.addr.replace(/:\d+$/, ''))}${d.version ? `，${esc(d.version)}` : ''}">${esc(d.name || '还没起名')}</span>`).join('、')}。是同事的话，请他用这个项目的验证码加入。</p>` : '';
+  if ($('#outsiders').innerHTML !== near) $('#outsiders').innerHTML = near;
 }
 
-$('#btn-people').onclick = () => S?.configured && openPeople();
+$('#btn-people').onclick = () => S?.project && openPeople();
 
 // ---------- 分享视频链接 ----------
 // 链接用这台电脑的局域网地址，同事点开后由这台电脑的引导页转到他自己电脑上的程序，
@@ -1768,10 +1894,10 @@ async function shareVideo() {
     alert('这台电脑没连上局域网，同事打不开分享链接。');
     return;
   }
-  // k 只给引导页用，标题写"分享了一张图片""一段音频"
-  const link = `http://${addr}:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner, ...(cur.kind === 'video' ? {} : { k: cur.kind }) })}`;
+  // n 是项目名称：对方在几个项目里都有这个文件时分得清，还没加入时告诉他是哪个项目（验证码不写在链接里）。k 只给引导页用，标题写"分享了一张图片""一段音频"
+  const link = `http://${addr}:${S.port}/#${new URLSearchParams({ v: cur.fp, o: cur.owner, n: S.project.name, ...(cur.kind === 'video' ? {} : { k: cur.kind }) })}`;
   const what = versionedName(cur);
-  const text = `${S.me.name} 分享了${noun()}「${what}」：\n${link}\n（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）`;
+  const text = `${S.me.name} 分享了${noun()}「${what}」（项目「${S.project.name}」）：\n${link}\n（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）`;
   try {
     await navigator.clipboard.writeText(text);
     toast('链接已复制，可以直接粘贴到飞书、微信');
@@ -1917,28 +2043,36 @@ function parseLink() {
   }
   const p = new URLSearchParams(location.hash.slice(1));
   if (!p.get('v')) return;
-  pendingLink = { fp: p.get('v'), owner: p.get('o'), since: Date.now() };
+  pendingLink = { fp: p.get('v'), owner: p.get('o') || '', project: p.get('n') || '', since: Date.now() };
   history.replaceState(null, '', location.pathname);
 }
 
 // 刚打开程序时同事的电脑可能还没发现，找不到就等几秒再试
-function tryOpenLink() {
+async function tryOpenLink() {
   const L = pendingLink;
-  if (!L || !S?.configured || modalKind) return;
-  const owners = [{ id: S.me.id, videos: S.mine || [] }, ...(S.peers || []).map((p) => ({ id: p.id, videos: p.videos || [] }))];
-  const hit = owners.find((o) => o.id === L.owner && o.videos.some((v) => v.fp === L.fp))
-    || owners.find((o) => o.videos.some((v) => v.fp === L.fp));
-  if (!hit) {
-    if (Date.now() - L.since > 20000) {
+  if (!L || L.busy || !S?.project || modalKind) return;
+  L.busy = true;
+  try {
+    const { project } = await api(`/api/find?${new URLSearchParams({ v: L.fp, o: L.owner, n: L.project })}`);
+    if (pendingLink !== L) return;
+    if (!project) {
+      if (Date.now() - L.since < 20000) { toast('正在查找分享的文件…'); return; }
       pendingLink = null;
-      alert('找不到分享的文件：分享者可能不在线，或者你们不在同一个局域网、团队口令不一致。');
-    } else {
-      toast('正在查找分享的文件…');
+      const known = S.projects.find((p) => p.name === L.project);
+      alert(L.project && !known ? `找不到分享的文件。你可能还没加入项目「${L.project}」：找分享的人要验证码，点标签页旁边的"添加"加入，再打开链接。`
+        : known?.archived ? `找不到分享的文件。项目「${L.project}」归档了，点标签页旁边的"添加"恢复它，再打开链接。`
+          : '找不到分享的文件：分享者可能不在线，或者你们不在同一个局域网。');
+      return;
     }
-    return;
+    pendingLink = null;
+    if (!await switchProject(project, false)) return;
+    const owners = [{ id: S.me.id, videos: S.mine }, ...S.peers.map((p) => ({ id: p.id, videos: p.videos || [] }))];
+    const hit = owners.find((o) => o.id === L.owner && o.videos.some((v) => v.fp === L.fp))
+      || owners.find((o) => o.videos.some((v) => v.fp === L.fp));
+    if (hit && (!cur || cur.fp !== L.fp || cur.owner !== hit.id)) selectVideo(hit.id, L.fp);
+  } catch { /* 下次轮询再试 */ } finally {
+    L.busy = false;
   }
-  pendingLink = null;
-  if (!cur || cur.fp !== L.fp || cur.owner !== hit.id) selectVideo(hit.id, L.fp);
 }
 
 window.addEventListener('hashchange', () => { parseLink(); tryOpenLink(); });
@@ -1957,7 +2091,7 @@ $('#btn-share-retry').onclick = async () => {
   const btn = $('#btn-share-retry');
   btn.disabled = true;
   try {
-    await post('/api/rescan');
+    await post(inP('/rescan'));
     toast('共享文件夹已恢复');
   } catch (e) {
     toast('还是打不开，请按上面的说明操作后再试');
@@ -1967,7 +2101,7 @@ $('#btn-share-retry').onclick = async () => {
     await refresh();
   }
 };
-$('#btn-share-change').onclick = () => openSetup(false);
+$('#btn-share-change').onclick = () => openSetup(true);
 
 $('#btn-resume').onclick = async () => {
   try {
@@ -2125,7 +2259,7 @@ function askConfirm(title, body, okText, okIcon = 'trash', okTitle = '') {
   });
 }
 $('#modal').addEventListener('click', (e) => {
-  if (e.target.id === 'modal' && modalKind !== 'setup-first') closeModal();
+  if (e.target.id === 'modal' && modalKind !== 'add-first') closeModal();
 });
 
 // pickerHTML 和 mountPicker：网页里的文件夹选择器。浏览器拿不到本地路径，由程序列出目录（/api/fs）。
@@ -2142,6 +2276,7 @@ function mountPicker(id, start, errEl) {
       st.movable = r.movable;
       errEl.textContent = '';
       el.querySelector('.path').textContent = `当前选中：${r.path}`;
+      st.onpick?.();
       el.querySelector('.roots').innerHTML = r.roots.map((x) => `<button data-p="${esc(x.path)}">${esc(x.label)}</button>`).join('');
       el.querySelector('.dirs').innerHTML = (r.parent ? `<div class="dir" data-p="${esc(r.parent)}">⬆ 上一级</div>` : '')
         + (r.dirs.map((d) => `<div class="dir" data-p="${esc(d.path)}">📁 ${esc(d.name)}</div>`).join('') || '<div class="dir muted">（没有子文件夹）</div>');
@@ -2154,83 +2289,263 @@ function mountPicker(id, start, errEl) {
     const t = e.target.closest('[data-p]');
     if (t) browse(t.dataset.p);
   };
-  browse(st.path, true); // 起点打不开时（比如还没建的下载文件夹）从个人文件夹开始
+  browse(st.path, true); // 起点打不开时（比如移动硬盘没接上）从个人文件夹开始
   return st;
 }
 
-// openSetup 是"设置"（第一次打开时是欢迎页）：基本信息、目录位置、开关、本机信息。
-// 用户名、团队口令、共享目录点"保存"才生效；开关改了立即生效，第一次设置时不显示。
-function openSetup(first) {
-  const ips = (S?.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
+const parentDir = (p) => (p || '').replace(/[\\/][^\\/]+[\\/]?$/, '');
+
+// checkFolder 在用一个已有的文件夹之前，把后果说清楚。用户不同意时返回 false
+function checkFolder(picker) {
+  if (picker.roots.some((x) => x.path === picker.path) && !confirm('选的是整个个人文件夹或磁盘，里面所有文件同事都能下载。建议新建一个专门的文件夹。仍然继续吗？')) return false;
+  return !(picker.movable > 0) || confirm(`里面原有的 ${picker.movable} 项会挪进"分享"，剪辑工程里引用了它们的要重新链接素材。继续吗？`);
+}
+
+// openAdd 是"添加项目"：输入验证码，先查一下是谁的项目，再选文件夹。新建和加入是同一个入口，有没有在线的人在用这个码就看得出来。
+// 一个项目都没有时（包括第一次打开程序）它就是欢迎页，不能关掉。归档的项目也在这里恢复。
+function openAdd() {
+  const first = !activeProjects().length;
+  const archived = S.projects.filter((p) => p.archived);
+  openModal(first ? 'add-first' : 'add', `
+    <h2>${S.me.name ? '添加项目' : '欢迎使用局域网审片'}</h2>
+    ${S.me.name ? '' : `<p class="muted">视频留在各自电脑上，同事通过局域网直接看原片、写批注。</p>
+    <div class="field"><label>用户名 <span class="hint">（同事看到的名字）</span></label><input type="text" id="ad-nick" maxlength="20"></div>`}
+    <div class="field"><label>项目验证码 <span class="hint">（验证码相同就是同一个项目）</span></label>
+      <div class="add-peer"><input type="text" id="ad-code" maxlength="80" autocomplete="off" spellcheck="false" placeholder="至少 6 位，字母、数字、汉字都行">${btn('search', '查找', 'class="primary" id="ad-find" title="看看有没有人在用这个验证码"')}</div>
+      <p class="muted">加入同事的项目：找他要验证码。新建项目：自己定一个，定了不能改，别用 123456 这类一猜就中的。</p></div>
+    <div id="ad-found"></div>
+    <div id="ad-rest" hidden>
+      <div class="field"><label>共享文件夹 <span class="hint">（自动建"分享""备份""批注"三个子文件夹）</span></label>
+        ${pickerHTML('ad-picker')}
+        <label class="toggle ad-new" title="取消勾选就直接用选中的文件夹"><input type="checkbox" id="ad-new" checked><span>在这里新建文件夹</span></label>
+        <div class="muted ad-dir" id="ad-dir"></div></div>
+    </div>
+    ${archived.length ? `<div class="section"><div class="section-title">归档的项目</div>${archived.map((p) => `<div class="person"><b>${esc(p.name)}</b><span class="muted p-info">${esc(p.shareDir)}</span>
+      ${btn('retry', '恢复', `class="mini" data-restore="${p.id}" title="恢复这个项目，继续分享和同步"`)}${btn('x', '移除', `class="mini" data-remove="${p.id}" title="从这台电脑上拿掉，文件夹不删"`)}</div>`).join('')}</div>` : ''}
+    <div class="modal-actions"><span class="error" id="ad-err"></span>${first ? '' : btn('x', '取消', 'id="ad-cancel"')}${btn('start', '开始', 'class="primary" id="ad-ok" disabled')}</div>`);
+  const err = $('#ad-err');
+  let found = null; // 查到的结果；改了验证码就作废
+  let busy = false;
+  let picker = null;
+  const nameNow = () => (found?.members?.length ? found.name : $('#ad-name')?.value.trim() || '');
+  const sync = () => {
+    const joining = !!found?.members?.length;
+    const ready = found && !found.have && !busy;
+    $('#ad-rest').hidden = !found || !!found.have;
+    $('#ad-ok').disabled = !ready;
+    setBtn($('#ad-ok'), joining ? 'start' : 'plus', joining ? '加入' : found ? '新建' : '开始');
+    if (picker?.path) {
+      const sep = picker.path.includes('\\') ? '\\' : '/';
+      $('#ad-dir').textContent = `共享文件夹：${picker.path}${$('#ad-new').checked ? `${picker.path.endsWith(sep) ? '' : sep}${nameNow() || '项目名称'}` : ''}`;
+    }
+  };
+  const find = async () => {
+    const code = $('#ad-code').value;
+    if (busy || !code.trim()) return;
+    busy = true;
+    err.textContent = '';
+    $('#ad-found').innerHTML = '<p class="muted">正在查找…</p>';
+    sync();
+    try {
+      const r = await post('/api/projects/find', { code });
+      if ($('#ad-code')?.value !== code) return;
+      found = r;
+      const box = $('#ad-found');
+      if (r.have) {
+        box.innerHTML = `<p class="ad-hit">${r.archived ? `这是归档了的项目「${esc(r.name)}」，在下面点"恢复"。` : `你已经在这个项目里了：「${esc(r.name)}」。`}</p>`;
+      } else if (r.members?.length) {
+        box.innerHTML = `<p class="ad-hit">找到项目「<b>${esc(r.name || '还不知道名称')}</b>」，${esc(r.members.join('、'))} 在线。是你要加入的项目，就选好文件夹点"加入"。</p>`;
+      } else {
+        box.innerHTML = `<p class="ad-miss">${r.paused ? '服务已暂停，没法查找谁在用这个验证码。' : '现在没有在线的人用这个验证码。'}要加入同事的项目的话，检查一下验证码有没有输错、他的程序有没有打开，再点"查找"。</p>
+          <div class="field"><label>要新建的话，给项目起个名称</label><input type="text" id="ad-name" maxlength="40" placeholder="例如 LAX43"></div>`;
+        $('#ad-name').addEventListener('input', sync);
+        $('#ad-name').focus();
+      }
+      // 默认放在上一个项目的文件夹旁边
+      if (!r.have && !picker) {
+        picker = mountPicker('ad-picker', parentDir(activeProjects().at(-1)?.shareDir), err);
+        picker.onpick = sync;
+      }
+    } catch (e) {
+      $('#ad-found').innerHTML = '';
+      err.textContent = e.message;
+    } finally {
+      busy = false;
+      if ($('#ad-ok')) sync();
+    }
+  };
+  $('#ad-find').onclick = find;
+  $('#ad-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') find(); });
+  $('#ad-code').addEventListener('input', () => { found = null; $('#ad-found').innerHTML = ''; sync(); });
+  $('#ad-new').onchange = sync;
+  $('#ad-cancel')?.addEventListener('click', closeModal);
+  $('#ad-ok').onclick = async () => {
+    const nick = $('#ad-nick');
+    if (nick && !nick.value.trim()) { err.textContent = '先填一个用户名'; nick.focus(); return; }
+    if (!nameNow()) { err.textContent = '给项目起个名称'; $('#ad-name')?.focus(); return; }
+    const newFolder = $('#ad-new').checked;
+    if (!newFolder && !checkFolder(picker)) return;
+    busy = true;
+    err.textContent = '';
+    sync();
+    try {
+      if (nick) await post('/api/setup', { nickname: nick.value });
+      const r = await post('/api/projects', { code: $('#ad-code').value, name: nameNow(), dir: picker.path, newFolder, join: !!found.members?.length });
+      closeModal();
+      if (!await switchProject(r.id)) await refresh();
+      if (r.note) alert(r.note);
+      if (nick) openHelp();
+      else toast(`已添加项目「${S.project?.name || ''}」`);
+    } catch (e) {
+      busy = false;
+      if (e.status === 409) await find(); // 刚刚发现有人在用这个码，把是谁的项目给用户看
+      err.textContent = e.message;
+      sync();
+    }
+  };
+  $('#modal-box').onclick = async (e) => {
+    const restore = e.target.closest('[data-restore]')?.dataset.restore;
+    const remove = e.target.closest('[data-remove]')?.dataset.remove;
+    if (remove) removeProject(remove);
+    if (!restore) return;
+    try {
+      await post(`/api/projects/${restore}/restore`);
+      closeModal();
+      if (!await switchProject(restore)) await refresh();
+    } catch (ex) {
+      err.textContent = ex.message;
+    }
+  };
+  sync();
+  (S.me.name ? $('#ad-code') : $('#ad-nick')).focus();
+}
+
+async function archiveProject() {
+  const { id, name } = S.project;
+  const ok = await askConfirm('归档项目', `归档「${name}」？\n\n标签页会收起来，不再分享和同步，同事那边显示你离线。文件夹、批注、备份都留着，随时能点标签页旁边的"添加"恢复。`, '归档', 'backup');
+  if (!ok) { openSetup(); return; }
+  try {
+    await post(`/api/projects/${id}/archive`);
+    await refresh();
+    toast(`已归档「${name}」`);
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+// removeProject 把项目从这台电脑上拿掉，文件夹不动
+async function removeProject(id) {
+  const p = S.projects.find((x) => x.id === id);
+  const ok = await askConfirm('移除项目', `把「${p.name}」从这台电脑上移除？\n\n不再分享和同步，没下完的下载也取消。文件夹不删，里面的视频、批注、备份都留着：\n${p.shareDir}\n\n以后用同一个验证码、选同一个文件夹，能加回来。`, '移除', 'x');
+  if (!ok) { if (p.archived) openAdd(); else openSetup(); return; }
+  try {
+    await post(`/api/projects/${id}/remove`);
+    views.delete(id);
+    inboxes.delete(id);
+    await refresh();
+    toast(`已移除「${p.name}」`);
+  } catch (e) {
+    alert(e.message);
+  }
+}
+
+// openSetup 是"设置"：上面是正在看的项目，下面是这台电脑的。
+// 名称、负责人、共享文件夹、用户名点"保存"才生效；开关改了立即生效。folder 为真时直接打开换文件夹
+function openSetup(folder) {
+  const pj = S.project;
+  const info = pj.info || {};
+  const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
+  const people = [{ id: S.me.id, name: nameOf(S.me.id) }, ...S.people.map((p) => ({ id: p.id, name: personName(p.id, p.name) }))];
+  if (info.lead && !people.some((p) => p.id === info.lead)) people.push({ id: info.lead, name: info.leadName });
   // 说明尽量放在鼠标悬停的提示里，界面上只留名字
-  openModal(first ? 'setup-first' : 'setup', `
-    <h2>${first ? '欢迎使用局域网审片' : '设置'}</h2>
-    ${first ? '<p class="muted">视频留在各自电脑上，同事通过局域网直接看原片、写批注。</p>' : ''}
-    <div class="section-title">基本信息</div>
+  openModal('setup', `
+    <h2>设置</h2>
+    <div class="section-title">当前项目 <span class="hint">${info.clock > 1 ? `（${esc(rawName(info.by, info.byName))} ${fmtTime(info.time)} 改过名称或负责人）` : ''}</span></div>
     <div class="field-row">
-      <label class="inline-field">用户名<input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S?.me?.name || '')}"></label>
-      <label class="inline-field" title="团队里每个人填一样的；口令相同的电脑才能互相看到视频和批注">团队口令<input type="text" id="su-key" maxlength="64" placeholder="可不填" value="${esc(S?.teamKey || '')}"></label>
+      <label class="inline-field" title="谁都能改，改了所有成员都会看到">项目名称<input type="text" id="su-pname" maxlength="40" value="${esc(pj.name)}" ${pj.info ? '' : 'disabled'}></label>
+      <label class="inline-field" title="告诉大家有事找谁，没有特殊权限">负责人<select id="su-lead" ${pj.info ? '' : 'disabled'}>${people.map((p) => `<option value="${esc(p.id)}" ${p.id === info.lead ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
     </div>
+    <div class="info-row"><span class="muted">验证码</span><code id="su-code">${esc(pj.code)}</code>${btn('copy', '复制', 'class="mini" id="su-copy" title="复制验证码，发给要加入的同事"')}<span class="hint">把它告诉同事就能加入，不能改</span></div>
+    <div class="info-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(pj.shareDir)}</span>${btn('swap', '更换', 'class="mini" id="su-change" title="换一个文件夹，原来的留着不动"')}</div>
+    <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
+    <label class="toggle" title="同事能浏览、下载你在这个项目里的“分享”和“备份”，也能备份你分享的视频、图片、音频；只能拿，不能改、不能删。关掉后同事仍然能看你分享的东西"><input type="checkbox" data-toggle="fileShare" ${S.fileShare ? 'checked' : ''}><span>允许同事下载我共享文件夹里的所有文件</span></label>
+    <div class="row">${btn('backup', '归档', 'id="su-archive" title="收起标签页，不再分享和同步；文件夹留着，随时能恢复"')}${btn('x', '移除', 'id="su-remove" title="从这台电脑上拿掉这个项目；文件夹不删"')}</div>
     <div class="section">
-      <div class="section-title">目录位置</div>
-      <div class="field"><label>本机共享目录 <span class="hint">（自动建"分享""备份""批注"三个子文件夹）</span></label>
-        ${pickerHTML('su-picker')}
-      </div>
-    </div>
-    ${first ? '' : `<div class="section">
-      <div class="section-title">运行选项 <span class="hint">（立即生效）</span></div>
+      <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
+      <div class="field-row"><label class="inline-field">用户名<input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label></div>
       <div class="toggle-row">
         <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
         <label class="toggle" title="开机启动时不打开浏览器，只在托盘里待命"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
+        <label class="toggle" title="关掉后所有项目都不分享、不同步，同事那边显示你离线"><input type="checkbox" data-toggle="running" ${S.paused ? '' : 'checked'}>启动服务</label>
       </div>
-      <label class="toggle" title="关掉后不分享视频、不同步批注，同事那边显示你离线"><input type="checkbox" data-toggle="running" ${S.paused ? '' : 'checked'}>启动服务</label>
-      <label class="toggle" title="同事能浏览、下载你的“分享”和“备份”，也能备份你分享的视频、图片、音频；只能拿，不能改、不能删。关掉后同事仍然能看你分享的东西"><input type="checkbox" data-toggle="fileShare" ${S.fileShare ? 'checked' : ''}>允许同事下载我共享文件夹里的所有文件</label>
-    </div>`}
-    <div class="section">
-      <div class="section-title">本机信息</div>
-      <div class="info-row"><span class="kv"><span class="muted">设备代码</span><b>${esc(S?.me?.code || '')}</b></span>
+      <div class="info-row"><span class="kv"><span class="muted">设备代码</span><b>${esc(S.me.code)}</b></span>
         <span class="kv"><span class="muted">本机 IP</span><span>${ips}</span></span></div>
-      <div class="info-row"><span class="muted">程序版本</span>${first ? `<span>${esc(S?.version || '')}</span>` : '<div class="row" id="su-update"></div>'}</div>
+      <div class="info-row"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
     </div>
-    <div class="modal-actions"><span class="error" id="su-err"></span>
-      ${first ? '' : btn('x', '取消', 'id="su-cancel"')}${first ? btn('start', '开始', 'class="primary" id="su-ok" title="开始使用"') : btn('save', '保存', 'class="primary" id="su-ok"')}</div>`);
-  const share = mountPicker('su-picker', S?.shareDir || '', $('#su-err'));
-  $('#su-cancel')?.addEventListener('click', closeModal);
-  $('#su-update')?.addEventListener('click', updateAction);
+    <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`);
+  const err = $('#su-err');
+  let picker = null;
+  const change = () => {
+    $('#su-folder').hidden = false;
+    $('#su-change').hidden = true;
+    picker = mountPicker('su-picker', pj.shareDir, err);
+  };
+  $('#su-change').onclick = change;
+  if (folder) change();
+  $('#su-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(pj.code);
+      toast('验证码已复制');
+    } catch {
+      getSelection().selectAllChildren($('#su-code')); // 不让写剪贴板时，选中让用户自己复制
+    }
+  };
+  $('#su-archive').onclick = archiveProject;
+  $('#su-remove').onclick = () => removeProject(pj.id);
+  $('#su-cancel').onclick = closeModal;
+  $('#su-update').addEventListener('click', updateAction);
   renderUpdateSettings();
   document.querySelectorAll('[data-toggle]').forEach((box) => box.addEventListener('change', async () => {
     try {
-      await post('/api/toggle', { name: box.dataset.toggle, on: box.checked });
+      if (box.dataset.toggle === 'fileShare') await post(`/api/p/${pj.id}/fileshare`, { on: box.checked });
+      else await post('/api/toggle', { name: box.dataset.toggle, on: box.checked });
       await refresh();
       const silent = document.querySelector('[data-toggle=silentStart]');
       if (silent) silent.disabled = !S.toggles?.autostart;
-      $('#su-err').textContent = '';
+      err.textContent = '';
     } catch (e) {
       box.checked = !box.checked;
-      $('#su-err').textContent = e.message;
+      err.textContent = e.message;
     }
   }));
-  $('#su-ok').addEventListener('click', async () => {
+  $('#su-ok').onclick = async () => {
     const nickname = $('#su-name').value.trim();
-    if (!nickname) { $('#su-err').textContent = '先填一个用户名'; return; }
-    if (share.roots.some((x) => x.path === share.path) && !confirm('选的是整个个人文件夹或磁盘，里面所有文件同事都能下载。建议新建一个专门的文件夹。仍然继续吗？')) return;
-    if (share.path !== S?.shareDir && share.movable > 0
-      && !confirm(`里面原有的 ${share.movable} 项会挪进"分享"，剪辑工程里引用了它们的要重新链接素材。继续吗？`)) return;
+    const move = picker?.path && picker.path !== pj.shareDir;
+    if (move && !checkFolder(picker)) return;
     try {
-      await post('/api/setup', { nickname, shareDir: share.path, teamKey: $('#su-key').value.trim() });
+      if (nickname !== S.me.name) await post('/api/setup', { nickname });
+      const edit = { name: $('#su-pname').value.trim(), lead: $('#su-lead').value };
+      if (pj.info && (edit.name !== pj.name || edit.lead !== (info.lead || ''))) await post(`/api/p/${pj.id}/info`, edit);
+      const r = move ? await post(`/api/p/${pj.id}/folder`, { dir: picker.path }) : {};
       closeModal();
       lastListKey = '';
       await refresh();
-      if (first) openHelp();
+      if (r.note) alert(r.note);
     } catch (e) {
-      $('#su-err').textContent = e.message;
+      err.textContent = e.message;
     }
-  });
+  };
 }
 
 function openHelp() {
   openModal('help', `
     <h2>使用说明</h2>
+    <h3>项目</h3>
+    <ul>
+      <li>一个验证码就是一个项目，各有自己的共享文件夹、批注、成员和提醒，互不相通。顶上的标签页切换看哪个，没在看的也照常分享和同步。</li>
+      <li>请同事加入：在"设置"里复制验证码发给他。加入或新建别的项目：点标签页旁边的"添加"。</li>
+      <li>做完的项目可以在"设置"里归档，要用时点"添加"恢复。</li>
+    </ul>
     <h3>看片</h3>
     <ul>
       <li>左边是大家分享的视频、图片和音频（名字前的图标区分），绿点表示在线，点一下打开原文件。</li>
@@ -2263,8 +2578,8 @@ function openHelp() {
     </ul>
     <h3>成员</h3>
     <ul>
-      <li>右上角"成员"列出团队里的人，一台电脑就是一个人。同事没自动出现时，在这里按 IP 添加。</li>
-      <li>新同事用浏览器打开 ${myAddrs()} 下载程序，双击运行，允许防火墙和本地网络访问。</li>
+      <li>右上角"成员"列出这个项目里的人，一台电脑就是一个人。同事没自动出现时，在这里按 IP 添加。</li>
+      <li>新同事用浏览器打开 ${myAddrs()} 下载程序，双击运行，允许防火墙和本地网络访问，再输入项目的验证码。</li>
     </ul>
     <h3>注意</h3>
     <ul>
@@ -2319,7 +2634,7 @@ async function openFiles(peerId, dir) {
   $('#fl-list').innerHTML = '<div class="muted pad">正在读取…</div>';
   $('#fl-err').textContent = '';
   try {
-    fileSel.entries = await api(`/api/peer-files?peer=${encodeURIComponent(peerId)}&path=${encodeURIComponent(dir)}`);
+    fileSel.entries = await api(inP(`/peer-files?peer=${encodeURIComponent(peerId)}&path=${encodeURIComponent(dir)}`));
   } catch (e) {
     fileSel.entries = [];
     $('#fl-list').innerHTML = '';
@@ -2350,7 +2665,7 @@ async function startDownload() {
   $('#fl-ok').disabled = true;
   $('#fl-err').textContent = '正在准备…';
   try {
-    await post('/api/downloads', { peer: fileSel.peer, paths });
+    await post(inP('/downloads'), { peer: fileSel.peer, paths });
   } catch (e) {
     $('#fl-err').textContent = e.message;
     renderFileSel();
@@ -2363,9 +2678,9 @@ async function startDownload() {
 
 const dlStates = {
   queued: '排队中', running: '下载中', waiting: '等对方上线，上线后自动接着下', paused: '服务已暂停，恢复后接着下',
-  retrying: '网络不稳，正在重试', done: '已下载', partial: '部分文件没下载成功', failed: '下载失败', canceled: '已取消',
+  archived: '项目已归档，恢复后接着下', retrying: '网络不稳，正在重试', done: '已下载', partial: '部分文件没下载成功', failed: '下载失败', canceled: '已取消',
 };
-const dlActive = (d) => ['queued', 'running', 'waiting', 'paused', 'retrying'].includes(d.state);
+const dlActive = (d) => ['queued', 'running', 'waiting', 'paused', 'archived', 'retrying'].includes(d.state);
 
 function fmtLeft(sec) {
   if (sec < 60) return `${Math.ceil(sec)} 秒`;
@@ -2375,7 +2690,7 @@ function fmtLeft(sec) {
 
 let dlSeen = null; // 已经提示过"下载完了"的下载
 
-// renderDownloads 在每次轮询时更新：侧栏顶部"下载"上的数字、下载完的提示、开着的下载列表、第一次提示开放文件。
+// renderDownloads 在每次轮询时更新：侧栏顶部"下载"上的数字、下载完的提示、开着的下载列表。
 function renderDownloads() {
   const list = S.downloads || [];
   const active = list.filter(dlActive).length;
@@ -2399,18 +2714,12 @@ function renderDownloads() {
       : btn('search', '查看', `class="primary" data-dl-act="reveal" data-id="${esc(fresh.id)}" title="打开所在文件夹看看"`)) + btn('x', '关闭', 'data-dl-act="hide"');
     $('#dl-done-bar').hidden = false;
   }
-  $('#fileshare-bar').hidden = !S.fileShareNotice;
-  if (S.fileShareNotice) {
-    const text = '共享文件夹分成了三个子文件夹："分享"放给同事看的视频和文件，"备份"放从同事那里拿的东西，"批注"放批注（不要手动删改）。'
-      + (S.layoutNote || '') + (S.fileShare ? '共享文件夹里的文件同事都能浏览和下载，只能拿，不能改、不能删；不想开放可以在"设置"里关掉。' : '');
-    if ($('#fileshare-text').textContent !== text) $('#fileshare-text').textContent = text;
-  }
   if (modalKind === 'downloads') renderDownloadList();
 }
 
 function openDownloads() {
   openModal('downloads', `<h2>下载</h2>
-    <div class="row"><span class="muted">存在共享文件夹的"备份"里，按来源分文件夹</span><span class="spacer"></span>${btn('folder', '打开', 'data-dl-act="open-dir" title="打开“备份”文件夹"')}</div>
+    <div class="row"><span class="muted">存在各个项目共享文件夹的"备份"里，按来源分文件夹</span><span class="spacer"></span>${btn('folder', '打开', 'data-dl-act="open-dir" title="打开这个项目的“备份”文件夹"')}</div>
     <div id="dl-list" class="dl-list"></div>
     <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清除', 'data-dl-act="clear" title="清除已结束的下载记录（文件不删）"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
   $('#dl-close').onclick = closeModal;
@@ -2433,7 +2742,7 @@ function renderDownloadList() {
     if (!dlActive(d)) btns.push(btn('trash', '删除', `class="danger" data-dl-act="delete" ${id} title="拿来的文件移到${S.os === 'windows' ? '回收站' : '废纸篓'}，这条记录也删掉"`));
     const errs = [d.err, ...(d.failed || [])].filter(Boolean);
     return `<div class="dl-item ${d.state}">
-      <div class="row"><b class="dl-name">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b><span class="muted">来自 ${esc(d.peerName)}</span><span class="spacer"></span><span class="dl-state">${dlStates[d.state] || d.state}</span></div>
+      <div class="row"><b class="dl-name">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b><span class="muted">来自 ${esc(d.peerName)}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlStates[d.state] || d.state}</span></div>
       <div class="progress"><div style="width:${pct.toFixed(1)}%"></div></div>
       <div class="row"><span class="muted">${info.join(' · ')}</span><span class="spacer"></span>${btns.join('')}</div>
       ${errs.map((e) => `<div class="error dl-err">${esc(e)}</div>`).join('')}
@@ -2453,7 +2762,7 @@ async function dlAction(e) {
   if (act === 'hide') { $('#dl-done-bar').hidden = true; return; }
   if (act === 'delete') { deleteDownload(btn.dataset.id); return; }
   try {
-    if (act === 'open-dir') await post('/api/downloads/open');
+    if (act === 'open-dir') await post(inP('/open-backup'));
     else if (act === 'clear') await post('/api/downloads/clear');
     else await post(`/api/downloads/${encodeURIComponent(btn.dataset.id)}/${act}`);
     if (act === 'reveal' && btn.closest('#dl-done-bar')) $('#dl-done-bar').hidden = true;
@@ -2493,7 +2802,7 @@ async function deleteDownload(id) {
 async function backupVideo() {
   if (!cur) return;
   try {
-    await post('/api/backup', { owner: cur.owner, fp: cur.fp });
+    await post(inP('/backup'), { owner: cur.owner, fp: cur.fp });
   } catch (e) {
     alert(e.message);
     return;
@@ -2502,24 +2811,10 @@ async function backupVideo() {
   await refresh();
   toast(`开始备份，存到你共享文件夹的"备份/${cur.ownerName}"里，点左上角"下载"能看进度`);
 }
-$('#btn-downloads').onclick = () => S?.configured && openDownloads();
+$('#btn-downloads').onclick = () => S?.project && openDownloads();
 
-// 从 0.3.x 更新上来的用户，提示一次共享文件夹里的文件同事都能下载了
-$('#fileshare-actions').onclick = async (e) => {
-  const act = e.target.closest('[data-act]')?.dataset.act;
-  if (!act) return;
-  try {
-    await post('/api/toggle', { name: 'fileShareNotified', on: true });
-    await refresh();
-  } catch (err) {
-    alert(err.message);
-    return;
-  }
-  if (act === 'settings') openSetup(false);
-};
-
-$('#btn-help').onclick = () => S?.configured && openHelp();
-$('#btn-settings').onclick = () => S?.configured && openSetup(false);
+$('#btn-help').onclick = () => S?.project && openHelp();
+$('#btn-settings').onclick = () => S?.project && openSetup();
 
 refresh();
 setInterval(refresh, 2000);

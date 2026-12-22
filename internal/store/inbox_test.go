@@ -7,7 +7,7 @@ import (
 // 三个人：A 是视频主人，B、C 是同事。
 func TestInbox(t *testing.T) {
 	a, b, c := newTestIdentity(t), newTestIdentity(t), newTestIdentity(t)
-	st, err := Open(t.TempDir())
+	st, err := Open(t.TempDir(), testProject)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestInbox(t *testing.T) {
 
 func TestMentionsMustBeDeviceIDs(t *testing.T) {
 	a := newTestIdentity(t)
-	st, _ := Open(t.TempDir())
+	st, _ := Open(t.TempDir(), testProject)
 	ann := AuthorTag(a.ID) + RandomHex(8)
 	r := signed(t, a, &Record{ID: ann, Type: "create", Ann: ann, Clock: 1,
 		Video: &VideoRef{FP: "f", Owner: a.ID}, Content: &Content{Text: "x", Mentions: []string{"不是设备"}}})

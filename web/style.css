@@ -54,8 +54,21 @@ input[type=text], textarea {
   display: flex; align-items: center; gap: 10px; padding: 8px 14px;
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
-.brand { font-weight: 600; }
-#me { color: var(--muted); }
+.brand { font-weight: 600; white-space: nowrap; }
+#me { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
+#topbar button { flex: none; }
+/* 项目标签页：太多时横向滚动，"添加"跟在最后 */
+#tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; margin: -8px 0; }
+#tabs::-webkit-scrollbar { display: none; }
+.tab {
+  display: flex; align-items: center; gap: 6px; padding: 0 12px; flex: none; max-width: 200px;
+  color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
+}
+.tab:hover { color: var(--text); background: var(--panel-2); }
+.tab.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel-2); }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tab-warn { color: var(--warn); font-weight: 700; }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #sidebar { width: clamp(170px, 20vw, 260px); flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
@@ -120,10 +133,6 @@ a { color: var(--accent); }
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #1d2a3a; color: #9ccaff; border-bottom: 1px solid var(--line);
 }
-#fileshare-bar {
-  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
-  background: #1d2a3a; color: #9ccaff; border-bottom: 1px solid var(--line);
-}
 #dl-done-bar {
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #1f3326; color: #a6e3b5; border-bottom: 1px solid var(--line);
@@ -136,12 +145,14 @@ a { color: var(--accent); }
 .toggle { display: flex; gap: 8px; align-items: flex-start; margin-bottom: 8px; }
 .toggle input { margin-top: 4px; }
 .share-text { width: 100%; height: 110px; font-size: 12px; }
-/* 设置：每一块的小标题；用户名和口令一行；两个开关一行；"本机信息"的几行 */
+/* 设置：每一块的小标题；项目名称和负责人一行；三个开关一行；一行一项的信息 */
 .section-title { font-weight: 600; margin-bottom: 8px; }
 .hint { font-weight: normal; font-size: 12px; color: var(--muted); }
 .field-row { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 4px; }
 .inline-field { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
-.inline-field input[type=text] { width: 150px; }
+.inline-field input[type=text], .inline-field select { width: 150px; }
+.su-dir { word-break: break-all; }
+#su-folder { margin-bottom: 10px; }
 .toggle-row { display: flex; flex-wrap: wrap; column-gap: 24px; }
 .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
 .info-row .kv { display: inline-flex; align-items: baseline; gap: 8px; margin-right: 16px; }
@@ -336,9 +347,17 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
 .person { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .person .p-code { font-size: 12px; }
 .person .p-info { margin-left: auto; font-size: 12px; text-align: right; }
-.person .warn { color: var(--warn); }
+.tag.lead { color: var(--accent); border-color: var(--accent); }
+#outsiders p { margin: 8px 0 0; font-size: 12px; }
 .add-peer { display: flex; gap: 8px; align-items: center; }
 .add-peer input { flex: 1; }
+
+/* 添加项目 */
+.field > p.muted { margin: 6px 0 0; font-size: 12px; }
+.ad-hit, .ad-miss { margin: 0 0 14px; padding: 8px 12px; border-radius: 6px; background: #1f3326; color: #a6e3b5; }
+.ad-miss { background: #3a3220; color: var(--warn); }
+.ad-new { margin: 10px 0 2px; }
+.ad-dir { font-size: 12px; word-break: break-all; }
 
 /* 输入 @ 时弹出的成员列表 */
 #mention-pop {

@@ -27,9 +27,9 @@ func downloadPair(t *testing.T, handler func(a *App) http.Handler) (a, b *App, d
 	}
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
-	b.peers.seen(a.me().ID, "A", strings.TrimPrefix(srv.URL, "http://"))
-	b.peers.update(a.me().ID, func(p *Peer) { p.Files = true })
-	dest = filepath.Join(b.config().ShareDir, store.BackupDirName, "A")
+	introduce(a, b, srv.URL)
+	syncFrom(b, a)
+	dest = filepath.Join(b.pj().config().ShareDir, store.BackupDirName, "A")
 	return a, b, dest
 }
 
@@ -77,7 +77,7 @@ func TestDownloadFolder(t *testing.T) {
 	writeShareFile(t, a, "素材/.DS_Store", "x")
 	writeShareFile(t, a, "单个.txt", "one")
 
-	if err := b.startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	views := waitDownloads(t, b)
@@ -108,11 +108,11 @@ func TestDownloadFolder(t *testing.T) {
 		t.Errorf("下载完不应该留下 %s：%v", partExt, matches)
 	}
 
-	one := filepath.Join(a.config().ShareDir, "单个.txt")
+	one := filepath.Join(a.pj().config().ShareDir, "单个.txt")
 	os.WriteFile(one, []byte("改过的"), 0o644)
 	later := time.Now().Add(time.Hour)
 	os.Chtimes(one, later, later)
-	if err := b.startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	if v := b.downloadsView(); v[1].State != "done" || v[1].Name != "素材" {
@@ -164,7 +164,7 @@ func TestDownloadResume(t *testing.T) {
 		})
 	})
 	a := b.peers.Snapshot()[0]
-	if err := b.startDownloads(a.ID, []string{"大文件.mp4"}); err != nil {
+	if err := b.pj().startDownloads(a.ID, []string{"大文件.mp4"}); err != nil {
 		t.Fatal(err)
 	}
 	views := waitDownloads(t, b)
@@ -185,7 +185,7 @@ func TestDownloadResume(t *testing.T) {
 func TestDownloadSourceChanged(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	src := writeShareFile(t, a, "a.txt", "旧的内容，很长很长很长")
-	if err := b.startDownloads(a.me().ID, []string{"a.txt"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"a.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(dest, "a.txt"+partExt), []byte("旧的"), 0o644)
@@ -209,7 +209,7 @@ func TestDownloadAfterRestart(t *testing.T) {
 	var ranges []string
 	a, b, dest := downloadPair(t, nil)
 	writeShareFile(t, a, "素材/x.mov", content)
-	if err := b.startDownloads(a.me().ID, []string{"素材"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(dest, "素材"), 0o755)
@@ -229,7 +229,8 @@ func TestDownloadAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b2.peers.seen(a.me().ID, "A", strings.TrimPrefix(srv.URL, "http://"))
+	introduce(a, b2, srv.URL)
+	syncFrom(b2, a)
 	if v := b2.downloadsView(); len(v) != 1 || v[0].Got != 4000 {
 		t.Fatalf("重启后应该记得这项下载和已经下好的 4000 字节：%+v", v)
 	}
@@ -249,7 +250,7 @@ func TestDownloadGoneAndCancel(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	writeShareFile(t, a, "素材/a.txt", "a")
 	gone := writeShareFile(t, a, "素材/b.txt", "b")
-	if err := b.startDownloads(a.me().ID, []string{"素材"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(gone)
@@ -259,7 +260,7 @@ func TestDownloadGoneAndCancel(t *testing.T) {
 	}
 
 	writeShareFile(t, a, "c.txt", "c")
-	if err := b.startDownloads(a.me().ID, []string{"c.txt"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"c.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	part := filepath.Join(dest, "c.txt"+partExt)
@@ -295,14 +296,14 @@ func TestDownloadDelete(t *testing.T) {
 	writeShareFile(t, a, "素材/a.txt", "a")
 	writeShareFile(t, a, "素材/子/b.txt", "b")
 	writeShareFile(t, a, "单个.txt", "one")
-	if err := b.startDownloads(a.me().ID, []string{"素材"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.deleteDownload(b.downloadsView()[0].ID); err == nil || !strings.Contains(err.Error(), "先取消") {
 		t.Fatalf("还在下载的不能删：%v", err)
 	}
 	waitDownloads(t, b)
-	if err := b.startDownloads(a.me().ID, []string{"单个.txt"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"单个.txt"}); err != nil {
 		t.Fatal(err)
 	}
 	views := waitDownloads(t, b) // 最新的在前：单个.txt、素材
@@ -333,7 +334,7 @@ func TestDownloadDelete(t *testing.T) {
 
 	os.Remove(mine)
 	os.WriteFile(filepath.Join(folder, ".DS_Store"), []byte("x"), 0o644)
-	if err := b.startDownloads(a.me().ID, []string{"素材"}); err != nil {
+	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
 		t.Fatal(err)
 	}
 	trashed = nil
@@ -345,16 +346,16 @@ func TestDownloadDelete(t *testing.T) {
 	}
 }
 
-// 团队口令不一致时拿不到对方的文件列表，提示说清楚原因。
-func TestDownloadTeamKeyMismatch(t *testing.T) {
+// 对方归档或移除了项目以后，拿不到他的文件列表，提示说清楚原因。
+func TestDownloadNotMember(t *testing.T) {
 	a, b, _ := downloadPair(t, nil)
 	writeShareFile(t, a, "a.txt", "a")
-	c := a.config()
-	c.TeamKey = "口令"
-	a.saveConfig(c)
-	err := b.startDownloads(a.me().ID, []string{"a.txt"})
-	if err == nil || !strings.Contains(err.Error(), "团队口令") {
-		t.Fatalf("应该提示团队口令不一致：%v", err)
+	if err := a.archiveProject(a.pj().id); err != nil {
+		t.Fatal(err)
+	}
+	err := b.pj().startDownloads(a.me().ID, []string{"a.txt"})
+	if err == nil || !strings.Contains(err.Error(), errNotMember.Error()) {
+		t.Fatalf("应该提示对方不在这个项目里：%v", err)
 	}
 }
 

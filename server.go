@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"html/template"
@@ -27,19 +26,21 @@ import (
 func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 
-	// 给局域网里其他电脑用的接口：只开放共享文件夹里扫描到的视频和批注同步文件夹
-	// 设了团队口令时，除了 /peer/info 都要带上口令
+	// 给局域网里其他电脑用的接口。除了基本信息、握手和安装包，都要带着项目的通行证（见 auth.go），
+	// 只能拿到这个项目共享文件夹里扫描到的视频和批注
 	peer := http.NewServeMux()
 	peer.HandleFunc("GET /peer/info", a.peerInfo)
-	peer.HandleFunc("GET /peer/videos", a.teamOnly(a.peerVideos))
-	peer.HandleFunc("GET /peer/video/{fp}", a.teamOnly(a.peerVideo))
-	peer.HandleFunc("GET /peer/records", a.teamOnly(a.peerRecords))
-	peer.HandleFunc("GET /peer/record/{id}", a.teamOnly(a.peerRecord))
-	peer.HandleFunc("GET /peer/image/{name}", a.teamOnly(a.peerImage))
+	peer.HandleFunc("POST /peer/hello", a.peerHello)
+	peer.HandleFunc("GET /peer/project", a.forPeer((*Project).peerProject))
+	peer.HandleFunc("GET /peer/videos", a.forPeer((*Project).peerVideos))
+	peer.HandleFunc("GET /peer/video/{fp}", a.forPeer((*Project).peerVideo))
+	peer.HandleFunc("GET /peer/records", a.forPeer((*Project).peerRecords))
+	peer.HandleFunc("GET /peer/record/{id}", a.forPeer((*Project).peerRecord))
+	peer.HandleFunc("GET /peer/image/{name}", a.forPeer((*Project).peerImage))
 	// 共享文件夹里的文件，给同事浏览和下载（只读），见 files.go
-	peer.HandleFunc("GET /peer/files", a.teamOnly(a.peerFiles))
-	peer.HandleFunc("GET /peer/file", a.teamOnly(a.peerFile))
-	// 新版本的安装包本来就是公开的，靠签名防伪，不需要团队口令
+	peer.HandleFunc("GET /peer/files", a.forPeer((*Project).peerFiles))
+	peer.HandleFunc("GET /peer/file", a.forPeer((*Project).peerFile))
+	// 新版本的安装包本来就是公开的，靠签名防伪，不需要验证码
 	peer.HandleFunc("GET /peer/update", a.peerUpdate)
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
 	mux.Handle("/peer/", notFromBrowser(peer))
@@ -51,32 +52,50 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("POST /api/setup", a.apiSetup)
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
-	api.HandleFunc("POST /api/people/remove", a.apiRemovePerson)
-	api.HandleFunc("POST /api/rescan", a.apiRescan)
-	api.HandleFunc("GET /api/stream/{fp}", a.apiStream)
-	api.HandleFunc("GET /api/annotations", a.apiAnnotations)
-	api.HandleFunc("POST /api/annotations", a.apiCreate)
-	api.HandleFunc("POST /api/annotations/{ann}/{action}", a.apiAction)
-	api.HandleFunc("POST /api/images", a.apiUploadImage)
-	api.HandleFunc("GET /api/images/{name}", a.peerImage)
-	api.HandleFunc("POST /api/versions/answer", a.apiVersionAnswer)
-	api.HandleFunc("POST /api/versions/move", a.apiVersionMove)
-	api.HandleFunc("POST /api/versions/rename", a.apiVersionRename)
-	api.HandleFunc("POST /api/versions/fixname", a.apiVersionFixName)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
-	// 提醒，见 notify.go
-	api.HandleFunc("GET /api/inbox", a.apiInbox)
-	api.HandleFunc("POST /api/inbox/read", a.apiInboxRead)
 	api.HandleFunc("POST /api/update/check", a.apiUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", a.apiUpdateApply)
-	// 从同事电脑上拿文件，见 downloads.go
-	api.HandleFunc("GET /api/peer-files", a.apiPeerFiles)
-	api.HandleFunc("POST /api/downloads", a.apiStartDownloads)
+	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 downloads.go
 	api.HandleFunc("POST /api/downloads/{id}/{action}", a.apiDownloadAction)
 	api.HandleFunc("POST /api/downloads/clear", a.apiClearDownloads)
-	api.HandleFunc("POST /api/downloads/open", a.apiOpenDownloadDir)
-	api.HandleFunc("POST /api/open-share", a.apiOpenShare)
-	api.HandleFunc("POST /api/backup", a.apiBackupVideo)
+	// 项目，见 project.go
+	api.HandleFunc("POST /api/projects/find", a.apiFindProject)
+	api.HandleFunc("POST /api/projects", a.apiAddProject)
+	api.HandleFunc("POST /api/projects/{id}/{action}", a.apiProjectAction)
+	api.HandleFunc("GET /api/find", a.apiFindVideo)
+	// 一个项目里的接口，都是 /api/p/项目标记/…
+	inProject := func(method, path string, h func(*Project, http.ResponseWriter, *http.Request)) {
+		api.HandleFunc(method+" /api/p/{pid}"+path, func(w http.ResponseWriter, r *http.Request) {
+			pj := a.project(r.PathValue("pid"))
+			if pj == nil {
+				httpErr(w, errors.New("这个项目已经归档或者移除了"), http.StatusNotFound)
+				return
+			}
+			h(pj, w, r)
+		})
+	}
+	inProject("POST", "/info", (*Project).apiEditInfo)
+	inProject("POST", "/folder", (*Project).apiChangeFolder)
+	inProject("POST", "/fileshare", (*Project).apiFileShare)
+	inProject("POST", "/people/remove", (*Project).apiRemovePerson)
+	inProject("POST", "/rescan", (*Project).apiRescan)
+	inProject("GET", "/stream/{fp}", (*Project).apiStream)
+	inProject("GET", "/annotations", (*Project).apiAnnotations)
+	inProject("POST", "/annotations", (*Project).apiCreate)
+	inProject("POST", "/annotations/{ann}/{action}", (*Project).apiAction)
+	inProject("POST", "/images", (*Project).apiUploadImage)
+	inProject("GET", "/images/{name}", (*Project).peerImage)
+	inProject("POST", "/versions/answer", (*Project).apiVersionAnswer)
+	inProject("POST", "/versions/move", (*Project).apiVersionMove)
+	inProject("POST", "/versions/rename", (*Project).apiVersionRename)
+	inProject("POST", "/versions/fixname", (*Project).apiVersionFixName)
+	inProject("GET", "/inbox", (*Project).apiInbox) // 提醒，见 notify.go
+	inProject("POST", "/inbox/read", (*Project).apiInboxRead)
+	inProject("GET", "/peer-files", (*Project).apiPeerFiles)
+	inProject("POST", "/downloads", (*Project).apiStartDownloads)
+	inProject("POST", "/backup", (*Project).apiBackupVideo)
+	inProject("POST", "/open-share", (*Project).apiOpenShare)
+	inProject("POST", "/open-backup", (*Project).apiOpenBackup)
 	// 只看来源地址挡不住跨站请求：用户浏览的任何网页都能让浏览器往 localhost 发 POST，
 	// 所以再拒绝其他网站发来的修改请求
 	mux.Handle("/api/", localOnly(http.NewCrossOriginProtection().Handler(api)))
@@ -142,17 +161,6 @@ func localOnly(next http.Handler) http.Handler {
 	})
 }
 
-func (a *App) teamOnly(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		want := teamToken(a.config().TeamKey)
-		if want != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Team-Key")), []byte(want)) != 1 {
-			http.Error(w, errForbidden.Error(), http.StatusForbidden)
-			return
-		}
-		next(w, r)
-	}
-}
-
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -167,26 +175,34 @@ func httpErr(w http.ResponseWriter, err error, code int) {
 	http.Error(w, err.Error(), code)
 }
 
+// reply 是没有别的内容要返回的接口的回应。
+func reply(w http.ResponseWriter, err error) {
+	if err != nil {
+		httpErr(w, err, http.StatusBadRequest)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 // ---- 局域网接口 ----
 
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
-	c := a.config()
 	writeJSON(w, peerInfo{
-		App: appName, ID: a.me().ID, Name: c.Nickname, Port: a.port, Locked: c.TeamKey != "",
-		Version: version, Update: a.upd.cache.Complete(), Files: a.fileShareOn(),
+		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
+		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(),
 	})
 }
 
-func (a *App) peerVideos(w http.ResponseWriter, r *http.Request) {
-	list := a.listing()
+func (pj *Project) peerVideos(w http.ResponseWriter, r *http.Request) {
+	list := pj.listing()
 	for _, v := range list {
 		v.Suggest = ""
 	}
 	writeJSON(w, list)
 }
 
-func (a *App) peerVideo(w http.ResponseWriter, r *http.Request) {
-	v := a.videos.Get(r.PathValue("fp"))
+func (pj *Project) peerVideo(w http.ResponseWriter, r *http.Request) {
+	v := pj.videos.Get(r.PathValue("fp"))
 	if v == nil {
 		http.NotFound(w, r)
 		return
@@ -207,8 +223,8 @@ func serveVideoFile(w http.ResponseWriter, r *http.Request, v *media.VideoInfo) 
 	http.ServeContent(w, r, v.Name, time.UnixMilli(v.ModTime), f)
 }
 
-func (a *App) peerRecords(w http.ResponseWriter, r *http.Request) {
-	st := a.getStore()
+func (pj *Project) peerRecords(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
 	if st == nil {
 		writeJSON(w, []store.RecordStub{})
 		return
@@ -216,8 +232,8 @@ func (a *App) peerRecords(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, st.List())
 }
 
-func (a *App) peerRecord(w http.ResponseWriter, r *http.Request) {
-	st, id := a.getStore(), r.PathValue("id")
+func (pj *Project) peerRecord(w http.ResponseWriter, r *http.Request) {
+	st, id := pj.getStore(), r.PathValue("id")
 	if st == nil || !store.ValidRecordID(id) || !st.Has(id) {
 		http.NotFound(w, r)
 		return
@@ -226,8 +242,8 @@ func (a *App) peerRecord(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, st.RecordPath(id))
 }
 
-func (a *App) peerImage(w http.ResponseWriter, r *http.Request) {
-	st, name := a.getStore(), r.PathValue("name")
+func (pj *Project) peerImage(w http.ResponseWriter, r *http.Request) {
+	st, name := pj.getStore(), r.PathValue("name")
 	if st == nil || !store.ValidImageName(name) {
 		http.NotFound(w, r)
 		return
@@ -319,60 +335,88 @@ func (a *App) visitorAppPort(r *http.Request) int {
 
 // ---- 本机接口 ----
 
+// apiState 是网页轮询的状态：本机的、所有项目的概况，和正在看的项目（p）的详细情况。
 func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
-	c := a.config()
-	st := a.getStore()
-	me := a.me()
-	mine, peers := a.videoView()
-	unread, newest := a.inboxSummary()
+	c, me, active := a.config(), a.me(), a.active()
+	type brief struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		ShareDir string `json:"shareDir"`
+		Archived bool   `json:"archived,omitempty"`
+		Unread   int    `json:"unread"`
+		Newest   string `json:"newest,omitempty"` // 最新一条提醒，变了说明有新的
+		Error    bool   `json:"error,omitempty"`  // 共享文件夹打不开
+	}
+	projects := []brief{}
+	var cur *Project
+	for _, pj := range active {
+		pc := pj.config()
+		b := brief{ID: pj.id, Name: pc.Name, ShareDir: pc.ShareDir, Error: pj.shareError() != ""}
+		b.Unread, b.Newest = pj.inboxSummary()
+		projects = append(projects, b)
+		if cur == nil || pj.id == r.URL.Query().Get("p") {
+			cur = pj
+		}
+	}
+	for _, pc := range c.Projects {
+		if pc.Archived {
+			projects = append(projects, brief{ID: pc.ID, Name: pc.Name, ShareDir: pc.ShareDir, Archived: true})
+		}
+	}
 	resp := map[string]any{
-		// 设置过但共享文件夹暂时打不开时，仍算设置过，界面上提示原因，不回到欢迎页
-		"configured": c.Nickname != "" && c.ShareDir != "",
-		"shareError": a.shareError(),
-		"me":         map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
-		"shareDir":   c.ShareDir,
-		"teamKey":    c.TeamKey,
-		"paused":     c.Paused,
+		"me":     map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
+		"paused": c.Paused,
 		"toggles": map[string]bool{
 			"autostart":          platform.AutostartEnabled(),
 			"autostartSupported": platform.AutostartSupported(),
 			"silentStart":        c.SilentStart,
 		},
-		"port":    a.port,
-		"addrs":   a.lanAddrs(),
-		"mine":    mine,
-		"peers":   peers,
-		"people":  a.people(peers), // 成员列表：见过的同事和批注里出现过的人
-		"inbox":   map[string]any{"unread": unread, "newest": newest},
-		"os":      runtime.GOOS,
-		"version": version,
-		"update":  a.updateState(),
-		// 从同事那里拿文件
+		"port":      a.port,
+		"addrs":     a.lanAddrs(),
+		"os":        runtime.GOOS,
+		"version":   version,
+		"update":    a.updateState(),
 		"downloads": a.downloadsView(),
-		"fileShare": !c.NoFileShare,
-		// 从 0.3.x 更新上来、还没提示过共享文件夹分成了三个子文件夹、里面的文件同事都能下载
-		"fileShareNotice": c.Nickname != "" && !c.FileShareNotified,
-		"layoutNote":      c.LayoutNote,
+		"projects":  projects,
 	}
-	if st != nil {
-		resp["syncDir"] = st.Dir()
-		resp["annVersion"] = st.Version()
-		resp["counts"] = st.AnnCounts()
+	if cur != nil {
+		resp["project"] = cur.state()
 	}
 	writeJSON(w, resp)
 }
 
+func (pj *Project) state() map[string]any {
+	c := pj.config()
+	mine, peers := pj.videoView()
+	resp := map[string]any{
+		"id":         pj.id,
+		"name":       c.Name,
+		"code":       c.Code,
+		"shareDir":   c.ShareDir,
+		"shareError": pj.shareError(),
+		"fileShare":  !c.NoFileShare,
+		"mine":       mine,
+		"peers":      peers,
+		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
+		"outsiders":  pj.outsiders(peers),
+	}
+	if st := pj.getStore(); st != nil {
+		resp["annVersion"] = st.Version()
+		resp["counts"] = st.AnnCounts()
+		if info := st.Info(); info != nil {
+			resp["info"] = info
+		}
+	}
+	return resp
+}
+
 func (a *App) apiSetup(w http.ResponseWriter, r *http.Request) {
-	var body struct{ Nickname, ShareDir, TeamKey string }
+	var body struct{ Nickname string }
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
-	if err := a.setup(body.Nickname, body.ShareDir, body.TeamKey); err != nil {
-		httpErr(w, err, http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
+	reply(w, a.setNickname(body.Nickname))
 }
 
 // apiFS 给网页里的文件夹选择器用：浏览器拿不到本地路径，所以由程序列出目录。
@@ -436,37 +480,37 @@ func (a *App) apiAddPeer(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiRemovePerson 把离线的人从成员列表里移除（成员窗口里的"移除"）。
-func (a *App) apiRemovePerson(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiRemovePerson(w http.ResponseWriter, r *http.Request) {
 	var body struct{ ID string }
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	if err := a.removePerson(body.ID); err != nil {
+	if err := pj.removePerson(body.ID); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (a *App) apiRescan(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiRescan(w http.ResponseWriter, r *http.Request) {
 	// 共享文件夹没打开时先重新打开（用户点"重试"会走这里，macOS 也会在这时弹出访问询问）
-	if dir := a.config().ShareDir; dir != "" && a.getStore() == nil {
-		if err := a.openShare(dir, false); err != nil {
-			httpErr(w, errors.New(a.shareError()), http.StatusBadRequest)
+	if pj.getStore() == nil {
+		if _, err := pj.openShare(pj.config().ShareDir, false, nil); err != nil {
+			httpErr(w, errors.New(pj.shareError()), http.StatusBadRequest)
 			return
 		}
 	}
-	a.rescan()
+	pj.rescan()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (a *App) apiVersionAnswer(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiVersionAnswer(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		FP  string
 		Yes bool
 	}
-	vs := a.getVersions()
+	vs := pj.getVersions()
 	if err := readJSON(r, &body); err != nil || vs == nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
@@ -478,9 +522,9 @@ func (a *App) apiVersionAnswer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (a *App) apiVersionMove(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiVersionMove(w http.ResponseWriter, r *http.Request) {
 	var body struct{ FP, Group string }
-	vs := a.getVersions()
+	vs := pj.getVersions()
 	if err := readJSON(r, &body); err != nil || vs == nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
@@ -492,7 +536,7 @@ func (a *App) apiVersionMove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (a *App) apiVersionRename(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiVersionRename(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Group, Name string
 		RenameFiles bool
@@ -501,7 +545,7 @@ func (a *App) apiVersionRename(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	failed, err := a.renameVideo(body.Group, body.Name, body.RenameFiles)
+	failed, err := pj.renameVideo(body.Group, body.Name, body.RenameFiles)
 	if err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
@@ -510,13 +554,13 @@ func (a *App) apiVersionRename(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiVersionFixName 把文件名里偏小的版本号改成程序编的号（视频上方"改正"）。
-func (a *App) apiVersionFixName(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiVersionFixName(w http.ResponseWriter, r *http.Request) {
 	var body struct{ FP string }
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	name, err := a.fixVersionName(body.FP)
+	name, err := pj.fixVersionName(body.FP)
 	if err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
@@ -524,8 +568,7 @@ func (a *App) apiVersionFixName(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"name": name})
 }
 
-// apiToggle 改托盘里也有的三个开关：开机启动、静默运行、启动服务；
-// 还有"允许同事下载共享文件夹里的文件"，以及记下已经提示过这件事。
+// apiToggle 改托盘里也有的三个开关：开机启动、静默运行、启动服务。
 func (a *App) apiToggle(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string
@@ -543,14 +586,6 @@ func (a *App) apiToggle(w http.ResponseWriter, r *http.Request) {
 		err = a.setAutostart(body.On)
 	case "silentStart":
 		err = a.setSilentStart(body.On)
-	case "fileShare":
-		c := a.config()
-		c.NoFileShare, c.FileShareNotified = !body.On, true
-		err = a.saveConfig(c)
-	case "fileShareNotified":
-		c := a.config()
-		c.FileShareNotified, c.LayoutNote = true, ""
-		err = a.saveConfig(c)
 	default:
 		err = errors.New("未知的开关")
 	}
@@ -563,19 +598,19 @@ func (a *App) apiToggle(w http.ResponseWriter, r *http.Request) {
 
 // apiStream 把视频交给本机浏览器：本机有就直接读，没有就转发对方电脑上的原文件。
 // 走本机地址可以让网页正常截取画面。
-func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
+func (pj *Project) apiStream(w http.ResponseWriter, r *http.Request) {
 	fp := r.PathValue("fp")
-	if v := a.videos.Get(fp); v != nil {
+	if v := pj.videos.Get(fp); v != nil {
 		serveVideoFile(w, r, v)
 		return
 	}
-	if a.paused() {
+	if pj.app.paused() {
 		http.Error(w, "服务已暂停", http.StatusServiceUnavailable)
 		return
 	}
 	owner := r.URL.Query().Get("owner")
 	var candidates []Peer
-	for _, p := range a.peers.Snapshot() {
+	for _, p := range pj.peers() {
 		if !p.Online {
 			continue
 		}
@@ -591,16 +626,13 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, p := range candidates {
-		req, err := a.peerRequest(r.Context(), "http://"+p.Addr+"/peer/video/"+fp)
-		if err != nil {
-			continue
-		}
+		header := http.Header{}
 		for _, h := range []string{"Range", "If-Range"} {
 			if v := r.Header.Get(h); v != "" {
-				req.Header.Set(h, v)
+				header.Set(h, v)
 			}
 		}
-		resp, err := a.stream.Do(req)
+		resp, err := pj.peerDo(r.Context(), pj.app.stream, p.ID, p.Addr, "/peer/video/"+fp, header)
 		if err != nil {
 			continue
 		}
@@ -622,13 +654,13 @@ func (a *App) apiStream(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "视频所在的电脑不在线", http.StatusNotFound)
 }
 
-func (a *App) apiAnnotations(w http.ResponseWriter, r *http.Request) {
-	st := a.getStore()
+func (pj *Project) apiAnnotations(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("还没有设置共享文件夹"), http.StatusBadRequest)
+		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
 		return
 	}
-	items, deleted := st.Annotations(r.URL.Query().Get("fp"), a.me().ID)
+	items, deleted := st.Annotations(r.URL.Query().Get("fp"), pj.app.me().ID)
 	writeJSON(w, map[string]any{"items": items, "deleted": deleted, "version": st.Version()})
 }
 
@@ -664,14 +696,14 @@ func checkContent(st *store.Store, c *store.Content, me string) error {
 	return nil
 }
 
-func (a *App) newRecord(st *store.Store, me *store.Identity, typ, ann string) *store.Record {
+func (pj *Project) newRecord(st *store.Store, me *store.Identity, typ, ann string) *store.Record {
 	return &store.Record{
-		Type: typ, Ann: ann, Clock: st.NextClock(), Time: time.Now().UnixMilli(),
-		Author: me.ID, AuthorName: a.config().Nickname,
+		Project: pj.id, Type: typ, Ann: ann, Clock: st.NextClock(), Time: time.Now().UnixMilli(),
+		Author: me.ID, AuthorName: pj.app.config().Nickname,
 	}
 }
 
-func (a *App) commit(w http.ResponseWriter, st *store.Store, me *store.Identity, rec *store.Record) {
+func (pj *Project) commit(w http.ResponseWriter, st *store.Store, me *store.Identity, rec *store.Record) {
 	if err := me.Sign(rec); err != nil {
 		httpErr(w, err, http.StatusInternalServerError)
 		return
@@ -683,10 +715,10 @@ func (a *App) commit(w http.ResponseWriter, st *store.Store, me *store.Identity,
 	writeJSON(w, map[string]string{"id": rec.ID})
 }
 
-func (a *App) apiCreate(w http.ResponseWriter, r *http.Request) {
-	st := a.getStore()
+func (pj *Project) apiCreate(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("还没有设置共享文件夹"), http.StatusBadRequest)
+		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
 		return
 	}
 	var body struct {
@@ -724,24 +756,24 @@ func (a *App) apiCreate(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("视频信息不完整"), http.StatusBadRequest)
 		return
 	}
-	me := a.me()
+	me := pj.app.me()
 	if err := checkContent(st, &body.Content, me.ID); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
 	// 批注 ID 前半段是作者标记，后半段随机
 	id := store.AuthorTag(me.ID) + store.RandomHex(8)
-	rec := a.newRecord(st, me, "create", id)
+	rec := pj.newRecord(st, me, "create", id)
 	rec.ID = id
 	rec.Video = &body.Video
 	rec.Content = &body.Content
 	rec.ReplyTo = body.ReplyTo
 	rec.Quote = quote
-	a.commit(w, st, me, rec)
+	pj.commit(w, st, me, rec)
 }
 
-func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
-	st := a.getStore()
+func (pj *Project) apiAction(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
 	ann, action := r.PathValue("ann"), r.PathValue("action")
 	if st == nil || !store.ValidRecordID(ann) {
 		http.NotFound(w, r)
@@ -752,9 +784,9 @@ func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("批注不存在或已被删除"), http.StatusNotFound)
 		return
 	}
-	me := a.me()
+	me := pj.app.me()
 	isAuthor := create.Author == me.ID
-	rec := a.newRecord(st, me, action, ann)
+	rec := pj.newRecord(st, me, action, ann)
 	rec.ID = store.RandomHex(16)
 	switch action {
 	case "edit":
@@ -783,15 +815,15 @@ func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	a.commit(w, st, me, rec)
+	pj.commit(w, st, me, rec)
 }
 
 var imageTypes = map[string]string{"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp"}
 
-func (a *App) apiUploadImage(w http.ResponseWriter, r *http.Request) {
-	st := a.getStore()
+func (pj *Project) apiUploadImage(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("还没有设置共享文件夹"), http.StatusBadRequest)
+		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, 30<<20+1))

@@ -9,18 +9,8 @@ import (
 
 // 文件名的号偏小时"改正"文件名；起名并改文件名时，用每个版本自己的号。
 func TestVersionFileNames(t *testing.T) {
-	a, err := newApp(t.TempDir(), 28380)
-	if err != nil {
-		t.Fatal(err)
-	}
-	share := t.TempDir()
-	if err := a.saveConfig(Config{Nickname: "测试", ShareDir: share, Paused: true}); err != nil {
-		t.Fatal(err)
-	}
-	if err := a.openShare(share, false); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(share, "分享")
+	a := newTestApp(t, "测试").pj()
+	dir := filepath.Join(a.config().ShareDir, "分享")
 	write := func(name, content string, age time.Duration) {
 		p := filepath.Join(dir, name)
 		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {

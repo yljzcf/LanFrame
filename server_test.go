@@ -13,10 +13,8 @@ import (
 
 // 检查接口的几道防线：本机接口拒绝其他网站发来的修改请求，/peer/ 拒绝浏览器，局域网访问不了本机接口。
 func TestRequestGuards(t *testing.T) {
-	a, err := newApp(t.TempDir(), 28380)
-	if err != nil {
-		t.Fatal(err)
-	}
+	a := newTestApp(t, "A")
+	rescan := "/api/p/" + a.pj().id + "/rescan"
 	h := a.routes()
 	sameOrigin := map[string]string{"Sec-Fetch-Site": "same-origin", "Origin": "http://localhost:28380"}
 	cases := []struct {
@@ -24,16 +22,17 @@ func TestRequestGuards(t *testing.T) {
 		header                     map[string]string
 		want                       int
 	}{
-		{"本机网页的修改请求", "POST", "/api/rescan", "127.0.0.1:50000", sameOrigin, 200},
-		{"其他网站借浏览器发的修改请求", "POST", "/api/rescan", "127.0.0.1:50000",
+		{"本机网页的修改请求", "POST", rescan, "127.0.0.1:50000", sameOrigin, 200},
+		{"其他网站借浏览器发的修改请求", "POST", rescan, "127.0.0.1:50000",
 			map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": "https://evil.example"}, 403},
-		{"其他网站，浏览器只带了 Origin", "POST", "/api/rescan", "127.0.0.1:50000",
+		{"其他网站，浏览器只带了 Origin", "POST", rescan, "127.0.0.1:50000",
 			map[string]string{"Origin": "https://evil.example"}, 403},
-		{"局域网访问本机接口", "POST", "/api/rescan", "192.168.1.20:50000", nil, 403},
+		{"局域网访问本机接口", "POST", rescan, "192.168.1.20:50000", nil, 403},
 		{"其他电脑上的程序", "GET", "/peer/info", "192.168.1.20:50000", nil, 200},
 		{"浏览器访问 /peer/（比如 DNS 重绑定）", "GET", "/peer/info", "127.0.0.1:50000", sameOrigin, 403},
 		{"浏览器访问 /peer/ 下的视频", "GET", "/peer/videos", "192.168.1.20:50000",
 			map[string]string{"Sec-Fetch-Site": "cross-site"}, 403},
+		{"不存在的项目", "POST", "/api/p/0000000000000000/rescan", "127.0.0.1:50000", sameOrigin, 404},
 		{"favicon", "GET", "/favicon.png", "127.0.0.1:50000", nil, 200},
 	}
 	for _, c := range cases {

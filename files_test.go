@@ -16,7 +16,7 @@ import (
 // writeShareFile 在 a 的共享文件夹里放一个文件，rel 用 / 分隔。
 func writeShareFile(t *testing.T, a *App, rel, content string) string {
 	t.Helper()
-	p := filepath.Join(a.config().ShareDir, filepath.FromSlash(rel))
+	p := filepath.Join(a.pj().config().ShareDir, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -26,10 +26,18 @@ func writeShareFile(t *testing.T, a *App, rel, content string) string {
 	return p
 }
 
-// peerGet 模拟局域网里另一台电脑上的程序来要东西。
+// peerGet 模拟局域网里同一个项目的程序来要东西（带着通行证）。
 func peerGet(a *App, target string, header map[string]string) *httptest.ResponseRecorder {
+	a.sessions.add("通行证", a.pj().id)
+	return peerGetWith(a, "通行证", target, header)
+}
+
+func peerGetWith(a *App, token, target string, header map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", "http://192.168.1.20:28380"+target, nil)
 	r.RemoteAddr = "192.168.1.30:50000"
+	if token != "" {
+		r.Header.Set(tokenHeader, token)
+	}
 	for k, v := range header {
 		r.Header.Set(k, v)
 	}
@@ -99,7 +107,7 @@ func TestPeerFilesListing(t *testing.T) {
 	}
 }
 
-// 共享文件夹以外的东西、隐藏文件和批注同步文件夹都拿不到；浏览器、口令不对、关了文件下载时一律拒绝。
+// 共享文件夹以外的东西、隐藏文件和批注同步文件夹都拿不到；浏览器、没有通行证、关了文件下载时一律拒绝。
 func TestPeerFilesRejects(t *testing.T) {
 	a := newTestApp(t, "A")
 	writeShareFile(t, a, "a.mp4", "video")
@@ -107,7 +115,7 @@ func TestPeerFilesRejects(t *testing.T) {
 	writeShareFile(t, a, "素材/.DS_Store", "x")
 	outside := filepath.Join(t.TempDir(), "outside.txt")
 	os.WriteFile(outside, []byte("secret"), 0o644)
-	share := a.config().ShareDir
+	share := a.pj().config().ShareDir
 	if err := os.Symlink(outside, filepath.Join(share, "link.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -143,27 +151,27 @@ func TestPeerFilesRejects(t *testing.T) {
 		t.Errorf("浏览器发来的请求应该拒绝：%d", w.Code)
 	}
 
-	c := a.config()
-	c.TeamKey = "口令"
-	a.saveConfig(c)
-	if w := peerGet(a, "/peer/file?path=a.mp4", nil); w.Code != http.StatusForbidden {
-		t.Errorf("没带团队口令应该拒绝：%d", w.Code)
+	for _, token := range []string{"", "瞎编的"} {
+		if w := peerGetWith(a, token, "/peer/file?path=a.mp4", nil); w.Code != http.StatusUnauthorized {
+			t.Errorf("通行证是 %q 应该拒绝：%d", token, w.Code)
+		}
 	}
-	if w := peerGet(a, "/peer/file?path=a.mp4", map[string]string{"X-Team-Key": teamToken("口令")}); w.Code != http.StatusOK {
-		t.Errorf("带了正确的团队口令应该能下载：%d", w.Code)
+	if w := peerGet(a, "/peer/file?path=a.mp4", nil); w.Code != http.StatusOK {
+		t.Errorf("带了正确的通行证应该能下载：%d", w.Code)
 	}
 
-	c.TeamKey, c.NoFileShare = "", true
-	a.saveConfig(c)
+	if w := localPost(t, a, "/fileshare", `{"on":false}`); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
 	if w := peerGet(a, "/peer/file?path=a.mp4", nil); w.Code != http.StatusForbidden {
 		t.Errorf("关了文件下载应该拒绝：%d", w.Code)
 	}
 	if w := peerGet(a, filesQuery("", false), nil); w.Code != http.StatusForbidden {
 		t.Errorf("关了文件下载应该拒绝列文件：%d", w.Code)
 	}
-	var info peerInfo
-	json.Unmarshal(peerGet(a, "/peer/info", nil).Body.Bytes(), &info)
-	if info.Files {
-		t.Error("关了文件下载，/peer/info 里不应该说能下载")
+	var v projectView
+	json.Unmarshal(peerGet(a, "/peer/project", nil).Body.Bytes(), &v)
+	if v.Files || v.Name != "测试项目" {
+		t.Errorf("关了文件下载，不应该再说能下载：%+v", v)
 	}
 }

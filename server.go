@@ -363,14 +363,23 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		"projects":  projects,
 	}
 	if cur != nil {
-		resp["project"] = cur.state()
+		q := r.URL.Query()
+		folded := make(map[string]int)
+		if q.Get("p") == cur.id {
+			for id := range strings.SplitSeq(q.Get("fold"), ",") {
+				if id != "" {
+					folded[id] = 0
+				}
+			}
+		}
+		resp["project"] = cur.state(folded, q.Get("keep"), q.Get("brief") == "1")
 	}
 	writeJSON(w, resp)
 }
 
-func (pj *Project) state() map[string]any {
+func (pj *Project) state(folded map[string]int, keep string, brief bool) map[string]any {
 	c := pj.config()
-	mine, peers := pj.videoView()
+	mine, peers := pj.visibleVideos(folded, keep)
 	resp := map[string]any{
 		"id":         pj.id,
 		"name":       c.Name,
@@ -378,15 +387,37 @@ func (pj *Project) state() map[string]any {
 		"shareDir":   c.ShareDir,
 		"shareError": pj.shareError(),
 		"linkRef":    pj.linkRef(),
-		"autoBackup": pj.autoView(),
+		"folded":     folded,
 		"mine":       mine,
 		"peers":      peers,
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
 		"outsiders":  pj.outsiders(peers),
 	}
+	if brief {
+		resp["autoBackup"] = pj.autoSummary()
+		resp["brief"] = true
+	} else {
+		resp["autoBackup"] = pj.autoView()
+	}
 	if st := pj.getStore(); st != nil {
 		resp["annVersion"] = st.Version()
-		resp["counts"] = st.AnnCounts()
+		counts := st.AnnCounts()
+		if len(folded) > 0 {
+			visible := make(map[string]int)
+			add := func(list []*media.VideoEntry) {
+				for _, v := range list {
+					if n := counts[v.FP]; n > 0 {
+						visible[v.FP] = n
+					}
+				}
+			}
+			add(mine)
+			for _, p := range peers {
+				add(p.Videos)
+			}
+			counts = visible
+		}
+		resp["counts"] = counts
 		if info := st.Info(); info != nil {
 			resp["info"] = info
 		}

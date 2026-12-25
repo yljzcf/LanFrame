@@ -143,10 +143,8 @@ async function openInboxItem(it, project = pid) {
     return;
   }
   // 原主人的列表里有就打开他的；没有的话找任何有这个视频的人（比如存着备份的同事）
-  const owners = [{ id: S.me.id, videos: S.mine || [] }, ...(S.peers || []).map((p) => ({ id: p.id, videos: p.videos || [] }))];
-  const hit = owners.find((o) => o.id === v.owner && o.videos.some((x) => x.fp === v.fp))
-    || owners.find((o) => o.videos.some((x) => x.fp === v.fp));
-  if (!selectVideo(hit?.id || v.owner, v.fp, v)) pendingFocus = null;
+  const pending = pendingFocus;
+  if (!await openListedVideo(v.owner, v.fp, v) && pendingFocus === pending) pendingFocus = null;
 }
 
 function applyPendingFocus() {

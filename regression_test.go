@@ -35,8 +35,7 @@ func TestRegressionResumeSameSecond(t *testing.T) {
 	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/" + name}))
 	regressionCheck(t, os.MkdirAll(dest, 0755))
 	// 用旧版本前四字节模拟中断，在调度下载前等长替换源文件。
-	target := filepath.Join(dest, name)
-	regressionCheck(t, os.WriteFile(target+partExt, []byte("AAAA"), 0644))
+	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("AAAA"), 0644))
 	regressionCheck(t, os.WriteFile(source, []byte("CCCCDDDD"), 0644))
 	regressionSetTime(t, source, stamp.Add(500*time.Millisecond))
 	jobs := waitDownloads(t, b)
@@ -208,7 +207,7 @@ func TestRegressionLegacyResume(t *testing.T) {
 	writeShareFile(t, a, "分享/"+name, "CCCCDDDD")
 	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/" + name}))
 	regressionCheck(t, os.MkdirAll(dest, 0755))
-	regressionCheck(t, os.WriteFile(filepath.Join(dest, name)+partExt, []byte("AAAA"), 0644))
+	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("AAAA"), 0644))
 	jobs := waitDownloads(t, b)
 	if len(jobs) != 1 || jobs[0].State != "done" || readFile(t, filepath.Join(dest, name)) != "CCCCDDDD" {
 		t.Fatalf("旧版文件未完整重传 %+v", jobs)

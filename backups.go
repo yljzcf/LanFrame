@@ -75,8 +75,28 @@ func (pj *Project) listing() []*media.VideoEntry {
 // videoView 是给本机网页看的视频列表：备份（自己的和同事的）归到原主人名下，在线的备份者记在 holders 里。
 // 优先显示原主人的文件；原主人那边已经删了（文件已不在），或者原主人列表里没有、这次运行里从没见过原主人时，
 // 显示备份版（backup），不替原主人复原文件。/peer/videos 和播放仍然用原始列表，不受影响。
-func (pj *Project) videoView() (mine []*media.VideoEntry, peers []Peer) {
+func (pj *Project) videoView() ([]*media.VideoEntry, []Peer) {
+	return pj.visibleVideos(nil, "")
+}
+
+// 折叠是每个网页自己的选择。省掉隐藏条目的复制、备份详情合并和传输，
+// 仍按原主人统计份数，保留正在看的文件（包括它在其他成员处的备份）。
+func (pj *Project) visibleVideos(folded map[string]int, keep string) (mine []*media.VideoEntry, peers []Peer) {
 	me := pj.app.me().ID
+	type fileKey struct{ owner, fp string }
+	originals := make(map[string]map[string]*media.VideoEntry)
+	hidden := make(map[fileKey]bool)
+	hide := func(owner, fp string) bool {
+		if _, ok := folded[owner]; !ok {
+			return false
+		}
+		key := fileKey{owner, fp}
+		if originals[owner][fp] == nil && !hidden[key] {
+			hidden[key] = true
+			folded[owner]++
+		}
+		return fp != keep
+	}
 	type held struct {
 		e      *media.VideoEntry
 		holder string
@@ -88,16 +108,31 @@ func (pj *Project) videoView() (mine []*media.VideoEntry, peers []Peer) {
 	for _, e := range pj.listing() {
 		if e.Origin != "" {
 			backups = append(backups, held{e, "本机", true, true})
-		} else {
+		} else if !hide(me, e.FP) {
 			mine = append(mine, e)
 		}
 	}
 	peers = []Peer{}
 	for _, p := range pj.peers() {
 		own := []*media.VideoEntry{}
+		if _, skip := folded[p.ID]; skip && p.compact != nil {
+			index := p.compact()
+			originals[p.ID] = index.own
+			folded[p.ID] = len(index.own)
+			for _, e := range index.copies {
+				backups = append(backups, held{e, p.Name, p.Online, false})
+			}
+			p.Videos = nil
+			if selected := index.own[keep]; selected != nil {
+				p.Videos = []*media.VideoEntry{selected}
+			}
+		}
 		for _, e := range p.Videos {
 			if e.Origin != "" {
 				backups = append(backups, held{e, p.Name, p.Online, false})
+				continue
+			}
+			if hide(p.ID, e.FP) {
 				continue
 			}
 			c := *e // Snapshot 里的列表项是共享的，改之前先复制
@@ -121,21 +156,32 @@ func (pj *Project) videoView() (mine []*media.VideoEntry, peers []Peer) {
 		peers = append(peers, Peer{ID: origin, Name: name, Code: store.DeviceCode(origin), Videos: []*media.VideoEntry{}})
 		return &peers[len(peers)-1].Videos
 	}
-	for _, b := range backups {
-		list := listOf(b.e.Origin, b.e.OriginName)
-		var found *media.VideoEntry
-		for _, e := range *list {
-			if e.FP == b.e.FP {
-				found = e
-				break
+	// 只在确有备份时建索引，避免对每份备份反复遍历同一位成员的长列表。
+	byFile := make(map[fileKey]*media.VideoEntry)
+	if len(backups) > 0 {
+		for _, e := range mine {
+			byFile[fileKey{me, e.FP}] = e
+		}
+		for _, p := range peers {
+			for _, e := range p.Videos {
+				byFile[fileKey{p.ID, e.FP}] = e
 			}
 		}
+	}
+	for _, b := range backups {
+		list := listOf(b.e.Origin, b.e.OriginName)
+		if hide(b.e.Origin, b.e.FP) {
+			continue
+		}
+		key := fileKey{b.e.Origin, b.e.FP}
+		found := byFile[key]
 		switch {
 		case found == nil: // 原主人列表里没有：显示备份版
 			c := *b.e
 			c.Origin, c.OriginName, c.Holders, c.Backup = "", "", nil, true
 			*list = append(*list, &c)
 			found = &c
+			byFile[key] = found
 		case found.Missing: // 原主人删了：仍然在原主人名下，换成备份版
 			found.Missing, found.Backup = false, true
 		}
@@ -160,10 +206,11 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	if pj.videos.Get(fp) != nil {
 		return errors.New("本机已经有这个视频了")
 	}
-	root, err := pj.backupRoot()
+	root, err := pj.beginBackup()
 	if err != nil {
 		return err
 	}
+	defer pj.endBackup()
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return localError(root, err)
 	}
@@ -203,6 +250,9 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 
 	pj.app.dl.mu.Lock()
 	defer pj.app.dl.mu.Unlock()
+	if pj.app.project(pj.id) != pj || filepath.Join(pj.config().ShareDir, store.BackupDirName) != root {
+		return errors.New(movedBackupMessage)
+	}
 	for _, j := range pj.app.dl.jobs {
 		if j.Project == pj.id && j.FP == fp && !j.finished() {
 			if j.Auto && !auto { // 自动备份排着队的，用户等不及自己点了：提到前面
@@ -215,7 +265,7 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 		}
 	}
 	taken := pj.app.dl.takenPathsLocked()
-	f := &dlFile{Path: rel, Local: local, Size: entry.Size, MTime: entry.ModTime}
+	f := &dlFile{PartID: store.RandomHex(12), Path: rel, Local: local, Size: entry.Size, MTime: entry.ModTime}
 	if taken[strings.ToLower(local)] || fileExists(local) {
 		f.Local = uniqueName(filepath.Dir(local), filepath.Base(local), false, taken)
 	}

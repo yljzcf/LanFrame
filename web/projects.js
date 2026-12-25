@@ -122,6 +122,7 @@ $('#btn-add').onclick = () => S && openAdd();
 function enterProject(id) {
   appliedState = stateSeq; // 切走再切回同一标签时，忽略此前发出的轮询
   if (cur) leaveVideo();
+  resetSearch();
   pid = id;
   try { localStorage.setItem('project', id); } catch { /* 下次从第一个项目开始 */ }
   lastListKey = '';
@@ -131,7 +132,7 @@ function enterProject(id) {
 // switchProject 切换标签页。resume 为真时接着看上次离开时看的文件。用户不想丢下没发布的批注时返回 false
 async function switchProject(id, resume = true) {
   if (id === pid && S?.project?.id === id) return true;
-  if (editor && !confirm('正在写的批注还没发布，确定离开吗？')) return false;
+  if (!canLeaveEditor()) return false;
   if (cur) views.set(pid, { owner: cur.owner, fp: cur.fp, frame });
   enterProject(id);
   setState({ ...S, project: null });
@@ -139,12 +140,13 @@ async function switchProject(id, resume = true) {
   renderTabs();
   await refresh();
   const v = views.get(id);
-  if (resume && pid === id && v && !cur && selectVideo(v.owner, v.fp) && v.frame) pendingSeek = { fp: v.fp, frame: v.frame };
+  if (resume && pid === id && v && !cur && await openListedVideo(v.owner, v.fp) && v.frame) pendingSeek = { fp: v.fp, frame: v.frame };
   return pid === id;
 }
 
 // leaveVideo 收起正在看的文件，回到什么都没选的样子
 function leaveVideo() {
+  stashReply();
   closeEditor();
   cur = null;
   focused = null;
@@ -185,20 +187,31 @@ function openAdd() {
         <p class="muted">同项目成员可浏览和备份共享目录里的文件。请为每个项目使用独立文件夹。</p>
         ${pickerHTML('ad-picker')}
         <label class="toggle ad-new" title="取消勾选就直接用选中的文件夹"><input type="checkbox" id="ad-new" checked><span>在这里新建文件夹</span></label>
-        <div class="muted ad-dir" id="ad-dir"></div></div>
+        <div class="muted ad-dir" id="ad-dir"></div>
+        <div id="ad-existing" hidden>
+          <p>这里已有这个项目的文件夹。使用后，同项目成员可以浏览和备份其中的文件，包括你退出后放进去的文件。根目录的其他文件会移入“分享”。</p>
+          <p class="su-dir" id="ad-existing-dir"></p>
+          <div class="row">${btn('folder', '另选位置', 'id="ad-other"')}${btn('start', '使用原目录并共享', 'id="ad-reuse"')}</div>
+        </div></div>
     </div>
     <div class="modal-actions"><span class="error" id="ad-err"></span>${first ? '' : btn('x', '取消', 'id="ad-cancel"')}${btn('start', '开始', 'class="primary" id="ad-ok" disabled')}</div>`);
   const err = $('#ad-err');
+  const modal = modalId;
+  let previous = '';
   let found = null; // 查到的结果；改了验证码就作废
   let busy = false;
   let picker = null;
   const nameNow = () => (found?.members?.length || found?.previousDir ? found.name : $('#ad-name')?.value.trim() || '');
   const sync = () => {
+    if (modal !== modalId) return;
+    previous = '';
+    $('#ad-existing').hidden = true;
     const joining = !!(found?.members?.length || found?.previousDir);
     const ready = found && !found.have && !busy && (found.previousDir || picker?.path);
     $('#ad-rest').hidden = !found || !!found.have || !!found.previousDir;
     $('#ad-ok').disabled = !ready;
     setBtn($('#ad-ok'), joining ? 'start' : 'plus', joining ? '加入' : found ? '新建' : '开始');
+    if (!picker?.path) $('#ad-dir').textContent = '';
     if (picker?.path) {
       const sep = picker.path.includes('\\') ? '\\' : '/';
       $('#ad-dir').textContent = `共享文件夹：${picker.path}${$('#ad-new').checked ? `${picker.path.endsWith(sep) ? '' : sep}${nameNow() || '项目名称'}` : ''}`;
@@ -215,7 +228,7 @@ function openAdd() {
     let again = false;
     try {
       const r = await post('/api/projects/find', { code });
-      if (!err.isConnected || $('#ad-code')?.value !== code) return;
+      if (modal !== modalId || !err.isConnected || $('#ad-code')?.value !== code) return;
       if (invited && r.have) {
         closeModal();
         toast(`你已经在项目「${r.name}」里了`);
@@ -256,6 +269,7 @@ function openAdd() {
         picker.onpick = sync;
       }
     } catch (e) {
+      if (modal !== modalId) return;
       $('#ad-found').innerHTML = '';
       err.textContent = e.message;
     } finally {
@@ -269,28 +283,46 @@ function openAdd() {
   $('#ad-code').addEventListener('input', () => { found = null; $('#ad-found').innerHTML = ''; sync(); });
   $('#ad-new').onchange = sync;
   $('#ad-cancel')?.addEventListener('click', closeModal);
-  $('#ad-ok').onclick = async () => {
+  $('#ad-other').onclick = sync;
+  $('#ad-reuse').onclick = () => { if (previous) submit(previous); };
+  $('#ad-ok').onclick = () => submit('');
+  const submit = async (reuse) => {
+    if (busy || !found || (!found.previousDir && !picker?.path)) return;
     const nick = $('#ad-nick');
     if (nick && !nick.value.trim()) { err.textContent = '先填一个用户名'; nick.focus(); return; }
     if (!nameNow()) { err.textContent = '给项目起个名称'; $('#ad-name')?.focus(); return; }
-    const newFolder = $('#ad-new').checked;
-    if (!found.previousDir && !newFolder && !checkFolder(picker)) return;
+    const newFolder = !reuse && !found.previousDir && $('#ad-new').checked;
+    if (!reuse && !found.previousDir && !newFolder && !checkFolder(picker)) return;
+    const body = { code: $('#ad-code').value, name: nameNow(), dir: reuse || found.previousDir || picker.path,
+      newFolder, join: !!(found.previousDir || found.members?.length) };
     busy = true;
     err.textContent = '';
     sync();
     try {
       if (nick) await post('/api/setup', { nickname: nick.value });
-      const r = await post('/api/projects', { code: $('#ad-code').value, name: nameNow(), dir: found.previousDir || picker.path, newFolder: !found.previousDir && newFolder, join: !!(found.previousDir || found.members?.length) });
+      if (modal !== modalId) return;
+      const r = await post('/api/projects', body);
+      if (modal !== modalId) { await refresh(); return; }
       closeModal();
       if (!await switchProject(r.id)) await refresh();
       if (r.note) alert(r.note);
       toast(`已添加项目「${S.project?.name || ''}」`);
-      if (S.project?.id === r.id) startTour(!!(found.previousDir || found.members?.length));
+      if (S.project?.id === r.id) startTour(body.join);
     } catch (e) {
       busy = false;
-      if (e.status === 409) await find(); // 刚刚发现有人在用这个码，把是谁的项目给用户看
-      err.textContent = e.message;
+      if (modal !== modalId) return;
       sync();
+      if (e.status === 412) {
+        if (body.code !== $('#ad-code').value || body.name !== nameNow() || body.dir !== picker?.path || !$('#ad-new').checked) return;
+        previous = e.message;
+        $('#ad-existing-dir').textContent = previous;
+        $('#ad-existing').hidden = false;
+        $('#ad-ok').disabled = true;
+        $('#ad-other').focus();
+        return;
+      }
+      if (e.status === 409) await find();
+      err.textContent = e.message;
     }
   };
   sync();
@@ -305,11 +337,12 @@ function openAdd() {
 async function removeProject(id) {
   const p = S.projects.find((x) => x.id === id);
   if (!p) return;
-  const typing = id === pid && (editor || replyDraft || replyDrafts.size);
-  const ok = await askConfirm('退出项目', `要退出「${p.name}」吗？\n\n退出后，看不到这个项目里同事分享的内容和批注，也不再分享你的。未完成的备份会取消，成员列表和已读记录会清除。${typing ? '正在写的批注还没发布，会丢掉。' : ''}\n\n你电脑上的文件夹不删，里面的视频、批注、备份都留着：\n${p.shareDir}\n\n以后用同一个验证码、选同一个文件夹，能加回来。`, '退出', 'x');
+  const typing = hasProjectDrafts(id);
+  const ok = await askConfirm('退出项目', `要退出「${p.name}」吗？\n\n退出后，看不到这个项目里同事分享的内容和批注，也不再分享你的。未完成的备份会取消，成员列表和已读记录会清除。${typing ? '本项目还未发布的批注和回复草稿会丢失。' : ''}\n\n你电脑上的文件夹不删，里面的视频、批注、备份都留着：\n${p.shareDir}\n\n以后用同一个验证码、选同一个文件夹，能加回来。`, '退出', 'x');
   if (!ok) return;
   try {
     await post(`/api/projects/${id}/remove`);
+    forgetProjectDrafts(id);
     views.delete(id);
     collapsedGroups.delete(id);
     try { localStorage.removeItem('collapsed:' + id); } catch { /* 隐私模式 */ }

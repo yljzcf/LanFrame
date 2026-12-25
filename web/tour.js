@@ -216,7 +216,7 @@ function startTour(joined) {
   runTour(['start'], [
     joined && {
       at: '#video-list .group-head:not(:first-child), #video-list', side: 'right', icon: 'play', title: '同事分享的在这里',
-      html: '点用户名可展开或收起文件，绿点表示在线。点文件名即可播放或查看。',
+      html: '点用户名展开或收起文件，当前文件和操作按钮会保留。右上角可以搜索文件或成员。',
     },
     STEPS.shareDir(),
     !joined && STEPS.invite(),
@@ -249,7 +249,7 @@ async function copyCode() {
 const playStep = (audio) => ({
   at: '#btn-play', side: 'top', clear: '#video-area', icon: 'play', title: audio ? '播放，前后移动 1 秒' : '播放，一帧一帧地看',
   html: audio ? '空格播放，<kbd>←</kbd> <kbd>→</kbd> 前后 1 秒，按住 Shift 是 10 秒。点波形也能跳。现在就可以试试。'
-    : `空格播放，<kbd>←</kbd> <kbd>→</kbd> 逐帧，按住 Shift 一次 10 帧。${cur ? '现在就可以试试。' : ''}`,
+    : `单击画面或按空格播放、暂停。用 <kbd>←</kbd> <kbd>→</kbd> 逐帧，按住 Shift 一次 10 帧。${cur ? '现在就可以试试。' : ''}`,
 });
 
 // mediaTour 在第一次打开视频、图片、音频，并且加载出来以后出现
@@ -281,7 +281,7 @@ function editorTour() {
     },
     {
       at: '#ed-text', side: 'top', shade: false, icon: 'comment', title: cur.kind === 'audio' ? '在这个时间点写意见' : '再写意见',
-      html: '输入 <kbd>@</kbd> 可以提醒某个同事，截图能直接粘贴。写完点右下角“发布”。',
+      html: '输入 <kbd>@</kbd> 提醒同事。可粘贴截图或点“添加图片”，上传完成后点“发布”。',
     },
   ], () => !!editor);
   markTour([step]); // 看到就算看过：很多人会直接写完发布，不点"继续"
@@ -292,7 +292,8 @@ function editorTour() {
 
 const helpTopics = () => [
   { icon: 'play', title: '看片', brief: '打开、逐帧、快捷键', demo: true, steps: [
-    { at: '.video-item, .demo-item', side: 'right', icon: 'film', title: '点一下，打开原片', html: '点击左侧用户名可展开或收起文件。绿点表示对方在线。' },
+    { at: '.video-item, .demo-item', side: 'right', icon: 'film', title: '点一下，打开原片', html: '点用户名展开或收起文件，绿点表示在线。收起后仍能操作当前文件。' },
+    { at: '#media-search', side: 'bottom', icon: 'search', title: '搜索文件或成员', html: '输入文件名或用户名，也能找到收起的文件。选中结果或清空搜索框，恢复原来的展开状态。' },
     playStep(cur?.kind === 'audio'),
     { at: '#timeline', side: 'top', clear: '#video-area', icon: 'clock', title: '点时间轴，跳到那里', html: '黄色的小竖条是批注的位置，点它直接跳到那条批注。' },
     { at: '#video-meta', side: 'top', clear: '#video-area', icon: 'film', title: '放不了的话，看看格式', html: `视频建议用 H.264，实际能否播放取决于浏览器。图片支持 ${formats('image')}。音频支持 ${formats('audio')}。` },
@@ -304,7 +305,7 @@ const helpTopics = () => [
   ] },
   { icon: 'share', title: '分享', brief: '放进文件夹、发链接', demo: true, steps: [
     STEPS.shareDir(),
-    { at: '[data-vtool=share], [data-demo=share]', side: 'right', icon: 'share', title: '发链接给同事', html: '选中一个文件，点“分享”复制链接，同事点开直接看到它。' },
+    { at: '[data-vtool=share], [data-demo=share]', side: 'right', icon: 'share', title: '发链接给同事', html: '选中文件，点“分享”复制链接。同项目成员在同一局域网打开链接即可查看。' },
     { at: '#video-title', side: 'top', icon: 'layers', title: '新版本接在一起', html: '名字相近的新文件，会在画面上方问你是不是新版本。自己的文件，这里有“改名”和“版本”。' },
   ] },
   { icon: 'layers', title: '项目', brief: '添加、改名、退出', steps: [
@@ -325,8 +326,8 @@ const helpTopics = () => [
   { icon: 'download', title: '备份', brief: '选择文件、查看进度', demo: true, steps: [
     { at: '#btn-people', side: 'bottom', icon: 'folder', title: '浏览同事的文件夹', html: '点“成员”，再点在线成员旁的“浏览文件”。勾选需要的文件或文件夹，点“备份”。' },
     { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '拿来的存在你的“备份”文件夹里。原主人不在时，别的同事也能从你这里看。' },
-    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '不想一个个点', html: '在“设置”里打开自动备份，不太大的文件会自动存一份；超过大小的还是自己点“备份”。' },
-    { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `备份在后台进行。“清除已结束记录”会保留文件。移除文件会将本次新增的副本移到${S.os === 'windows' ? '回收站' : '废纸篓'}。` },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '不想一个个点', html: '在“设置”里开启自动备份。每组只保存最新的视频、图片或音频，超过单文件上限的可手动备份。' },
+    { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `备份在后台进行。清除记录会影响所有项目，已备份的文件会保留。移除文件会将本次新增的副本移到${S.os === 'windows' ? '回收站' : '废纸篓'}。` },
   ] },
   { icon: 'help', title: '注意', brief: '别退程序，别动“批注”', steps: [
     { at: '.brand', side: 'bottom', icon: 'help', title: '网页可以关，程序别退', html: `程序的图标在${S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏'}。退出或休眠会停止本机分享。其他在线成员的备份仍可播放。` },

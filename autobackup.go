@@ -227,16 +227,22 @@ type autoView struct {
 	Low     bool   `json:"low,omitempty"` // 磁盘快满了，停着
 }
 
-func (pj *Project) autoView() autoView {
+// 一般轮询只需开关、限额和磁盘状态。设置页才需要按全部成员计算待备份数量。
+func (pj *Project) autoSummary() autoView {
 	c := pj.config()
 	v := autoView{On: c.AutoBackup, LimitMB: int(c.autoLimit() >> 20)}
+	pj.auto.mu.Lock()
+	v.Free, v.Low = pj.auto.free, pj.auto.low
+	pj.auto.mu.Unlock()
+	return v
+}
+
+func (pj *Project) autoView() autoView {
+	v := pj.autoSummary()
 	for _, it := range pj.autoTodo(pj.peers()) {
 		v.Todo++
 		v.Bytes += it.entry.Size
 	}
-	pj.auto.mu.Lock()
-	v.Free, v.Low = pj.auto.free, pj.auto.low
-	pj.auto.mu.Unlock()
 	return v
 }
 

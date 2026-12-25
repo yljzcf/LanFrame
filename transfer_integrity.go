@@ -99,20 +99,28 @@ func (pj *Project) remoteDigest(ctx context.Context, id, addr, target string) (s
 }
 
 // 同名、等长只说明可能重复。只有证实内容相同才复用，复用的文件不属于新任务。
-func (pj *Project) existingCopy(ctx context.Context, p Peer, local string, f fileEntry) bool {
-	if st, err := os.Lstat(local); err != nil || !st.Mode().IsRegular() || st.Size() != f.Size {
-		return false
+func (pj *Project) existingCopy(ctx context.Context, p Peer, candidates []string, f fileEntry) string {
+	var remote string
+	for _, local := range candidates {
+		if st, err := os.Lstat(local); err != nil || !st.Mode().IsRegular() || st.Size() != f.Size {
+			continue
+		}
+		if remote == "" {
+			var err error
+			remote, err = pj.remoteDigest(ctx, p.ID, p.Addr, "/peer/file?path="+url.QueryEscape(f.Path))
+			if err != nil {
+				return ""
+			}
+		}
+		if sum, err := localDigest(ctx, local); err == nil && sum == remote {
+			return local
+		}
 	}
-	remote, err := pj.remoteDigest(ctx, p.ID, p.Addr, "/peer/file?path="+url.QueryEscape(f.Path))
-	if err != nil {
-		return false
-	}
-	sum, err := localDigest(ctx, local)
-	return err == nil && sum == remote
+	return ""
 }
 
 func (pj *Project) verifyDownload(ctx context.Context, f *dlFile, id, addr, target string, size, mtime int64, modern bool) error {
-	part := f.Local + partExt
+	part := f.partPath()
 	sum, err := localDigest(ctx, part)
 	if err != nil {
 		return errLocal{err}
@@ -162,5 +170,5 @@ func checkBeforeTrash(p, sum string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("“%s”已改动或缺少校验记录，未移动文件。可点“清除已结束记录”，或在文件夹中手动处理", filepath.Base(p))
+	return fmt.Errorf("“%s”已改动或缺少校验记录，未移动文件。可点“清除所有项目的已结束记录”，或在文件夹中手动处理", filepath.Base(p))
 }

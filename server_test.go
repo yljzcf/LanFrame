@@ -139,7 +139,7 @@ func TestGuidePackages(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := page.String()
-	if strings.Contains(html, "<b>小甲</b>") || !strings.Contains(html, `href="/download/lan-video-review-0.7.10-mac.zip"`) || !strings.Contains(html, "去 GitHub 下载 Windows 版") || !strings.Contains(html, "https://github.com/yljzcf/LanFrame/releases/latest") {
+	if strings.Contains(html, "<b>小甲</b>") || !strings.Contains(html, `href="/download/lan-video-review-0.7.10-mac.zip"`) || !strings.Contains(html, "打开 GitHub 发布页") || !strings.Contains(html, "windows.exe") || !strings.Contains(html, "https://github.com/yljzcf/LanFrame/releases/latest") {
 		t.Fatal("安装包或缺包回退有误")
 	}
 }

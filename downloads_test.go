@@ -188,7 +188,8 @@ func TestDownloadSourceChanged(t *testing.T) {
 	if err := b.pj().startDownloads(a.me().ID, []string{"a.txt"}); err != nil {
 		t.Fatal(err)
 	}
-	os.WriteFile(filepath.Join(dest, "a.txt"+partExt), []byte("旧的"), 0o644)
+	regressionCheck(t, os.MkdirAll(dest, 0755))
+	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("旧的"), 0o644))
 	os.WriteFile(src, []byte("新内容"), 0o644)
 	later := time.Now().Add(time.Hour)
 	os.Chtimes(src, later, later)
@@ -213,7 +214,7 @@ func TestDownloadAfterRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(dest, "素材"), 0o755)
-	os.WriteFile(filepath.Join(dest, "素材", "x.mov"+partExt), []byte(content[:4000]), 0o644)
+	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte(content[:4000]), 0o644))
 
 	h := a.routes()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -247,7 +248,7 @@ func TestDownloadAfterRestart(t *testing.T) {
 
 // 对方删了其中一个文件：这个文件记为失败，其余照常下完；取消时删掉没下完的部分。
 func TestDownloadGoneAndCancel(t *testing.T) {
-	a, b, dest := downloadPair(t, nil)
+	a, b, _ := downloadPair(t, nil)
 	writeShareFile(t, a, "素材/a.txt", "a")
 	gone := writeShareFile(t, a, "素材/b.txt", "b")
 	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
@@ -263,8 +264,8 @@ func TestDownloadGoneAndCancel(t *testing.T) {
 	if err := b.pj().startDownloads(a.me().ID, []string{"c.txt"}); err != nil {
 		t.Fatal(err)
 	}
-	part := filepath.Join(dest, "c.txt"+partExt)
-	os.WriteFile(part, []byte("半"), 0o644)
+	part := b.dl.jobs[1].Files[0].partPath()
+	regressionCheck(t, os.WriteFile(part, []byte("半"), 0o644))
 	id := b.downloadsView()[0].ID
 	if err := b.cancelDownload(id); err != nil {
 		t.Fatal(err)

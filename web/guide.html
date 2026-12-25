@@ -22,7 +22,7 @@
       <div class="choice">
         <a class="install-link" {{if .Mac.Name}}href="/download/{{.Mac.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-          {{if .Mac.Name}}下载 Mac 版{{else}}去 GitHub 下载 Mac 版{{end}}
+          {{if .Mac.Name}}下载 Mac 版{{else}}打开 GitHub 发布页{{end}}
         </a>
         <span>{{if .Mac.Version}}v{{.Mac.Version}} · {{end}}macOS 13 及以上<br>Apple 芯片和 Intel 通用</span>
       </div>
@@ -32,7 +32,7 @@
       <div class="choice">
         <a class="install-link" {{if .Windows.Name}}href="/download/{{.Windows.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-          {{if .Windows.Name}}下载 Windows 版{{else}}去 GitHub 下载 Windows 版{{end}}
+          {{if .Windows.Name}}下载 Windows 版{{else}}打开 GitHub 发布页{{end}}
         </a>
         <span>{{if .Windows.Version}}v{{.Windows.Version}} · {{end}}Windows x64</span>
       </div>
@@ -54,11 +54,12 @@
 
   <section class="agent" aria-labelledby="ai-title">
     <h2 id="ai-title">让 AI 助手安装</h2>
-    <p>把这行提示词发给能操作电脑的助手。需要系统授权时由你确认。</p>
+    <p>复制后粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自行确认，安装完成后回到本页。</p>
     <div class="copy-row">
       <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开局域网审片 LanFrame。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
       <button id="copy" type="button">复制提示词</button>
     </div>
+    <details><summary>查看提示词全文</summary><p id="prompt-full"></p></details>
     <p id="copy-status" role="status" hidden></p>
   </section>
 

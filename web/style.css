@@ -57,6 +57,23 @@ input[type=text], textarea {
 .brand { font-weight: 600; white-space: nowrap; }
 #me { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
 #topbar button { flex: none; }
+.media-search { display: flex; align-items: center; gap: 6px; flex: none; width: clamp(155px, 14vw, 220px);
+  padding: 5px 9px; border-radius: 7px; background: var(--bg); border: 1px solid var(--line); color: var(--muted); }
+.media-search:focus-within { border-color: var(--accent); }
+#media-search { min-width: 0; width: 100%; font: inherit; color: var(--text); background: transparent; border: none; outline: none; padding: 0; }
+@media (max-width: 980px) {
+  #topbar { gap: 6px; }
+  #topbar > button { padding-inline: 8px; }
+  #me { display: none; }
+}
+@media (max-width: 760px) {
+  #topbar { flex-wrap: wrap; }
+  #topbar .brand { display: none; }
+  #tabs { flex: 1 1 calc(100% - 95px); margin-block: 0; }
+  #topbar .spacer { display: none; }
+  #topbar .media-search { flex: 1 1 145px; }
+  #topbar > button:not(#btn-add) span { display: none; }
+}
 /* 项目标签页：太多时横向滚动，"添加"跟在最后 */
 #tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; margin: -8px 0; }
 #tabs::-webkit-scrollbar { display: none; }
@@ -212,6 +229,7 @@ a { color: var(--accent); }
 
 #player { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #video-area { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; }
+#video { cursor: pointer; }
 #video-wrap { position: relative; background: #000; }
 #video, #still, #wave { width: 100%; height: 100%; display: block; }
 /* 按类型显示：视频是 <video>；图片是 <img>，没有时间轴和播放；音频用 <video> 播放、画面换成波形，没有画笔 */
@@ -415,6 +433,15 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
 .ad-miss { background: #3a3220; color: var(--warn); }
 .ad-new { margin: 10px 0 2px; }
 .ad-dir { font-size: 12px; word-break: break-all; }
+#ad-existing { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; }
+#ad-existing p { margin: 0 0 8px; }
+#ad-existing-dir { color: var(--warn); }
+#ad-existing .row { flex-wrap: wrap; }
+[data-dl-act="open-dir"] { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .modal-actions { flex-wrap: wrap; }
+  .modal-actions .error { min-width: 100%; }
+}
 
 /* 输入 @ 时弹出的成员列表 */
 #mention-pop {

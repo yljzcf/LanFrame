@@ -1,163 +1,19 @@
 'use strict';
 
-// ---------- 视频列表 ----------
-
-// 按版本组归并，每组最新版本排第一
-function groupVersions(list) {
-  const groups = new Map();
-  for (const v of list) {
-    if (!groups.has(v.group)) groups.set(v.group, []);
-    groups.get(v.group).push(v);
-  }
-  const out = [...groups.values()].map((vs) => vs.sort((a, b) => b.version - a.version));
-  return out.sort((a, b) => videoName(a[0]).localeCompare(videoName(b[0]), 'zh'));
-}
-
-// 文件名去掉扩展名和末尾的版本号，比如 LAX43_EP03_v02.mp4 → LAX43_EP03
-const baseName = (name) => name.replace(/\.[^.]+$/, '').replace(VER_MARK, '');
-// 视频名称：分享者起过名就用名称，否则用文件名去掉扩展名和末尾的版本号
-const videoName = (v) => v.title || baseName(v.name) || v.name;
-const verLabel = (n) => `v${pad2(n)}`;
-// 文件名末尾的版本号，和程序里的 media.FileVersion 一样（_v03、 V3、-ver2，最多 3 位数字）
-const VER_MARK = /(^|[\s_\-.])(?:v|ver|version)\s*\d{1,3}$/i;
-// withVersion 把文件名（不含扩展名）末尾的版本号换成 n，和程序里的 media.WithVersion 一样
-const withVersion = (base, n) => (VER_MARK.test(base) ? base.replace(VER_MARK, `$1${verLabel(n)}`) : `${base}_${verLabel(n)}`);
-// 带版本号的名称，比如 LAX43_EP03_v02，列表和标题都用它。
-// 起过名的用"名称_v版本号"；没起名的，文件名里的号就是版本号时照用文件名，
-// 不一样（文件名的号偏小，见 renderVersionBar）或者没带号时，显示程序编的号
-function versionedName(v) {
-  if (v.title) return `${v.title}_${verLabel(v.version)}`;
-  const base = v.name.replace(/\.[^.]+$/, '');
-  return v.fileVer === v.version ? base : withVersion(base, v.version);
-}
-
-// unreadOf 是一个文件还没看的提醒数。红色只表示没看过，批注总数是灰色的
-const unreadOf = (fp) => inboxItems().filter((it) => !it.read && it.video.fp === fp).length;
-
-// 最新版本是主行，旧版本缩进列在下面。原主人那边已经没有这个文件、显示的是备份时，名字下面标"备份版"
-function videoRow(v, ownerId, sub) {
-  const n = S.counts?.[v.fp] || 0;
-  const fresh = unreadOf(v.fp);
-  const active = cur && cur.fp === v.fp && cur.owner === ownerId;
-  const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
-  const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
-  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${v.fp}">
-    <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
-      ${v.backup ? `<span class="sub-note" title="原主人那边已经没有这个文件，这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
-    ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtBytes(v.size)}</span>` : ''}
-    ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
-    ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
-    ${n ? `<span class="badge count" title="${n} 条批注和回复">${n}</span>` : ''}</div>
-    ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
-      ${btn('share', '分享', `data-vtool="share" title="分享${noun(v)}：复制一个直接打开这个${noun(v)}的链接"`)}
-      ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
-}
-
-// tooBig：开着自动备份时，这个文件是不是因为太大没有自动备份
-function tooBig(v, ownerId) {
-  const ab = S.project?.autoBackup;
-  return !!ab?.on && ownerId !== S.me.id && !v.missing && !v.local && v.size > ab.limitMB * (1 << 20);
-}
-
-// backupButton 是同事的视频下面的"备份"：拿一份存到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
-// 自己的视频没有这个按钮；已经备份过（对勾）、正在备份（转圈）时按钮变灰。
-function backupButton(v, ownerId) {
-  if (ownerId === S.me.id || v.missing) return '';
-  if (v.local) return `<button disabled title="已经备份在你共享文件夹的“备份”里">${ico('check')}<span>备份</span></button>`;
-  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“备份”查看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
-  return btn('backup', '备份', `data-vtool="backup" title="备份${noun(v)}：拿一份原文件存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"`);
-}
-
-// 每个项目分别记住收起的成员。选中项不依赖列表节点，收起后播放和批注继续。
-const collapsedGroups = new Map();
-function collapsedFor(project) {
-  if (!collapsedGroups.has(project)) {
-    let ids = [];
-    try { ids = JSON.parse(localStorage.getItem(`collapsed:${project}`) || '[]'); } catch { /* 浏览器可能禁用存储 */ }
-    collapsedGroups.set(project, new Set(Array.isArray(ids) ? ids : []));
-  }
-  return collapsedGroups.get(project);
-}
-function setCollapsed(owner, collapse) {
-  const ids = collapsedFor(pid);
-  if (collapse) ids.add(owner); else ids.delete(owner);
-  try { localStorage.setItem(`collapsed:${pid}`, JSON.stringify([...ids])); } catch { /* 本页内仍然有效 */ }
-  lastListKey = '';
-}
-
-function renderVideos() {
-  if (!S.project) {
-    lastListKey = '';
-    $('#video-list').innerHTML = '';
-    return;
-  }
-  const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
-  for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [] });
-  const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
-  const fresh = inboxItems().filter((it) => !it.read).map((it) => it.video.fp);
-  const key = JSON.stringify([groups, S.counts, fresh, cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
-  if (key === lastListKey) return;
-  lastListKey = key;
-  let html = groups.map((g) => {
-    const folded = collapsedFor(pid).has(g.id);
-    let items = folded ? '' : groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0)).join('')).join('');
-    if (!items) {
-      const why = g.mine ? '"分享"里还没有视频、图片或音频' : '没有分享视频、图片或音频';
-      items = `<div class="empty-group">${why}</div>`;
-    }
-    const offline = !g.mine && !g.online ? '（离线）' : '';
-    const label = esc(g.name + offline);
-    const unread = folded && g.videos.some((v) => fresh.includes(v.fp));
-    return `<button type="button" class="group-head member-toggle" data-group-owner="${esc(g.id)}"
-      aria-expanded="${!folded}" title="${folded ? '展开' : '收起'}${label}的文件">
-      <span aria-hidden="true" class="fold-arrow"></span><span class="dot ${g.online ? 'on' : ''}"></span>
-      <span class="group-name">${label}</span>${unread ? '<span class="new-dot" aria-label="有未读提醒"></span>' : ''}
-      <span class="group-total">${g.videos.length}</span></button>${folded ? '' : items}`;
-  }).join('');
-  if (tourDemo) { // 讲"说明"时的示例，见 tour.js
-    if (!cur || !html.includes('data-vtool="backup"')) html += demoListHTML();
-  } else if (!(S.peers || []).length) {
-    html += '<div class="empty-group">这个项目里还没有同事。点项目菜单里的“邀请成员”，把邀请链接发给他们，加入后会自动出现在这里；没出现的话，点右上角"成员"看看。</div>';
-  }
-  $('#video-list').innerHTML = html;
-}
-
-$('#video-list').addEventListener('click', (e) => {
-  const head = e.target.closest('[data-group-owner]');
-  if (head) {
-    const owner = head.dataset.groupOwner;
-    setCollapsed(owner, !collapsedFor(pid).has(owner));
-    renderVideos();
-    [...document.querySelectorAll('.member-toggle')].find((b) => b.dataset.groupOwner === owner)?.focus({ preventScroll: true });
-    return;
-  }
-  // 当前视频名下面的"备份""分享""导出"
-  const tool = e.target.closest('[data-vtool]')?.dataset.vtool;
-  if (tool === 'share') { shareVideo(); return; }
-  if (tool === 'export') { exportAnnotations(); return; }
-  if (tool === 'backup') { backupVideo(); return; }
-  const el = e.target.closest('.video-item');
-  if (el) selectVideo(el.dataset.owner, el.dataset.fp);
-});
-
-function findVideo(ownerId, fp) {
-  if (ownerId === S.me.id) return { v: (S.mine || []).find((x) => x.fp === fp), ownerName: S.me.name };
-  const p = (S.peers || []).find((x) => x.id === ownerId);
-  return { v: p?.videos?.find((x) => x.fp === fp), ownerName: p && personName(p.id, p.name) };
-}
-
 // selectVideo 打开一个视频。ref 是批注里记的视频信息（从提醒打开时给）：谁的列表里都找不到这个视频时
 // （比如主人离线、这次运行没见过他），用它打开一个只能看批注的占位，视频出现后 refresh 会重新打开。
-function selectVideo(ownerId, fp, ref) {
-  if (editor && !confirm('正在写的批注还没发布，确定离开吗？')) return false;
-  closeEditor();
+function selectVideo(ownerId, fp, ref, entry) {
+  if (!canLeaveEditor()) return false;
   let { v, ownerName } = findVideo(ownerId, fp);
+  v ||= entry;
   if (!v && ref) {
     v = { fp, name: ref.name, fps: ref.fps, size: 0, versions: 1, version: 1, placeholder: true };
     ownerName = personName(ownerId, ref.ownerName);
   }
   if (!v) return false;
-  if (collapsedFor(pid).has(ownerId) && pendingFocus) setCollapsed(ownerId, false);
+  closeEditor();
+  stashReply();
+  appliedState = stateSeq;
   cur = { ...v, kind: kindOfV(v), owner: ownerId, ownerName };
   focused = null;
   frame = 0;
@@ -267,7 +123,7 @@ function renderVersionBar() {
   if (cur && cur.owner === S.me.id && !cur.missing && cur.fileVer && cur.fileVer !== cur.version) {
     // 上一个版本：同组里号比它小的最大的那个
     const prev = Math.max(...(S.mine || []).filter((v) => v.group === cur.group && v.version < cur.version).map((v) => v.version));
-    html += `<div class="vb-row"><span>文件名里是 ${verLabel(cur.fileVer)}，但它比 ${verLabel(prev)} 新，按顺序应该是 ${verLabel(cur.version)}。</span>
+    html += `<div class="vb-row"><span>文件名里是 ${verLabel(cur.fileVer)}，${Number.isFinite(prev) ? `但它比 ${verLabel(prev)} 新，` : ''}按顺序应该是 ${verLabel(cur.version)}。</span>
       ${btn('rename', '改正', `class="primary" data-ver="fixname" title="把文件名改成 ${esc(fixedName(cur))}"`)}</div>`;
   }
   if (bar.innerHTML !== html) bar.innerHTML = html;
@@ -294,8 +150,13 @@ async function fixVersionName() {
 $('#player').addEventListener('click', async (e) => {
   const act = e.target.closest('button')?.dataset.ver;
   if (!act || !cur) return;
-  if (act === 'adjust') { openAdjustVersion(); return; }
-  if (act === 'rename') { openRename(); return; }
+  if (act === 'adjust' || act === 'rename') {
+    const selected = cur;
+    const data = S.project.folded?.[S.me.id] != null ? await readCatalog() : S.project;
+    if (!data || cur !== selected || modalKind) return;
+    if (act === 'adjust') openAdjustVersion(data.mine); else openRename(data.mine);
+    return;
+  }
   if (act === 'fixname') { fixVersionName(); return; }
   try {
     await post(inP('/versions/answer'), { fp: cur.fp, yes: act === 'yes' });
@@ -306,9 +167,9 @@ $('#player').addEventListener('click', async (e) => {
   }
 });
 
-function openAdjustVersion() {
+function openAdjustVersion(mine) {
   // 视频、图片、音频之间不能互相归成版本
-  const others = groupVersions(S.mine || []).filter((vs) => vs[0].group !== cur.group && kindOfV(vs[0]) === cur.kind);
+  const others = groupVersions(mine || []).filter((vs) => vs[0].group !== cur.group && kindOfV(vs[0]) === cur.kind);
   const options = (cur.versions > 1 ? `<option value="">单独作为一个${noun()}</option>` : '')
     + others.map((vs) => `<option value="${vs[0].group}">${esc(videoName(vs[0]))}（${vs[0].versions} 个版本）</option>`).join('');
   openModal('version', `
@@ -334,8 +195,8 @@ const extOf = (name) => (name.match(/\.[^.]+$/) || [''])[0];
 const BAD_CHARS = /[\\/:*?"<>|\u0000-\u001f]/;
 
 // 改名：视频名称是整个版本组的名称；可以顺便把本机文件改成"名称_v版本号"
-function openRename() {
-  const members = (S.mine || []).filter((v) => v.group === cur.group).sort((a, b) => a.version - b.version);
+function openRename(mine) {
+  const members = (mine || []).filter((v) => v.group === cur.group).sort((a, b) => a.version - b.version);
   const latest = members[members.length - 1] || cur;
   // 默认值：已有名称，否则用最新版本的文件名去掉扩展名和末尾的版本号
   const initial = cur.title || baseName(latest.name);
@@ -532,6 +393,9 @@ video.addEventListener('pause', () => {
   if (!video.seeking) seekFrame(frameAtTime());
 });
 $('#btn-play').onclick = togglePlay;
+video.addEventListener('click', () => {
+  if (cur?.kind === 'video' && !modalKind && !videoOffline && !cur.missing && !cur.placeholder) togglePlay();
+});
 $('#btn-annotate').onclick = () => openEditor('create');
 
 $('#timeline').addEventListener('click', (e) => {
@@ -551,7 +415,7 @@ document.addEventListener('keydown', (e) => {
   else if (e.key === 'ArrowLeft' && !editor && cur.kind !== 'image') { e.preventDefault(); seekFrame(frame - step); }
   else if (e.key === 'ArrowRight' && !editor && cur.kind !== 'image') { e.preventDefault(); seekFrame(frame + step); }
   else if ((e.key === 'c' || e.key === 'C') && !editor) { e.preventDefault(); openEditor('create'); }
-  else if (e.key === 'Escape' && editor) closeEditor();
+  else if (e.key === 'Escape' && editor && !editor.submitted) closeEditor();
 });
 
 // ---------- 音频波形 ----------

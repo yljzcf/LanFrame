@@ -96,7 +96,8 @@ function openSetup(folder) {
       ${btn('swap', '更换', 'class="mini" id="su-change" title="更换共享文件夹，原文件夹保留"')}</div>
     <p class="hint">同项目成员可浏览和备份共享目录里的文件。请勿放入私人文件。</p>
     <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
-    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动拿一份存到你的“备份”里：对方不在线时也能看，播放更流畅。只备份最新的版本">自动备份同事分享的文件</label>，每个不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
+    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动拿一份存到你的“备份”里：对方不在线时也能看，播放更流畅。只备份最新的版本">自动备份同事的最新视频、图片和音频</label>，单个文件不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
+      <div class="hint">每组只自动备份最新版。其他文件可在“成员”中点“浏览文件”手动备份。</div>
       <div class="hint" id="su-auto-hint"></div></span></div>
     <div class="section">
       <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
@@ -112,11 +113,15 @@ function openSetup(folder) {
     </div>
     <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`);
   const err = $('#su-err');
+  const save = $('#su-ok');
+  let saving = false;
   let picker = null;
   const change = () => {
     $('#su-folder').hidden = false;
     $('#su-change').hidden = true;
+    save.disabled = true;
     picker = mountPicker('su-picker', pj.shareDir, err);
+    picker.onpick = () => { save.disabled = saving || !picker.path; };
   };
   $('#su-change').onclick = change;
   if (folder) change();
@@ -125,6 +130,7 @@ function openSetup(folder) {
   $('#su-update').addEventListener('click', updateAction);
   renderUpdateSettings();
   renderAutoHint();
+  if (pj.brief) refresh();
   const auto = $('#su-auto');
   const limit = $('#su-limit');
   const silent = $('[data-toggle=silentStart]');
@@ -132,8 +138,8 @@ function openSetup(folder) {
   startup.onchange = () => { silent.disabled = !startup.checked; };
   auto.onchange = limit.oninput = renderAutoHint;
   const controls = [...document.querySelectorAll('#modal-box [data-toggle]')].filter((box) => box !== auto);
-  const save = $('#su-ok');
   save.onclick = async () => {
+    if (saving || (picker && !picker.path)) return;
     const nickname = $('#su-name').value.trim();
     const limitMB = Number(limit.value.trim());
     const move = picker?.path && picker.path !== pj.shareDir;
@@ -142,7 +148,7 @@ function openSetup(folder) {
     if (move && !checkFolder(picker)) return;
     const changes = controls.filter((box) => box.checked !== box.defaultChecked)
       .map((box) => ({ name: box.dataset.toggle, on: box.checked }));
-    save.disabled = true;
+    saving = save.disabled = true;
     let applied = false;
     try {
       const r = move ? await post(inP('/folder', pj.id), { dir: picker.path }) : {};
@@ -160,7 +166,8 @@ function openSetup(folder) {
       await refresh();
       if (r.note) alert(r.note);
     } catch (e) {
-      save.disabled = false;
+      saving = false;
+      save.disabled = !!picker && !picker.path;
       if (applied) await refresh();
       const hint = (applied ? '已保存部分更改。' : '') + e.message;
       if (save.isConnected) err.textContent = hint; else toast(hint);

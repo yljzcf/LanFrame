@@ -48,12 +48,13 @@ type Project struct {
 	inbox   *inbox     // 提醒的已读状态，见 notify.go
 	auto    *autoState // 自动备份，见 autobackup.go
 
-	shareMu  sync.Mutex // 打开、切换目录和扫描串行进行
-	mu       sync.Mutex
-	store    *store.Store
-	versions *media.Versions
-	backups  *media.Backups // 从同事那里拿来的视频，见 internal/media/backups.go
-	shareErr string         // 共享文件夹打不开的原因
+	preparing int        // 还在列清单或检查副本的备份任务，由 app.projMu 保护
+	shareMu   sync.Mutex // 打开、切换目录和扫描串行进行
+	mu        sync.Mutex
+	store     *store.Store
+	versions  *media.Versions
+	backups   *media.Backups // 从同事那里拿来的视频，见 internal/media/backups.go
+	shareErr  string         // 共享文件夹打不开的原因
 }
 
 // active 是正在用的项目，按添加的顺序。
@@ -453,6 +454,12 @@ type newProject struct {
 	Join      bool // 网页上查到有人在用、用户确认过要加入的
 }
 
+type previousFolder struct{ dir string }
+
+func (e *previousFolder) Error() string {
+	return "这里已经有这个项目的文件夹，请确认是否继续共享：" + e.dir
+}
+
 // errOthersUseCode：用户以为是新建，其实已经有在线的人在用这个码，要先给用户看清楚是谁的项目。
 var errOthersUseCode = errors.New("刚刚发现有人在用这个验证码，请看清楚是不是你要加入的项目")
 
@@ -513,11 +520,14 @@ func (a *App) addProject(ctx context.Context, q newProject) (*Project, string, e
 		return fail(err)
 	}
 	if q.NewFolder {
-		info, _ := store.ReadProjectInfo(dir) // 以前移除过、又加回来的项目，接着用原来的文件夹
-		if entries, err := os.ReadDir(dir); err == nil && len(entries) > 0 && info == nil {
-			return fail(fmt.Errorf("这里已经有一个「%s」文件夹了，请换个位置；要用它的话，进到里面，再取消勾选“新建文件夹”", filepath.Base(dir)))
-		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		// “新建”必须原子创建成功。旧项目保留的数据只有经用户明确选择后才能重新共享。
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				if info, e := store.ReadProjectInfo(dir); e == nil && info != nil && info.Project == id {
+					return fail(&previousFolder{dir: realPath(dir)})
+				}
+				return fail(fmt.Errorf("这里已经有「%s」了。请另选位置，或进入该文件夹并取消勾选“在这里新建文件夹”", filepath.Base(dir)))
+			}
 			return fail(fmt.Errorf("没法建文件夹 %s：%v", dir, err))
 		}
 	}
@@ -561,6 +571,9 @@ func (pj *Project) changeFolder(dir string) (string, error) {
 	defer pj.app.projMu.Unlock()
 	if pj.app.project(pj.id) != pj {
 		return "", errors.New("项目已退出")
+	}
+	if pj.preparing > 0 {
+		return "", errors.New("正在准备备份，请等待清单读取完成后再更换共享文件夹")
 	}
 	if pj.app.dl.busy(pj.id) {
 		return "", errors.New("请先完成或取消本项目的备份，再更换共享文件夹")
@@ -646,6 +659,11 @@ func (a *App) apiAddProject(w http.ResponseWriter, r *http.Request) {
 	}
 	pj, note, err := a.addProject(r.Context(), body)
 	if err != nil {
+		var previous *previousFolder
+		if errors.As(err, &previous) {
+			httpErr(w, errors.New(previous.dir), http.StatusPreconditionFailed)
+			return
+		}
 		code := http.StatusBadRequest
 		if errors.Is(err, errOthersUseCode) {
 			code = http.StatusConflict

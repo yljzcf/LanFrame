@@ -63,6 +63,7 @@
   <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
   <div class="spacer"></div>
   <div id="me"></div>
+  <label class="media-search"><svg class="ico"><use href="#i-search"/></svg><input type="search" id="media-search" aria-label="搜索文件或成员" placeholder="搜索文件或成员" autocomplete="off" maxlength="160" spellcheck="false"></label>
   <button id="btn-help" title="使用说明：选一个主题，在界面上指给你看"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
   <button id="btn-people" title="查看项目成员、浏览共享文件，或按 IP 添加同事"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
   <button id="btn-settings" title="查看项目信息、打开分享目录、设置自动备份和本机选项"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
@@ -111,7 +112,7 @@
       <div id="video-area">
         <div id="video-wrap">
           <!-- 音频也用这个元素播放，画面换成下面的波形 -->
-          <video id="video" preload="auto" playsinline></video>
+          <video id="video" title="单击画面或按空格播放、暂停" preload="auto" playsinline></video>
           <img id="still" alt="">
           <canvas id="wave" title="点击或拖动跳到这个位置"></canvas>
           <canvas id="overlay"></canvas>
@@ -156,7 +157,7 @@
         </div>
         <textarea id="ed-text" placeholder="写下批注（输入 @ 提醒同事，可以直接粘贴图片）"></textarea>
         <div class="attach-row">
-          <label class="btn" title="添加图片，也可以直接粘贴"><svg class="ico"><use href="#i-image"/></svg><span>图片</span><input type="file" id="ed-file" accept="image/*" multiple hidden></label>
+          <label class="btn" title="添加图片，也可以直接粘贴"><svg class="ico"><use href="#i-image"/></svg><span>添加图片</span><input type="file" id="ed-file" accept="image/*" multiple hidden></label>
           <div id="ed-attachments"></div>
         </div>
         <div class="ed-actions">
@@ -199,6 +200,7 @@
 <script src="/static/app.js"></script>
 <script src="/static/tour.js"></script>
 <script src="/static/projects.js"></script>
+<script src="/static/library.js"></script>
 <script src="/static/media.js"></script>
 <script src="/static/annotations.js"></script>
 <script src="/static/notifications.js"></script>

@@ -32,6 +32,7 @@ let editor = null;      // 正在写或修改的批注
 let videoOffline = false;
 let lastListKey = '';
 let modalKind = null;
+let modalId = 0;
 
 // ---------- 小工具 ----------
 
@@ -120,10 +121,11 @@ let stateSeq = 0, appliedState = 0;
 async function refresh() {
   const seq = ++stateSeq;
   const asked = pid;
+  const view = viewQuery();
   let s;
-  try { s = await api(`/api/state?p=${pid}${document.hidden ? '' : '&v=1'}`); } catch { return; }
+  try { s = await api(`/api/state?p=${pid}${document.hidden ? '' : '&v=1'}${modalKind === 'setup' ? '' : '&brief=1'}${view}`); } catch { return; }
   // 只丢弃比已显示结果更早的响应。请求慢于轮询间隔时，仍能持续显示更新。
-  if (asked !== pid || seq <= appliedState) return;
+  if (asked !== pid || view !== viewQuery() || seq <= appliedState) return;
   appliedState = seq;
   if (!s.project && pid) enterProject(''); // 问的时候换了标签页
   if (s.project && s.project.id !== pid) enterProject(s.project.id); // 第一次打开，或者正在看的项目已退出
@@ -186,6 +188,7 @@ function sourceOnline(fp) {
 // ---------- 共用弹窗与目录选择 ----------
 
 function openModal(kind, html) {
+  modalId++;
   modalKind = kind;
   $('#modal-box').onclick = null;
   $('#modal-box').classList.toggle('wide', kind === 'files' || kind === 'downloads' || kind === 'setup');
@@ -193,6 +196,7 @@ function openModal(kind, html) {
   $('#modal').hidden = false;
 }
 function closeModal() {
+  modalId++;
   modalKind = null;
   $('#modal').hidden = true;
   if (confirmResolve) {
@@ -230,9 +234,17 @@ const pickerHTML = (id) => `<div class="picker" id="${id}"><div class="path"></d
 function mountPicker(id, start, errEl) {
   const el = $('#' + id);
   const st = { path: '', roots: [] };
+  const modal = modalId;
+  let request = 0;
   async function browse(p, fallback) {
+    const seq = ++request;
+    const stale = () => modalId !== modal || seq !== request;
+    st.path = '';
+    el.querySelector('.path').textContent = '正在读取文件夹…';
+    st.onpick?.();
     try {
       const r = await api(`/api/fs?path=${encodeURIComponent(p || '')}`);
+      if (stale()) return;
       st.path = r.path;
       st.roots = r.roots;
       st.movable = r.movable;
@@ -244,8 +256,12 @@ function mountPicker(id, start, errEl) {
       el.querySelector('.dirs').innerHTML = (r.parent ? `<div class="dir" data-p="${esc(r.parent)}">⬆ 上一级</div>` : '')
         + (r.dirs.map((d) => `<div class="dir" data-p="${esc(d.path)}">📁 ${esc(d.name)}</div>`).join('') || '<div class="dir muted">（没有子文件夹）</div>');
     } catch (e) {
+      if (stale()) return;
       if (fallback) browse('');
-      else errEl.textContent = e.message;
+      else {
+        el.querySelector('.path').textContent = '请重新选择文件夹';
+        errEl.textContent = e.message;
+      }
     }
   }
   el.onclick = (e) => {

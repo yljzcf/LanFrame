@@ -64,7 +64,7 @@ function normPoint(e) {
 }
 
 overlay.addEventListener('pointerdown', (e) => {
-  if (!editor) return;
+  if (!editor || editor.sending) return;
   const p = normPoint(e);
   if (editor.tool === 'text') {
     e.preventDefault();
@@ -161,8 +161,7 @@ function openEditor(mode, ann) {
   $('#ed-text').value = ann?.content.text || '';
   const where = { video: `${tc(editor.frame)}（帧 ${editor.frame}）`, audio: tc(editor.frame), image: '' }[cur.kind];
   $('#ed-frame').textContent = `${mode === 'edit' ? '修改' : '批注'} ${where}`;
-  if (mode === 'edit') setBtn($('#ed-save'), 'save', '保存');
-  else setBtn($('#ed-save'), 'send', '发布');
+  editorStatus();
   $('#ed-save').title = mode === 'edit' ? '保存修改' : '发布批注';
   $('#ed-error').textContent = '';
   $('#editor').hidden = false;
@@ -175,7 +174,27 @@ function openEditor(mode, ann) {
   editorTour();
 }
 
+// 截图上传时可取消。批注已经提交到服务端时，等待结果以免误以为已撤回。
+function canLeaveEditor() {
+  if (editor?.submitted) { toast('批注正在提交，请稍候'); return false; }
+  return !editor || confirm('正在写的批注还没发布，确定离开吗？');
+}
+function editorStatus() {
+  const d = editor;
+  if (!d) return;
+  const edit = d.mode === 'edit';
+  const progress = d.uploading ? '上传图片中…' : d.sending ? (edit ? '保存中…' : '发布中…') : '';
+  $('#ed-save').disabled = !!progress;
+  $('#ed-cancel').disabled = !!d.submitted;
+  $('#ed-text').readOnly = !!d.sending;
+  $('#ed-file').disabled = !!d.sending;
+  $('#editor .tools').inert = !!d.sending;
+  $('#ed-attachments').inert = !!d.sending;
+  setBtn($('#ed-save'), progress ? 'clock' : edit ? 'save' : 'send', progress || (edit ? '保存' : '发布'));
+}
+
 function closeEditor() {
+  editor?.controller?.abort();
   editor = null;
   closeMention();
   removeTextInput();
@@ -193,29 +212,53 @@ function updateTools() {
 document.querySelectorAll('.tool').forEach((b) => { b.onclick = () => { editor.tool = b.dataset.tool; updateTools(); }; });
 document.querySelectorAll('.color').forEach((b) => { b.onclick = () => { editor.color = b.dataset.color; updateTools(); }; });
 $('#ed-undo').onclick = () => { editor?.strokes.pop(); drawOverlay(); };
-$('#ed-cancel').onclick = closeEditor;
+$('#ed-cancel').onclick = () => { if (!editor?.submitted) closeEditor(); };
 
-async function uploadImage(blob) {
-  return (await api(inP('/images'), { method: 'POST', body: blob })).name;
+function draftController(d) {
+  if (!d.controller && globalThis.AbortController) d.controller = new AbortController();
+  return d.controller;
 }
 
-// 逐张上传图片，传好一张交给 add；add 返回 false 表示已经用不上了（比如编辑框关了），后面的不再上传
-async function uploadImages(files, add, fail) {
-  for (const f of files) {
-    if (!f.type.startsWith('image/')) continue;
-    try {
-      if (add(await uploadImage(f)) === false) return;
-    } catch (e) {
-      fail(e.message);
+async function uploadImage(blob, project, signal) {
+  if (signal?.aborted) throw new Error('已取消');
+  return (await api(inP('/images', project), { method: 'POST', body: blob, signal })).name;
+}
+
+// 给每批附件固定项目和草稿。收起回复时停止未完成的上传，已完成的随草稿保留。
+async function uploadImages(files, d, reply) {
+  if (!d || d.sending) return;
+  const project = pid;
+  const controller = draftController(d);
+  const current = () => pid === project && d === (reply ? replyDraft : editor) && !controller?.signal.aborted;
+  const update = () => reply ? renderComments() : editorStatus();
+  d.uploading = (d.uploading || 0) + 1;
+  if (!reply) $('#ed-error').textContent = '';
+  else d.error = '';
+  update();
+  try {
+    for (const f of files) {
+      if (!current()) return;
+      if (!f.type.startsWith('image/')) continue;
+      try {
+        const name = await uploadImage(f, project, controller?.signal);
+        if (!current()) return;
+        (reply ? d.atts : d.attachments).push(name);
+        if (!reply) renderAttachments();
+      } catch (err) {
+        if (!current()) return;
+        if (reply) d.error = err.message;
+        else $('#ed-error').textContent = err.message;
+      }
+    }
+  } finally {
+    if (current()) {
+      d.uploading--;
+      update();
     }
   }
 }
 
-const addAttachments = (files) => uploadImages(files, (name) => {
-  if (!editor) return false;
-  editor.attachments.push(name);
-  renderAttachments();
-}, (msg) => { $('#ed-error').textContent = msg; });
+const addAttachments = (files) => uploadImages(files, editor, false);
 $('#ed-file').onchange = (e) => { addAttachments([...e.target.files]); e.target.value = ''; };
 $('#ed-text').addEventListener('paste', (e) => {
   const files = [...(e.clipboardData?.files || [])];
@@ -232,21 +275,22 @@ $('#ed-attachments').addEventListener('click', (e) => {
 });
 
 // captureShot 是批注的截图：视频是当前帧，图片是原图，音频没有
-async function captureShot() {
+async function captureShot(project, signal) {
   if (cur.kind === 'audio') return '';
-  if (cur.kind === 'image') return imageShot();
-  return captureFrame();
+  if (cur.kind === 'image') return imageShot(project, signal);
+  return captureFrame(project, signal);
 }
 
 const canvasBlob = (c, type, q) => new Promise((res) => c.toBlob(res, type, q));
 
 // 图片的截图就用原图：同一张图的批注共用一份（图片按内容去重），原主人不在时也看得到批注画在哪。
 // 程序不收的格式（BMP、AVIF）或者超过 30MB 的，画成 PNG；还是太大就缩到长边 4096 像素存成 JPEG
-async function imageShot() {
+async function imageShot(project, signal) {
   try {
-    const blob = await (await fetch(still.src)).blob();
-    if (blob.size <= 30 << 20) return await uploadImage(blob);
+    const blob = await (await fetch(still.src, { signal })).blob();
+    if (blob.size <= 30 << 20) return await uploadImage(blob, project, signal);
   } catch { /* 下面重新画一张 */ }
+  if (signal?.aborted) return '';
   const draw = (scale) => {
     const c = document.createElement('canvas');
     c.width = Math.round(still.naturalWidth * scale);
@@ -256,48 +300,63 @@ async function imageShot() {
   };
   let blob = await canvasBlob(draw(1), 'image/png');
   if (blob.size > 30 << 20) blob = await canvasBlob(draw(Math.min(1, 4096 / Math.max(still.naturalWidth, still.naturalHeight))), 'image/jpeg', 0.92);
-  return uploadImage(blob);
+  return uploadImage(blob, project, signal);
 }
 
 // 截图取视频原始分辨率的当前帧，存成无损 PNG
-async function captureFrame() {
-  if (video.seeking) await new Promise((r) => video.addEventListener('seeked', r, { once: true }));
+async function captureFrame(project, signal) {
+  if (video.seeking) await new Promise((resolve) => {
+    const done = () => {
+      video.removeEventListener('seeked', done);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    video.addEventListener('seeked', done, { once: true });
+    signal?.addEventListener('abort', done, { once: true });
+  });
+  if (signal?.aborted) return '';
   const c = document.createElement('canvas');
   c.width = video.videoWidth;
   c.height = video.videoHeight;
   c.getContext('2d').drawImage(video, 0, 0);
   const blob = await new Promise((res) => c.toBlob(res, 'image/png'));
-  return uploadImage(blob);
+  return uploadImage(blob, project, signal);
 }
 
 $('#ed-save').onclick = async () => {
-  if (!editor) return;
-  const btn = $('#ed-save');
-  btn.disabled = true;
+  const d = editor, file = cur, project = pid;
+  if (!d || !file || d.sending || d.uploading) return;
+  const current = () => editor === d && cur === file && pid === project;
+  d.sending = true;
+  editorStatus();
   $('#ed-error').textContent = '';
   try {
     const text = $('#ed-text').value.trim();
-    const content = { text, strokes: editor.strokes, attachments: editor.attachments, mentions: pickMentions(text, editor.mentions) };
-    if (!content.text && !content.strokes.length && !content.attachments.length) {
-      throw new Error(cur.kind === 'audio' ? '批注是空的：写点文字或者加一张图' : '批注是空的：写点文字、画一笔或者加一张图');
+    const content = { text, strokes: [...d.strokes], attachments: [...d.attachments], mentions: pickMentions(text, d.mentions) };
+    if (!text && !content.strokes.length && !content.attachments.length) {
+      throw new Error(file.kind === 'audio' ? '请写下文字或添加图片' : '请写下文字、画标记或添加图片');
     }
-    if (editor.mode === 'create') {
-      const shot = await captureShot();
-      const r = await post(inP('/annotations'), {
-        video: { fp: cur.fp, name: cur.name, owner: cur.owner, ownerName: cur.ownerName, fps: fps() },
-        content: { ...content, frame: editor.frame, seconds: editor.frame / fps(), ...(shot ? { shot } : {}) },
-      });
-      focused = r.id;
-    } else {
-      await post(inP(`/annotations/${editor.ann}/edit`), { content });
-      focused = editor.ann;
+    const video = { fp: file.fp, name: file.name, owner: file.owner, ownerName: file.ownerName, fps: fps() };
+    if (d.mode === 'create') {
+      content.frame = d.frame;
+      content.seconds = d.frame / video.fps;
+      const shot = await captureShot(project, draftController(d)?.signal);
+      if (!current()) return;
+      if (shot) content.shot = shot;
     }
+    d.submitted = true;
+    editorStatus();
+    const result = d.mode === 'create' ? await post(inP('/annotations', project), { video, content })
+      : await post(inP(`/annotations/${d.ann}/edit`, project), { content });
+    if (!current()) return;
+    focused = d.ann || result.id;
     closeEditor();
     await loadAnns();
-  } catch (e) {
-    $('#ed-error').textContent = e.message;
+  } catch (err) {
+    if (current()) $('#ed-error').textContent = err.message;
   } finally {
-    btn.disabled = false;
+    d.submitted = d.sending = false;
+    if (current()) editorStatus();
   }
 };
 
@@ -414,20 +473,44 @@ function draftWritten(d) {
   return !!d.atts.length || (!!text && text !== d.to?.at.trim());
 }
 
-// stashReply 收起回复框：没写东西就算取消，写了的留着
+const replyKey = (key, project = pid) => JSON.stringify([project, key]);
+
+function hasProjectDrafts(id) {
+  return (pid === id && (editor || replyDraft)) || [...replyDrafts.values()].some((d) => d.project === id);
+}
+
+function forgetProjectDrafts(id) {
+  if (pid === id) {
+    replyDraft?.controller?.abort();
+    replyDraft = null;
+    if (editor) closeEditor();
+  }
+  for (const [key, d] of replyDrafts) {
+    if (d.project === id) replyDrafts.delete(key);
+  }
+}
+
 function stashReply() {
   const d = replyDraft;
   replyDraft = null;
-  if (!d || !draftWritten(d)) return;
-  replyDrafts.set(d.edit || d.root, d);
-  toast(`草稿已留在本页，再点“${d.edit ? '修改' : '回复'}”继续。刷新后会丢失。`);
+  if (!d) return;
+  d.controller?.abort();
+  d.controller = null;
+  if (d.uploading) {
+    d.uploading = 0;
+    toast('未传完的图片已取消，请重新添加');
+  }
+  if (!draftWritten(d)) return;
+  d.project ??= pid;
+  replyDrafts.set(replyKey(d.edit || d.root, d.project), d);
+  if (!d.sending) toast(`草稿已留在本页，再点“${d.edit ? '修改' : '回复'}”继续。刷新后会丢失。`);
 }
 
-// takeReply 打开回复框：有留着的就接着写，没有就用 fresh
 function takeReply(key, fresh) {
   stashReply();
-  replyDraft = replyDrafts.get(key) || fresh;
-  replyDrafts.delete(key);
+  const id = replyKey(key);
+  replyDraft = replyDrafts.get(id) || { ...fresh, project: pid };
+  replyDrafts.delete(id);
 }
 
 // repliedTo：r 回复的是别的回复时，返回被回复的人；回复的是原批注时返回 null。
@@ -445,6 +528,7 @@ function repliedTo(r) {
 // replyTo 把正在写的回复换成回复 a 这一条（a 是空的就是回复原批注），默认 @ 对方。写到一半换人，写好的内容留着
 function replyTo(a) {
   const d = replyDraft;
+  if (d.sending) return;
   if (d.to?.at && d.text.startsWith(d.to.at)) {
     d.text = d.text.slice(d.to.at.length);
     d.mentions = d.mentions.filter((m) => m.id !== d.to.author || d.text.includes(`@${m.name}`));
@@ -529,11 +613,11 @@ function replyBoxHTML() {
   const d = replyDraft;
   return `<div class="reply-box">
     ${d.to ? `<div class="reply-to">回复 ${esc(d.to.name)}</div>` : ''}
-    <textarea placeholder="写回复（输入 @ 提醒同事，可以直接粘贴图片），${S.os === 'darwin' ? '⌘' : 'Ctrl'}+Enter 发送">${esc(d.text)}</textarea>
+    <textarea ${d.sending ? 'readonly' : ''} placeholder="写回复（输入 @ 提醒同事，可以直接粘贴图片），${S.os === 'darwin' ? '⌘' : 'Ctrl'}+Enter 发送">${esc(d.text)}</textarea>
     ${d.atts.length ? `<div class="reply-atts">${d.atts.map((n, i) => `<div class="att"><img src="${inP(`/images/${n}`)}"><button data-rb="unatt" data-i="${i}" title="移除">×</button></div>`).join('')}</div>` : ''}
-    <div class="row"><span class="error" id="rb-err"></span><span class="spacer"></span>
-      <label class="btn" title="添加图片，也可以直接粘贴">${ico('image')}<span>图片</span><input type="file" accept="image/*" multiple hidden data-rb="file"></label>
-      ${d.edit ? btn('save', '保存', 'class="primary" data-rb="send"') : btn('send', '发送', 'class="primary" data-rb="send"')}</div>
+    <div class="row"><span class="error" id="rb-err">${esc(d.error || '')}</span><span class="spacer"></span>
+      <label class="btn" title="添加图片，也可以直接粘贴">${ico('image')}<span>添加图片</span><input type="file" accept="image/*" multiple hidden data-rb="file" ${d.sending ? 'disabled' : ''}></label>
+      ${d.uploading || d.sending ? btn('clock', d.uploading ? '上传图片中…' : '发送中…', 'disabled data-rb="send"') : d.edit ? btn('save', '保存', 'class="primary" data-rb="send"') : btn('send', '发送', 'class="primary" data-rb="send"')}</div>
   </div>`;
 }
 
@@ -647,7 +731,7 @@ $('#comment-list').addEventListener('click', async (e) => {
 
 async function onReplyBoxClick(e) {
   const btn = e.target.closest('[data-rb]');
-  if (!btn || !replyDraft) return;
+  if (!btn || !replyDraft || replyDraft.sending) return;
   if (btn.dataset.rb === 'unatt') {
     replyDraft.atts.splice(+btn.dataset.i, 1);
     renderComments();
@@ -668,28 +752,34 @@ document.addEventListener('click', (e) => {
 });
 
 async function sendReply() {
-  const d = replyDraft;
+  const d = replyDraft, project = pid, target = cur;
+  if (!d || d.sending || d.uploading || (d.project && d.project !== project)) return;
   const text = d.text.trim();
-  if ((!text || text === d.to?.at.trim()) && !d.atts.length) { // 只有默认带上的 @ 也算没写
-    $('#rb-err').textContent = '写点文字或者加一张图';
+  if ((!text || text === d.to?.at.trim()) && !d.atts.length) {
+    $('#rb-err').textContent = '请写下文字或添加图片';
     return;
   }
+  const key = replyKey(d.edit || d.root, project);
+  d.sending = true;
+  d.error = '';
+  renderComments();
   try {
-    const mentions = pickMentions(text, d.mentions);
-    if (d.edit) await post(inP(`/annotations/${d.edit}/edit`), { content: { text, attachments: d.atts, mentions } });
-    else await post(inP('/annotations'), { replyTo: d.to?.id || d.root, content: { text, attachments: d.atts, mentions } });
-    replyDraft = null;
-    await loadAnns();
+    const content = { text, attachments: [...d.atts], mentions: pickMentions(text, d.mentions) };
+    if (d.edit) await post(inP(`/annotations/${d.edit}/edit`, project), { content });
+    else await post(inP('/annotations', project), { replyTo: d.to?.id || d.root, content });
+    if (replyDrafts.get(key) === d) replyDrafts.delete(key);
+    if (replyDraft === d) replyDraft = null;
+    if (pid === project && target === cur) await loadAnns();
   } catch (err) {
-    $('#rb-err').textContent = err.message;
+    d.error = err.message;
+    if (replyDrafts.get(key) === d) toast('回复发送失败，已保留草稿');
+  } finally {
+    d.sending = false;
+    if (replyDraft === d) renderComments();
   }
 }
 
-const addReplyImages = (files) => uploadImages(files, (name) => {
-  if (!replyDraft) return false;
-  replyDraft.atts.push(name);
-  renderComments();
-}, (msg) => { $('#rb-err').textContent = msg; });
+const addReplyImages = (files) => uploadImages(files, replyDraft, true);
 
 $('#comment-list').addEventListener('input', (e) => {
   if (replyDraft && e.target.matches('.reply-box textarea')) replyDraft.text = e.target.value;

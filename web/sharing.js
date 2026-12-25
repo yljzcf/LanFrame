@@ -93,10 +93,9 @@ async function tryOpenLink() {
     }
     pendingLink = null;
     if (!await switchProject(project, false)) return;
-    const owners = [{ id: S.me.id, videos: S.mine }, ...S.peers.map((p) => ({ id: p.id, videos: p.videos || [] }))];
-    const hit = owners.find((o) => o.id === L.owner && o.videos.some((v) => v.fp === L.fp))
-      || owners.find((o) => o.videos.some((v) => v.fp === L.fp));
-    if (hit && (!cur || cur.fp !== L.fp || cur.owner !== hit.id)) selectVideo(hit.id, L.fp);
+    if (!cur || cur.fp !== L.fp || cur.owner !== L.owner) {
+      if (!await openListedVideo(L.owner, L.fp) && pid === project && !cur) toast('暂时无法打开分享的文件，请重试');
+    }
   } catch { /* 下次轮询再试 */ } finally {
     L.busy = false;
   }

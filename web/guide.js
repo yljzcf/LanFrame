@@ -70,6 +70,7 @@ function showGuide() {
     open.textContent = '打开文件';
   }
   showSystem(os);
+  get('prompt-full').textContent = get('prompt').value;
   get('copy').onclick = copyInstallPrompt;
   get('prompt').onclick = (e) => e.target.select();
   if (!fragment || os === 'mobile') return;
@@ -80,29 +81,31 @@ function showGuide() {
     return;
   }
   const next = get('next');
-  next.textContent = '在这台电脑上启动应用，本页会自动跳转。也可以手动打开。';
+  next.textContent = '启动应用后回到本页。10 分钟内检测到应用会自动跳转，也可以手动打开。';
   const deadline = Date.now() + 10 * 60 * 1000;
   let busy = false;
   const check = async () => {
     if (busy) return;
     if (Date.now() >= deadline) {
       stop();
-      next.textContent = '自动检测已结束。请先启动应用，再点右侧按钮。';
+      next.textContent = `自动检测已结束。请先启动应用，再点“${open.textContent}”。`;
       return;
     }
     if (document.hidden) return;
     busy = true;
+    const controller = globalThis.AbortController ? new AbortController() : null;
+    const timeout = controller && setTimeout(() => controller.abort(), 5000);
     try {
-      const result = await fetch('/guide/status', { cache: 'no-store', referrerPolicy: 'no-referrer' });
+      const result = await fetch('/guide/status', { cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller?.signal });
       if (!result.ok) return;
       const { port } = await result.json();
-      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      if (!document.hidden && Date.now() < deadline && Number.isInteger(port) && port > 0 && port <= 65535) {
         stop();
         open.href = localURL(port);
         location.replace(open.href);
       }
     } catch { /* 分享者暂时离线，保留手动入口 */ }
-    finally { busy = false; }
+    finally { if (timeout) clearTimeout(timeout); busy = false; }
   };
   const timer = setInterval(check, 3000);
   function stop() {

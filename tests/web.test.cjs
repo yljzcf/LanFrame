@@ -30,7 +30,7 @@ function load(storage = new Map()) {
     localStorage: { getItem: (k) => storage.get(k), setItem: (k, v) => storage.set(k, v) },
     location: { hash: '', reload() { output.reload = true; } },
     setInterval() {}, setTimeout() {}, clearTimeout() {}, alert(msg) { throw Error(msg); },
-    URLSearchParams, Blob, URL: { createObjectURL(blob) { output.blob = blob; return 'blob:test'; } },
+    URLSearchParams, Blob, AbortController: globalThis.AbortController, URL: { createObjectURL(blob) { output.blob = blob; return 'blob:test'; } },
     fetch: async () => { throw Error('未连接服务'); },
   });
   scripts.forEach((s) => s.runInContext(browser));
@@ -55,13 +55,16 @@ test('文件大小、格式和文件名的版本后缀使用统一规则', () =>
 test('成员可以单独收起，切换项目和刷新后保留状态，播放器不受影响', () => {
   const storage = new Map();
   const { run, el } = load(storage);
-  run("cur = { fp: 'fp', owner: 'b' }; renderVideos()");
+  run("S.peers[0].videos.push({fp:'fp2',name:'另一段.mp4',group:'g2',version:1});cur = { fp: 'fp', owner: 'b' }; renderVideos()");
   const list = el('#video-list');
   assert.match(list.innerHTML, /片段_v01/);
   assert.match(list.innerHTML, /data-vtool="share"/);
   const toggle = () => list.listeners.click({ target: { closest: () => ({ dataset: { groupOwner: 'b' } }) } });
   toggle();
-  assert.doesNotMatch(list.innerHTML, /片段_v01/);
+  assert.match(list.innerHTML, /片段_v01/);
+  assert.doesNotMatch(list.innerHTML, /另一段/);
+  assert.match(list.innerHTML, /data-vtool="backup"/);
+  assert.match(list.innerHTML, /data-vtool="export"/);
   assert.match(list.innerHTML, /data-group-owner="b"\s+aria-expanded="false"/);
   assert.match(list.innerHTML, /data-group-owner="me"\s+aria-expanded="true"/);
   assert.equal(run('cur.fp'), 'fp');
@@ -184,6 +187,8 @@ test('复制安装提示词不带项目信息，剪贴板不可用时保留手�
   await nodes.copy.onclick();
   assert.match(copied, /https:\/\/github.com\/yljzcf\/LanFrame\/releases\/latest/);
   assert.match(copied, /SHA-256/);
+  assert.equal(nodes['prompt-full'].textContent, copied);
+  assert.match(nodes.next.textContent, /10 分钟/);
   assert.doesNotMatch(copied, /ABCDEF|小陈|保密项目|localhost|192\.168/);
   const plain = guide({}, hash).nodes;
   await plain.copy.onclick();
@@ -207,4 +212,227 @@ test('已运行时打开原文件，新安装后只轮询同源端口，自动�
   assert.equal(dest.origin, 'http://localhost:28382');
   assert.deepEqual(Object.fromEntries(new URLSearchParams(dest.hash.slice(1))), { c: 'ABCDEF', n: '项目甲' });
   assert.equal(page.stopped, true);
+});
+
+// 控制请求的完成顺序，覆盖上传中换文件、关窗和项目切换。
+function setup() {
+  const app = load();
+  app.run(`
+    const waiters = [], sent = [];
+    api = (p,opts) => {sent.push([p, opts?.body]);return new Promise(r=>waiters.push(r))};
+    drawOverlay = renderComments = loadAnns = () => {};
+    const draft = (root,text) => ({root,text,atts:[],mentions:[]});
+    const edit = f=>({mode:'create',frame:f,strokes:[],attachments:[],mentions:[]});
+  `);
+  return app;
+}
+
+test('发布中离开文件并开启新编辑器，原批注不得套用新文件和新帧',async () => {
+  const {run}=setup();
+  run(`
+    cur = { fp:'old',owner:'b',name:'旧片.mp4',kind:'video',fps:25 };
+    editor = edit(100); $('#ed-text').value = '旧片意见';
+    let resolveShot;
+    captureShot = () => new Promise(r=>resolveShot=r);
+    const save = $('#ed-save').onclick();
+    $('#ed-cancel').onclick();
+    cur = { fp:'new',owner:'b',name:'新片.mp4',kind:'video',fps:50 };
+    editor = edit(5); $('#ed-text').value='新片意见';
+    resolveShot('old.png');
+  `);
+  await new Promise(setImmediate);
+  if (run('sent.length')) {
+    const req = JSON.parse(run('sent[0][1]'));
+    await run("waiters[0]({id:'saved'});save");
+    assert.ok(req.video.fp==='old' && req.content.frame===100, JSON.stringify(req));
+  }
+  assert.equal(run('editor?.frame'),5);
+});
+
+test('附件完成时已经更换草稿，不应插入新批注',async()=>{
+  const {run}=setup();
+  run(`editor=edit(0); const task=addAttachments([{type:'image/png'}]);
+    $('#ed-cancel').onclick(); editor=edit(9);`);
+  await run("waiters[0]({name:'之前的图.png'}); task");
+  assert.equal(run("editor.attachments.join()"),'');
+});
+
+test('回复上传多张图后换项目，不能把余图上传到新项目',async()=>{
+  const {run}=setup();
+  run(`replyDraft=draft('a','甲'); const upload=addReplyImages([{type:'image/png'},{type:'image/png'}]);
+    stashReply(); pid='乙'; replyDraft=draft('b','乙');waiters[0]({name:'A.png'});`);
+  await new Promise(setImmediate);
+  if (run('waiters.length>1')) await run("waiters[1]({name:'B.png'});upload");
+  assert.equal(run("sent.map(x=>x[0]).filter(p=>p.includes('/乙/')).length"),0,run("sent.map(x=>x[0]).join(' → ')"));
+  assert.equal(run("replyDraft.atts.join()"),'');
+});
+
+test('同一条回复连发两次只能提交一次',async()=>{
+  const {run}=setup();
+  run(`replyDraft=draft('a','处理好了');const a=sendReply(),b=sendReply();`);
+  await run("waiters.forEach(f=>f({})); Promise.all([a,b])");
+  assert.equal(run('sent.length'),1);
+});
+
+test('上一条回复提交完时，不清空已经切换到的新草稿',async()=>{
+  const {run}=setup();
+  run(`replyDraft=draft('a','第一条');const req=sendReply();takeReply('b',draft('b','第二条'));`);
+  await run("waiters[0]({});req");
+  assert.equal(run('replyDraft?.text'),'第二条');
+  assert.equal(run('replyDrafts.size'),0);
+});
+
+test('打开已收起成员的分享链接后能找到当前文件工具栏',async()=>{
+  const {run,el}=load();
+  run(`setCollapsed('b',true);
+    reloadVideo = applyKind = renderTitle = renderMeta = renderVersionBar = () => {};
+    renderComments = onFrameChanged = loadAnns = drawOverlay = () => {};
+    api = async()=>({project:'甲'}); pendingLink={owner:'b',fp:'fp',since:Date.now()};`);
+  await run('tryOpenLink()');
+  assert.equal(run('cur?.fp'),'fp');
+  assert.ok(el('#video-list').innerHTML.includes('data-vtool="export"'),'已选中文件，但导出按钮不可见');
+});
+
+test('快速进入不同目录，只保留最后一次点击的选择',async()=>{
+  const {run,el}=setup();
+  el('#picker').querySelector=key=>el('picker '+key);
+  run(`const box=mountPicker('picker','/起始', $('#err'));
+    const ok=path=>({path,roots:[],dirs:[],movable:0});
+    const choose=p=>$('#picker').onclick({target:{closest:()=>({dataset:{p}})}});
+    waiters[0](ok('/起始'));`);
+  await new Promise(setImmediate);
+  run(`choose('/先选'); choose('/后选');waiters[2](ok('/后选'));waiters[1](ok('/先选'));`);
+  await new Promise(setImmediate);
+  assert.equal(run('box.path'),'/后选');
+});
+
+test('备份准备中关窗再打开设置，较早的请求完成时不能关闭设置',async()=>{
+  const {run}=setup();
+  run(`fileSel={peer:'b',checked:new Map([['分享/文件',{}]])}; modalKind='files';
+    refresh=async()=>{}; const work=startDownload();closeModal(); openModal('setup','新设置');`);
+  await run("waiters[0]({});work");
+  assert.equal(run('modalKind'),'setup');
+});
+
+test('同一项目切换到邀请链接时，当前验证码不能被塞入安装提示词',async()=>{
+  const g=guide({platform:'MacIntel'},'#c=DEMO_CODE&n=私有片名');
+  assert.doesNotMatch(g.nodes.prompt.value,/DEMO_CODE|私有片名/);
+  assert.equal(g.nodes.windows.hidden,true);
+  assert.equal(g.nodes.mac.hidden,false);
+});
+
+test('已退出项目的回复草稿不应一直阻止网页切换到新版',async()=>{
+  const {run,output,el}=setup();
+  await run(`
+    S.projects=[{id:'甲',name:'甲',shareDir:'/甲'},{id:'乙',name:'乙',shareDir:'/乙'}];
+    replyDraft=draft('r1','正在写的回复'); stashReply();
+    askConfirm=async()=>true;
+    api=async()=>({});
+    refresh=async()=>{S.projects=S.projects.slice(1);enterProject('乙');S.project={id:'乙'};};
+    removeProject('甲')
+  `);
+  assert.equal(run('pid'),'乙');
+  run("seenVersion='0.7.4'; S.version='0.7.5'; renderUpdate()");
+  assert.equal(output.reload,true,el('#update-text').textContent);
+});
+
+test('单击视频切换播放和暂停，批注、图片、波形及离线时不触发', () => {
+  const {run,el}=load();
+  run(`cur={kind:'video'}; video.play=async()=>{video.paused=false}; video.pause=()=>{video.paused=true}`);
+  const click=el('#video').listeners.click;
+  click();
+  assert.equal(el('#video').paused,false);
+  click();
+  assert.equal(el('#video').paused,true);
+  for(const mode of ["editor={}", "editor=null;cur.kind='image'", "cur.kind='audio'", "cur.kind='video';videoOffline=true"]) {
+    run(mode);
+    click();
+    assert.equal(el('#video').paused,true,mode);
+  }
+});
+
+test('折叠后只轮询当前文件，搜索临时显示结果并恢复之前的收起状态', async () => {
+  const {run,el}=load();
+  run(`
+    const snapshot={...S.project,peers:[{...S.peers[0],videos:[...S.peers[0].videos,
+      {fp:'other',name:'Café.mov',title:'第二幕',version:2,group:'g2'}]}]};
+    setCollapsed('b',true);
+    cur={...S.peers[0].videos[0],owner:'b'};
+    S.project.folded={b:2};
+    const requests=[];
+    api=async p=>{ requests.push(p);return {project:snapshot} };
+    renderVideos();
+  `);
+  assert.equal(run('viewQuery()'),'&fold=b&keep=fp');
+  const box=el('#media-search');
+  const list=el('#video-list');
+  for (const q of ['第二幕','CAFÉ','小乙']) {
+    box.value=q;
+    await box.listeners.input();
+    assert.match(list.innerHTML,/第二幕/);
+    assert.match(list.innerHTML,/data-vtool="export"/);
+  }
+  assert.equal(run('requests.length'),1);
+  box.value='';
+  await box.listeners.input();
+  assert.doesNotMatch(list.innerHTML,/第二幕/);
+  assert.match(list.innerHTML,/aria-expanded="false"/);
+  assert.equal(run('viewQuery()'),'&fold=b&keep=fp');
+});
+
+test('链接指向折叠后未返回的条目时，仅补取指定文件', async () => {
+  const {run,el}=load();
+  run(`
+    const snapshot=JSON.parse(JSON.stringify(S.project));
+    S.project.folded={b:1}; S.peers[0].videos=[];setCollapsed('b',true);
+    let request;api=async p=>{request=p;return {project:snapshot}};
+    reloadVideo=applyKind=renderTitle=renderMeta=renderVersionBar=()=>{};
+    renderComments=onFrameChanged=loadAnns=drawOverlay=()=>{};
+  `);
+  assert.equal(await run("openListedVideo('b','fp')"),true);
+  assert.match(run('request'),/fold=b&keep=fp/);
+  assert.match(el('#video-list').innerHTML,/data-vtool="backup"/);
+  assert.match(el('#video-list').innerHTML,/aria-expanded="false"/);
+});
+
+test('不同项目的同名回复草稿独立，退出只清本项目',()=>{
+  const {run}=setup();
+  run(`takeReply('root',draft('root','项目甲'));stashReply();
+    pid='乙';takeReply('root',draft('root','项目乙'));stashReply();forgetProjectDrafts('甲');
+    takeReply('root',draft('root','空'))`);
+  assert.equal(run('replyDraft.text'),'项目乙');
+  assert.equal(run('replyDrafts.size'),0);
+});
+
+test('同一次发布一旦进入提交阶段，不能取消或重复提交', async () => {
+  const { run, el } = setup();
+  run(`cur = {fp:'a',kind:'image',name:'样图.png',owner:'b'};
+    editor=edit(0); $('#ed-text').value='原稿';
+    captureShot=async ()=>'图.png';
+    const sending=$('#ed-save').onclick()`);
+  await new Promise(setImmediate);
+  assert.equal(el('#ed-cancel').disabled, true);
+  run("$('#ed-save').onclick(); $('#ed-cancel').onclick()");
+  assert.equal(run('sent.length'),1);
+  assert.equal(run('editor.submitted'),true);
+  await run("waiters[0]({id:'a'});sending");
+  assert.equal(run('editor'),null);
+});
+
+test('展开或搜索改变选择时，旧的折叠响应不能覆盖当前操作',async()=>{
+  const {run}=setup();
+  run(`setCollapsed('b',true);cur={fp:'current',owner:'b'};
+    const request=refresh();
+    setCollapsed('b',false);
+    waiters[0]({project:{id:'甲',peers:[],mine:[]}})`);
+  await run('request');
+  assert.match(run('sent[0][0]'),/fold=b&keep=current/);
+  assert.equal(run('S.peers[0].id'),'b');
+});
+
+test('选中父目录时只包含真正的子项，同前缀目录不受影响',()=>{
+  const {run}=load();
+  run("const selection=new Map([['分享/素材',{dir:true}]])");
+  assert.equal(run("selectedParent('分享/素材/子/片.mp4',selection)"),true);
+  assert.equal(run("selectedParent('分享/素材2/片.mp4',selection)"),false);
 });

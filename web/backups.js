@@ -18,23 +18,29 @@ async function openFiles(peerId, dir) {
     openModal('files', `<h2>${esc(peer.name)} 的文件</h2>
       <div class="crumbs" id="fl-crumbs"></div>
       <div class="file-list" id="fl-list"></div>
-      <p class="muted">存到你共享文件夹的"备份/${esc(peer.name)}"里。视频、图片、音频会成为备份，${esc(peer.name)}不在时同事也能从你这里看。</p>
+      <p class="muted">保存到本项目的“备份”文件夹，按原始来源分类。原主人离线时，同事仍能从你这里播放已备份的媒体。</p>
       <div class="modal-actions"><span class="muted" id="fl-sum"></span><span class="error" id="fl-err"></span>${btn('x', '关闭', 'id="fl-close"')}${btn('download', '备份', 'class="primary" id="fl-ok" disabled title="备份勾选的文件和文件夹"')}</div>`);
     $('#fl-close').onclick = closeModal;
     $('#fl-ok').onclick = startDownload;
     $('#fl-crumbs').onclick = (e) => {
       const c = e.target.closest('[data-crumb]');
-      if (c) openFiles(fileSel.peer, c.dataset.crumb);
+      if (c && !fileSel.busy) openFiles(fileSel.peer, c.dataset.crumb);
     };
     $('#fl-list').onclick = (e) => {
+      if (fileSel.busy) return;
       const row = e.target.closest('[data-path]');
       if (!row) return;
       const entry = fileSel.entries.find((x) => x.path === row.dataset.path);
       // 点文件夹的名字进入；点勾选框或者文件的名字是勾选
       if (entry.dir && !e.target.closest('input')) { openFiles(fileSel.peer, entry.path); return; }
+      if (selectedParent(entry.path, fileSel.checked)) return;
       if (!e.target.closest('input')) row.querySelector('input').checked = !row.querySelector('input').checked;
-      if (row.querySelector('input').checked) fileSel.checked.set(entry.path, entry);
-      else fileSel.checked.delete(entry.path);
+      if (row.querySelector('input').checked) {
+        if (entry.dir) {
+          for (const key of fileSel.checked.keys()) if (key.startsWith(entry.path + '/')) fileSel.checked.delete(key);
+        }
+        fileSel.checked.set(entry.path, entry);
+      } else fileSel.checked.delete(entry.path);
       renderFileSel();
     };
   }
@@ -56,7 +62,7 @@ async function openFiles(peerId, dir) {
   }
   if (modalKind !== 'files' || fileSel.path !== dir) return; // 读的时候已经关了窗口或者换了文件夹
   $('#fl-list').innerHTML = fileSel.entries.map((f) => `<div class="file-row ${f.dir ? 'is-dir' : ''}" data-path="${esc(f.path)}">
-      <input type="checkbox" ${fileSel.checked.has(f.path) ? 'checked' : ''}>
+      <input type="checkbox" ${selectedParent(f.path, fileSel.checked) ? 'checked disabled title="已包含在所选文件夹中"' : fileSel.checked.has(f.path) ? 'checked' : ''}>
       <span class="fname" title="${f.dir ? '点名字打开这个文件夹' : esc(f.name)}">${f.dir ? '📁' : '📄'} ${esc(f.name)}</span>
       <span class="muted fsize">${f.dir ? '' : fmtBytes(f.size)}</span>
       <span class="muted ftime">${fmtTime(f.mtime)}</span></div>`).join('')
@@ -64,29 +70,49 @@ async function openFiles(peerId, dir) {
   renderFileSel();
 }
 
+function selectedParent(path, checked) {
+  for (let i = path.indexOf('/'); i > 0; i = path.indexOf('/', i + 1)) {
+    if (checked.get(path.slice(0, i))?.dir) return true;
+  }
+  return false;
+}
+
 function renderFileSel() {
   const items = [...fileSel.checked.values()];
   const dirs = items.filter((f) => f.dir).length;
   const bytes = items.reduce((n, f) => n + (f.dir ? 0 : f.size), 0);
-  $('#fl-ok').disabled = !items.length;
+  $('#fl-ok').disabled = fileSel.busy || !items.length;
   $('#fl-sum').textContent = !items.length ? ''
     : `已选 ${items.length} 项${dirs ? `（含 ${dirs} 个文件夹）` : `（${fmtBytes(bytes)}）`}`;
 }
 
 async function startDownload() {
-  const paths = [...fileSel.checked.keys()];
+  const selection = fileSel;
+  if (selection.busy || !selection.checked.size) return;
+  const paths = [...selection.checked.keys()];
+  const modal = modalId, project = pid;
+  const stillOpen = () => modalId === modal && modalKind === 'files' && fileSel === selection && project === pid;
+  selection.busy = true;
   $('#fl-ok').disabled = true;
-  $('#fl-err').textContent = '正在准备…';
+  $('#fl-list').inert = true;
+  $('#fl-err').classList.remove('error');
+  $('#fl-err').classList.add('muted');
+  $('#fl-err').textContent = '正在读取清单并检查已有备份…关闭窗口后仍会继续。';
   try {
-    await post(inP('/downloads'), { peer: fileSel.peer, paths });
+    await post(inP('/downloads', project), { peer: selection.peer, paths });
   } catch (e) {
+    if (!stillOpen()) { toast(e.message); return; }
+    selection.busy = false;
+    $('#fl-list').inert = false;
+    $('#fl-err').classList.remove('muted');
+    $('#fl-err').classList.add('error');
     $('#fl-err').textContent = e.message;
     renderFileSel();
     return;
   }
-  closeModal();
+  if (stillOpen()) closeModal();
   await refresh();
-  toast(`开始备份 ${paths.length} 项，点左上角“备份”查看进度`);
+  toast(`已提交 ${paths.length} 项，点左上角“备份”查看进度`);
 }
 
 const dlStates = {
@@ -158,7 +184,8 @@ function renderAutoHint() {
   if (active) status.push(`正在备份或排队 ${active} 项`);
   if (failed) status.push(`${failed} 项失败，可在“备份”中重试`);
   if (ab.todo) status.push(`${ab.on ? '待安排' : '开启后可备份'} ${ab.todo} 项，共 ${fmtBytes(ab.bytes)}`);
-  if (!status.length) status.push('当前没有符合条件的新任务');
+  if (S.project.brief) status.push('正在统计待备份文件…');
+  else if (!status.length) status.push('当前没有符合条件的新任务');
   const text = staged ? '点“保存”后按新条件计算备份任务。'
     : ab.on && ab.low ? lowText(ab) : status.join('，') + '。' + (ab.free ? `磁盘剩余 ${fmtBytes(ab.free)}，低于 20 GB 时暂停。` : '');
   if (el.textContent !== text) el.textContent = text;
@@ -167,9 +194,9 @@ function renderAutoHint() {
 
 function openDownloads() {
   openModal('downloads', `<h2>备份</h2>
-    <div class="row"><span class="muted">存在各个项目共享文件夹的"备份"里，按来源分文件夹</span><span class="spacer"></span>${btn('folder', '打开备份目录', 'data-dl-act="open-dir" title="打开这个项目的“备份”文件夹"')}</div>
+    <div class="row"><span class="muted">下方列出所有项目的备份，文件按原始来源分类。</span><span class="spacer"></span>${btn('folder', `打开「${esc(S.project.name)}」备份目录`, 'data-dl-act="open-dir" title="打开这个项目的“备份”文件夹"')}</div>
     <div id="dl-list" class="dl-list"></div>
-    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清除已结束记录', 'data-dl-act="clear" title="清除已结束的备份记录（文件不删）"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
+    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清除所有项目的已结束记录', 'data-dl-act="clear" title="只清除已结束的任务记录，保留已备份的文件"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
   $('#dl-close').onclick = closeModal;
   $('#modal-box').onclick = dlAction;
   renderDownloadList();
@@ -177,6 +204,7 @@ function openDownloads() {
 
 function renderDownloadList() {
   const list = S.downloads || [];
+  $('[data-dl-act="clear"]').disabled = !list.some((d) => !dlActive(d));
   const html = list.map((d) => {
     const pct = d.size ? Math.min(100, (d.got / d.size) * 100) : (d.state === 'done' ? 100 : 0);
     const info = [`${fmtBytes(d.got)} / ${fmtBytes(d.size)}`];
@@ -211,8 +239,18 @@ async function dlAction(e) {
   if (act === 'delete') { deleteDownload(btn.dataset.id); return; }
   try {
     if (act === 'open-dir') await post(inP('/open-backup'));
-    else if (act === 'clear') await post('/api/downloads/clear');
-    else await post(`/api/downloads/${encodeURIComponent(btn.dataset.id)}/${act}`);
+    else if (act === 'clear') {
+      const ended = (S.downloads || []).filter((d) => !dlActive(d));
+      if (!ended.length) return;
+      const failed = ended.filter((d) => d.state === 'failed' || d.state === 'partial').length;
+      const canceled = ended.filter((d) => d.state === 'canceled').length;
+      const ok = await askConfirm('清除所有项目的已结束记录？',
+        `共 ${ended.length} 条，含 ${failed} 条失败或部分失败、${canceled} 条已取消。已备份的文件会保留。清除后无法从这些记录重试。`,
+        '清除记录', 'clear');
+      if (!modalKind && S.project) openDownloads();
+      if (!ok) return;
+      await post('/api/downloads/clear', { ids: ended.map((d) => d.id) });
+    } else await post(`/api/downloads/${encodeURIComponent(btn.dataset.id)}/${act}`);
     if (act === 'reveal' && btn.closest('#dl-done-bar')) $('#dl-done-bar').hidden = true;
     await refresh();
   } catch (err) {

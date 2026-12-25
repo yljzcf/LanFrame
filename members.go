@@ -29,6 +29,7 @@ type Peer struct {
 	Files    bool                `json:"files"`            // 对方开放了共享文件夹里的文件给同事下载
 	NoAuto   bool                `json:"noAuto,omitempty"` // 对方不让自动备份他分享的文件
 	Videos   []*media.VideoEntry `json:"videos"`
+	compact  func() peerCatalog  // 仅本机折叠视图使用，随这份快照一起替换
 }
 
 // member 是这次运行见过的成员。
@@ -38,6 +39,7 @@ type member struct {
 	files    bool
 	noAuto   bool
 	videos   []*media.VideoEntry
+	compact  func() peerCatalog
 }
 
 // knownPeer 是见过的成员，存在 people.json 里，重启以后离线的人也还在成员列表里。
@@ -112,11 +114,28 @@ func (ms *members) left(id string) {
 	}
 }
 
+// 列表按快照替换。仅在有网页收起该成员时建索引，后续轮询无需逐项读取原片。
+type peerCatalog struct {
+	own    map[string]*media.VideoEntry
+	copies []*media.VideoEntry
+}
+
 func (ms *members) setVideos(id string, videos []*media.VideoEntry) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if p := ms.m[id]; p != nil {
 		p.videos = videos
+		p.compact = sync.OnceValue(func() peerCatalog {
+			list := peerCatalog{own: make(map[string]*media.VideoEntry)}
+			for _, e := range videos {
+				if e.Origin == "" {
+					list.own[e.FP] = e
+				} else {
+					list.copies = append(list.copies, e)
+				}
+			}
+			return list
+		})
 	}
 }
 
@@ -147,7 +166,7 @@ func (pj *Project) peers() []Peer {
 		d := devices[id]
 		out = append(out, Peer{
 			ID: id, Name: d.Name, Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online,
-			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, NoAuto: m.noAuto, Videos: m.videos,
+			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, NoAuto: m.noAuto, Videos: m.videos, compact: m.compact,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -40,6 +40,8 @@ body { display: block; height: auto; }
 .copy-row { margin-top: 12px; gap: 8px; }
 #prompt { min-width: 0; padding: 8px 12px; font-size: 14px; text-overflow: ellipsis; color: var(--text); background: var(--panel); }
 #prompt:focus { text-overflow: clip; }
+#guide .agent details { margin-top: 8px; }
+#guide #prompt-full { margin-top: 6px; user-select: text; }
 #guide #copy, #open-app { padding: 8px 14px; font-size: 14px; flex-shrink: 0; }
 #guide #copy-status { font-size: 13px; margin-top: 8px; color: #96caff; }
 #resume { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 20px; justify-content: space-between; }

@@ -23,24 +23,22 @@ import (
 
 // 项目：一个验证码就是一个项目（见 auth.go），各有自己的共享文件夹、批注、版本、备份、成员和提醒，互不相通。
 // 一台电脑可以同时在几个项目里，都在后台保持在线和同步，网页上的标签页只切换看哪个。
-// 归档的项目不分享、不同步，文件夹留着，随时能恢复；移除只是把它从本机的列表里拿掉，也不删文件夹。
+// 退出不会删除共享目录。旧配置中的离线项目要通过验证码明确重新加入。
 
 // ProjectConfig 是配置里的一个项目。
 type ProjectConfig struct {
-	ID          string `json:"id"`   // 项目标记，由验证码算出来
-	Name        string `json:"name"` // 项目名称，以共享文件夹里的项目信息为准，这里是上次见到的
-	Code        string `json:"code"` // 验证码原文，给成员自己看，好告诉新来的人
-	Key         string `json:"key"`  // 由验证码算出来的密钥，算一次要零点几秒，存下来
-	ShareDir    string `json:"shareDir"`
-	NoFileShare bool   `json:"noFileShare,omitempty"` // 不让同事下载共享文件夹里的文件（默认开放）
-	Archived    bool   `json:"archived,omitempty"`
+	ID            string `json:"id"`   // 项目标记，由验证码算出来
+	Name          string `json:"name"` // 项目名称，以共享文件夹里的项目信息为准，这里是上次见到的
+	Code          string `json:"code"` // 验证码原文，给成员自己看，好告诉新来的人
+	Key           string `json:"key"`  // 由验证码算出来的密钥，算一次要零点几秒，存下来
+	ShareDir      string `json:"shareDir"`
+	LegacyOffline bool   `json:"archived,omitempty"` // 仅用于读取 0.7.3 及更早版本留下的离线项目
 	// 自动备份，见 autobackup.go
 	AutoBackup   bool `json:"autoBackup,omitempty"`
 	AutoBackupMB int  `json:"autoBackupMB,omitempty"` // 不超过这么大的才自动备份，没设时是 autoLimitMB
-	NoAutoBackup bool `json:"noAutoBackup,omitempty"` // 不让同事自动备份我分享的文件
 }
 
-// Project 是正在用的（没归档的）一个项目。
+// Project 是正在用的一个项目。
 type Project struct {
 	app     *App
 	id      string
@@ -50,6 +48,7 @@ type Project struct {
 	inbox   *inbox     // 提醒的已读状态，见 notify.go
 	auto    *autoState // 自动备份，见 autobackup.go
 
+	shareMu  sync.Mutex // 打开、切换目录和扫描串行进行
 	mu       sync.Mutex
 	store    *store.Store
 	versions *media.Versions
@@ -76,7 +75,7 @@ func (a *App) project(id string) *Project {
 	return nil
 }
 
-// rev 是本机的项目版本号，加了、归档了、移除了项目就变，同事看到变了就重新握手。
+// rev 是本机的项目版本号，加入、退出项目就变，同事看到变了就重新握手。
 func (a *App) rev() string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -105,7 +104,7 @@ func (a *App) load(c ProjectConfig) (*Project, error) {
 func (a *App) attach(pj *Project) {
 	a.mu.Lock()
 	a.projects = append(a.projects, pj)
-	// 标签页按配置里的顺序排，恢复归档的项目时回到原来的位置
+	// 标签页按配置里的顺序排，重新加入旧项目时保留原顺序
 	order := map[string]int{}
 	for i, c := range a.cfg.Projects {
 		order[c.ID] = i
@@ -183,20 +182,32 @@ func (pj *Project) shareError() string {
 // （用户选了一个已有的文件夹并确认过）把原有的东西挪进"分享"，返回要告诉用户的整理结果。
 // info 是知道的项目信息（从同事那里来的，或者换文件夹之前的），文件夹里没有、或者更旧时写进去。
 func (pj *Project) openShare(dir string, move bool, info *store.ProjectInfo) (string, error) {
-	layout, err := store.PrepareShare(dir, move)
+	pj.shareMu.Lock()
+	defer pj.shareMu.Unlock()
+	old := pj.config().ShareDir
+	if !move && dir != old {
+		return "", errors.New("共享文件夹已变更，请重试")
+	}
+	var layout store.Layout
+	err := pj.app.checkFolder(dir, pj.id)
+	if err == nil {
+		layout, err = store.PrepareShare(dir, move)
+	}
 	var st *store.Store
 	if err == nil {
 		st, err = store.Open(dir, pj.id)
 	}
 	if err == nil && info != nil {
-		if _, e := st.SetInfo(info); e != nil {
-			log.Printf("没有采用项目信息：%v", e)
-		}
+		_, err = st.SetInfo(info)
 	}
 	if err == nil && st.Info() == nil {
 		err = pj.newInfo(st)
 	}
 	if err != nil {
+		// 新目录没有就绪时保留原来的路径、批注库和媒体列表。
+		if dir != old || pj.getStore() != nil {
+			return "", err
+		}
 		pj.mu.Lock()
 		pj.store, pj.versions, pj.backups, pj.shareErr = nil, nil, nil, shareErrorText(dir, err)
 		pj.mu.Unlock()
@@ -204,11 +215,16 @@ func (pj *Project) openShare(dir string, move bool, info *store.ProjectInfo) (st
 	}
 	vs := media.LoadVersions(filepath.Join(st.Dir(), "versions.json"))
 	bk := media.LoadBackups(filepath.Join(st.Dir(), "backups.json"))
+	if dir != old {
+		if err := pj.editConfig(func(c *ProjectConfig) { c.ShareDir = dir }); err != nil {
+			return "", err
+		}
+	}
 	pj.mu.Lock()
 	pj.store, pj.versions, pj.backups, pj.shareErr = st, vs, bk, ""
 	pj.mu.Unlock()
 	pj.noteName(st)
-	pj.rescan()
+	pj.scanShare()
 	return layout.Note(), nil
 }
 
@@ -226,7 +242,7 @@ func (pj *Project) newInfo(st *store.Store) error {
 	return err
 }
 
-// noteName 把项目信息里的名称记进配置，归档了、共享文件夹打不开时也知道叫什么。
+// noteName 把项目信息里的名称记进配置，共享文件夹打不开时也知道叫什么。
 func (pj *Project) noteName(st *store.Store) {
 	if info := st.Info(); info != nil && info.Name != pj.config().Name {
 		if err := pj.editConfig(func(c *ProjectConfig) { c.Name = info.Name }); err != nil {
@@ -235,7 +251,7 @@ func (pj *Project) noteName(st *store.Store) {
 	}
 }
 
-// editInfo 改项目名称和负责人。谁都能改，会同步给所有成员。
+// editInfo 只更改项目名，保留负责人，名称同步给所有成员。
 func (pj *Project) editInfo(name, lead string) error {
 	st := pj.getStore()
 	if st == nil {
@@ -245,27 +261,19 @@ func (pj *Project) editInfo(name, lead string) error {
 		return err
 	}
 	old := st.Info()
-	if old == nil || (old.Name == name && old.Lead == lead) {
+	if old == nil {
+		return errors.New("请等项目信息加载后重试")
+	}
+	if lead != "" && lead != old.Lead {
+		return errors.New("负责人仅供查看")
+	}
+	if old.Name == name {
 		return nil
 	}
 	me, nick := pj.app.me(), pj.app.config().Nickname
 	info := &store.ProjectInfo{
-		Project: pj.id, Name: name, Lead: lead, LeadName: old.LeadName,
+		Project: pj.id, Name: name, Lead: old.Lead, LeadName: old.LeadName,
 		Clock: old.Clock + 1, Time: time.Now().UnixMilli(), By: me.ID, ByName: nick,
-	}
-	if lead != old.Lead {
-		info.LeadName = ""
-		if lead == me.ID {
-			info.LeadName = nick
-		}
-		for _, p := range pj.people(pj.peers()) {
-			if p.ID == lead {
-				info.LeadName = p.Name
-			}
-		}
-		if info.LeadName == "" {
-			return errors.New("负责人要从成员里选")
-		}
 	}
 	if err := me.SignInfo(info); err != nil {
 		return err
@@ -314,6 +322,9 @@ func inside(parent, child string) bool {
 // 不然一个项目的人会看到另一个项目的文件。除了本机现有的项目，也认移除过的项目留下的记号。
 func (a *App) checkFolder(dir, id string) error {
 	real := realPath(dir)
+	if label := store.SystemFolder(real); label != "" {
+		return fmt.Errorf("请在%s内新建一个项目专用文件夹，避免共享其他文件", label)
+	}
 	for _, c := range a.config().Projects {
 		if c.ID == id || c.ShareDir == "" {
 			continue
@@ -330,7 +341,11 @@ func (a *App) checkFolder(dir, id string) error {
 		return &store.OtherProjectError{Name: info.Name}
 	}
 	nested := func(p string) error {
-		if x, _ := store.ReadProjectInfo(p); x != nil {
+		x, e := store.ReadProjectInfo(p)
+		if e != nil {
+			return e
+		}
+		if x != nil {
 			return fmt.Errorf("这个文件夹和项目「%s」的文件夹重叠了（%s），两个项目的文件夹要分开", x.Name, p)
 		}
 		return nil
@@ -343,18 +358,30 @@ func (a *App) checkFolder(dir, id string) error {
 			break
 		}
 	}
-	entries, _ := os.ReadDir(real)
-	for _, e := range entries {
-		if e.IsDir() {
-			if err := nested(filepath.Join(real, e.Name())); err != nil {
-				return err
+	if _, err := os.Stat(real); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return filepath.WalkDir(real, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("无法检查文件夹 %s，请选择其他位置：%w", path, err)
+		}
+		if path == real || !d.IsDir() {
+			return nil
+		}
+		if store.IsSyncDir(d.Name()) {
+			parent := filepath.Dir(path)
+			if parent == real && store.IsStoreDir(path) {
+				return filepath.SkipDir
+			}
+			if parent != real && store.IsStoreDir(path) {
+				return fmt.Errorf("里面包含另一个项目的文件夹（%s），请为本项目单独新建文件夹", parent)
 			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
-// ---- 添加、归档、恢复、移除 ----
+// ---- 添加、退出 ----
 
 // foundProject 是按验证码在局域网里找到的项目。
 type foundProject struct {
@@ -442,8 +469,24 @@ func (a *App) addProject(ctx context.Context, q newProject) (*Project, string, e
 	}
 	id := projectID(key)
 	if c, ok := a.projectConfig(id); ok {
-		if c.Archived {
-			return fail(fmt.Errorf("这个验证码是归档了的项目「%s」，请把它恢复", c.Name))
+		if c.LegacyOffline {
+			if !q.Join || filepath.Clean(q.Dir) != filepath.Clean(c.ShareDir) {
+				return fail(errors.New("请确认原项目的共享文件夹后再加入"))
+			}
+			pj, e := a.load(c)
+			if e != nil {
+				return fail(e)
+			}
+			note, e := pj.openShare(c.ShareDir, false, nil)
+			if e != nil {
+				return fail(e)
+			}
+			if e = pj.editConfig(func(pc *ProjectConfig) { pc.LegacyOffline = false }); e != nil {
+				return fail(e)
+			}
+			a.attach(pj)
+			a.dl.kick()
+			return pj, note, nil
 		}
 		return fail(fmt.Errorf("你已经在这个项目里了：「%s」", c.Name))
 	}
@@ -506,12 +549,22 @@ func (a *App) forget(id string) error {
 	err := a.editConfig(func(c *Config) {
 		c.Projects = slices.DeleteFunc(c.Projects, func(p ProjectConfig) bool { return p.ID == id })
 	})
-	os.RemoveAll(a.projectDir(id))
+	if err == nil {
+		os.RemoveAll(a.projectDir(id))
+	}
 	return err
 }
 
 // changeFolder 给项目换一个共享文件夹，原来的留着不动。
 func (pj *Project) changeFolder(dir string) (string, error) {
+	pj.app.projMu.Lock()
+	defer pj.app.projMu.Unlock()
+	if pj.app.project(pj.id) != pj {
+		return "", errors.New("项目已退出")
+	}
+	if pj.app.dl.busy(pj.id) {
+		return "", errors.New("请先完成或取消本项目的备份，再更换共享文件夹")
+	}
 	st, err := os.Stat(dir)
 	if err != nil || !st.IsDir() {
 		return "", errors.New("选的文件夹不存在")
@@ -520,63 +573,15 @@ func (pj *Project) changeFolder(dir string) (string, error) {
 	if dir == pj.config().ShareDir && pj.getStore() != nil {
 		return "", nil
 	}
-	if err := pj.app.checkFolder(dir, pj.id); err != nil {
-		return "", err
-	}
 	var info *store.ProjectInfo
 	if st := pj.getStore(); st != nil {
 		info = st.Info()
 	}
-	if err := pj.editConfig(func(c *ProjectConfig) { c.ShareDir = dir }); err != nil {
-		return "", err
-	}
 	note, err := pj.openShare(dir, true, info)
 	if err != nil {
-		return "", errors.New(pj.shareError())
+		return "", errors.New(shareErrorText(dir, err))
 	}
 	return note, nil
-}
-
-// archiveProject 归档：不分享、不同步，正在下载的停下。文件夹和批注都留着。
-func (a *App) archiveProject(id string) error {
-	a.projMu.Lock()
-	defer a.projMu.Unlock()
-	pj := a.project(id)
-	if pj == nil {
-		return errors.New("没有这个项目")
-	}
-	pj.members.save()
-	if err := pj.editConfig(func(c *ProjectConfig) { c.Archived = true }); err != nil {
-		return err
-	}
-	a.detach(id)
-	a.dl.pauseProject(id)
-	log.Printf("归档了项目「%s」", pj.config().Name)
-	return nil
-}
-
-// restoreProject 恢复归档的项目。共享文件夹打不开时照样恢复，界面上会提示原因。
-func (a *App) restoreProject(id string) error {
-	a.projMu.Lock()
-	defer a.projMu.Unlock()
-	c, ok := a.projectConfig(id)
-	if !ok || !c.Archived {
-		return errors.New("没有这个归档的项目")
-	}
-	pj, err := a.load(c)
-	if err != nil {
-		return err
-	}
-	if err := pj.editConfig(func(c *ProjectConfig) { c.Archived = false }); err != nil {
-		return err
-	}
-	if _, err := pj.openShare(c.ShareDir, false, nil); err != nil {
-		log.Printf("打开共享文件夹失败：%v", err)
-	}
-	a.attach(pj)
-	a.dl.kick()
-	log.Printf("恢复了项目「%s」", c.Name)
-	return nil
 }
 
 // removeProject 把项目从本机拿掉。共享文件夹（包括批注）留在硬盘上，用同一个码、同一个文件夹能加回来。
@@ -587,11 +592,11 @@ func (a *App) removeProject(id string) error {
 	if !ok {
 		return errors.New("没有这个项目")
 	}
-	a.detach(id)
-	a.dl.drop(func(j *dlJob) bool { return j.Project == id })
 	if err := a.forget(id); err != nil {
 		return err
 	}
+	a.detach(id)
+	a.dl.drop(func(j *dlJob) bool { return j.Project == id })
 	log.Printf("移除了项目「%s」，文件夹 %s 没有动", c.Name, c.ShareDir)
 	return nil
 }
@@ -599,7 +604,7 @@ func (a *App) removeProject(id string) error {
 // ---- 局域网接口 ----
 
 func (pj *Project) peerProject(w http.ResponseWriter, r *http.Request) {
-	v := projectView{Name: pj.config().Name, Files: pj.fileShareOn(), NoAuto: pj.config().NoAutoBackup}
+	v := projectView{Name: pj.config().Name, Files: pj.fileShareOn()}
 	if st := pj.getStore(); st != nil {
 		v.Info = st.Info()
 	}
@@ -622,7 +627,10 @@ func (a *App) apiFindProject(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{"id": projectID(key), "paused": a.paused()}
 	if c, ok := a.projectConfig(projectID(key)); ok {
-		resp["have"], resp["name"], resp["archived"] = true, c.Name, c.Archived
+		resp["have"], resp["name"] = !c.LegacyOffline, c.Name
+		if c.LegacyOffline {
+			resp["previousDir"] = c.ShareDir
+		}
 	} else {
 		found := a.findProject(r.Context(), key)
 		resp["name"], resp["members"] = found.Name, found.Members
@@ -648,46 +656,35 @@ func (a *App) apiAddProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"id": pj.id, "note": note})
 }
 
-// apiProjectAction：归档、恢复、移除。
-func (a *App) apiProjectAction(w http.ResponseWriter, r *http.Request) {
-	do := map[string]func(string) error{"archive": a.archiveProject, "restore": a.restoreProject, "remove": a.removeProject}[r.PathValue("action")]
-	if do == nil {
-		http.NotFound(w, r)
-		return
-	}
-	reply(w, do(r.PathValue("id")))
-}
+// linkRef 只用于文件链接定位，保留链接跨项目改名有效的能力。
+func (pj *Project) linkRef() string { return mac(pj.key, "file-link")[:24] }
 
-// apiFindVideo 找一个文件在哪个项目里，打开分享链接时用。原主人名下有的优先，其次看项目名称对得上的。
+// apiFindVideo 新链接按固定标记定位。旧链接限定名称，遇到重名不可静默选一个。
 func (a *App) apiFindVideo(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	fp, owner, name := q.Get("v"), q.Get("o"), q.Get("n")
-	best, score := "", 0
+	fp, owner, name, ref := q.Get("v"), q.Get("o"), q.Get("n"), q.Get("p")
+	var match string
 	for _, pj := range a.active() {
+		if ref != "" && ref != pj.linkRef() || ref == "" && name != "" && name != pj.config().Name {
+			continue
+		}
 		mine, peers := pj.videoView()
-		s := 0
-		check := func(id string, list []*media.VideoEntry) {
-			for _, v := range list {
-				if v.FP == fp {
-					s = max(s, map[bool]int{true: 3, false: 1}[id == owner])
-				}
-			}
+		has := func(id string, list []*media.VideoEntry) bool {
+			return (owner == "" || owner == id) && slices.ContainsFunc(list, func(v *media.VideoEntry) bool { return v.FP == fp })
 		}
-		check(a.me().ID, mine)
-		for _, p := range peers {
-			check(p.ID, p.Videos)
+		if !has(a.me().ID, mine) && !slices.ContainsFunc(peers, func(p Peer) bool { return has(p.ID, p.Videos) }) {
+			continue
 		}
-		if s > 0 && pj.config().Name == name {
-			s++
+		if match != "" {
+			writeJSON(w, map[string]any{"project": "", "ambiguous": true})
+			return
 		}
-		if s > score {
-			best, score = pj.id, s
-		}
+		match = pj.id
 	}
-	writeJSON(w, map[string]string{"project": best})
+	writeJSON(w, map[string]string{"project": match})
 }
 
-// apiEditInfo 改项目名称、负责人（会同步给所有成员）。
+// apiEditInfo 改项目名称（会同步给所有成员）。
 func (pj *Project) apiEditInfo(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Name, Lead string }
 	if err := readJSON(r, &body); err != nil {
@@ -709,14 +706,4 @@ func (pj *Project) apiChangeFolder(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"note": note})
-}
-
-// apiFileShare 开关"允许同事下载这个项目的共享文件夹里的所有文件"。
-func (pj *Project) apiFileShare(w http.ResponseWriter, r *http.Request) {
-	var body struct{ On bool }
-	if err := readJSON(r, &body); err != nil {
-		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
-		return
-	}
-	reply(w, pj.editConfig(func(c *ProjectConfig) { c.NoFileShare = !body.On }))
 }

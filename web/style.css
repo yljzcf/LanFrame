@@ -18,7 +18,7 @@ body {
   font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   display: flex; flex-direction: column;
 }
-/* 按钮一律是"图标 + 两个字"，完整意思写在 title 里 */
+/* 常用操作用图标配简短文字，完整意思写在 title 里 */
 button, .btn {
   background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 5px 12px; font: inherit; cursor: pointer;
@@ -66,10 +66,10 @@ input[type=text], textarea {
 }
 .tab:hover { color: var(--text); background: var(--panel-2); }
 .tab.active { color: var(--text); border-bottom-color: var(--accent); background: var(--panel-2); }
-.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tab-name:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-warn { color: var(--warn); font-weight: 700; }
-/* 标签页上的三个点和关闭：小图标，平时淡一点 */
+/* 项目菜单：小图标，平时淡一点 */
 .tab-acts { display: flex; margin-left: 2px; }
 #topbar .tab-acts button { padding: 3px; border: 0; background: none; color: var(--muted); border-radius: 4px; }
 #topbar .tab-acts button:hover, #topbar .tab-acts button.open { color: var(--text); background: rgba(255,255,255,.12); }
@@ -78,13 +78,13 @@ input[type=text], textarea {
   position: fixed; z-index: 60; min-width: 120px; padding: 4px; background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4);
 }
-#tab-menu button { width: 100%; border: 0; background: none; padding: 6px 10px; }
+#tab-menu button { display: flex; justify-content: flex-start; width: 100%; border: 0; background: none; padding: 6px 10px; }
 #tab-menu button:hover, #tab-menu button:focus-visible { background: rgba(255,255,255,.1); }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #sidebar { width: clamp(170px, 20vw, 260px); flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
 #video-list { flex: 1; overflow-y: auto; min-height: 0; }
-/* 侧栏顶部常驻的"提醒""下载"，视频列表滚动时不动 */
+/* 侧栏顶部常驻的"提醒""备份"，视频列表滚动时不动 */
 #side-top { flex: none; display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 #side-top button { flex: 1; justify-content: center; padding: 4px 8px; }
 #comments { width: clamp(240px, 28vw, 380px); flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
@@ -104,6 +104,14 @@ input[type=text], textarea {
   display: flex; align-items: center; gap: 6px; padding: 10px 12px 4px;
   font-size: 12px; color: var(--muted);
 }
+button.member-toggle { width: 100%; min-width: 0; background: transparent; border: 0; border-radius: 0;
+  padding: 9px 12px; font-weight: 550; justify-content: flex-start; text-align: left; }
+button.member-toggle:hover { color: var(--text); background: var(--panel-2); }
+.member-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.group-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-total { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 400; }
+.fold-arrow { width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin-right: 3px; flex: none; }
+[aria-expanded="true"] > .fold-arrow { transform: translateY(-2px) rotate(45deg); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; flex: none; }
 .dot.on { background: var(--ok); }
 .video-item { padding: 7px 12px 7px 26px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
@@ -185,7 +193,16 @@ a { color: var(--accent); }
 .field-row { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 4px; }
 .inline-field { display: flex; align-items: center; gap: 8px; color: var(--muted); white-space: nowrap; }
 .inline-field input[type=text], .inline-field select { width: 150px; }
-.su-dir { word-break: break-all; }
+.su-dir { word-break: break-all; flex: 1; min-width: 110px; }
+#project-name { width: 100%; margin-top: 6px; }
+.project-summary { display: grid; grid-template-columns: 1.2fr 1fr 1fr; align-items: center; gap: 14px;
+  padding: 10px 12px; margin: 0 0 14px; background: var(--panel-2); border-radius: 7px; }
+.project-summary > span { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
+.project-summary .muted { flex: none; font-size: 12px; }
+.project-summary b { white-space: nowrap; overflow-x: auto; scrollbar-width: thin; font-weight: 550; user-select: text; }
+@media (max-width: 640px) {
+  .project-summary > span { display: grid; gap: 2px; }
+}
 #su-folder { margin-bottom: 10px; }
 .toggle-row { display: flex; flex-wrap: wrap; column-gap: 24px; }
 .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
@@ -338,9 +355,8 @@ a { color: var(--accent); }
 .picker .dir:hover { background: var(--panel-2); }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; align-items: center; }
 
-/* 从同事电脑拿文件：文件窗口和下载列表 */
+/* 从同事电脑拿文件：文件窗口和备份列表 */
 .modal-box.wide { width: min(760px, calc(100vw - 32px)); }
-.files-btn { margin-left: auto; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; font-size: 13px; }
 .crumb { color: var(--accent); cursor: pointer; }
 .crumb:last-child { color: var(--text); cursor: default; }

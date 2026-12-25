@@ -204,7 +204,7 @@ func (a *App) hello(ctx context.Context, id, addr string, keys [][]byte) (map[st
 
 // link 是和一台电脑握手的结果。
 type link struct {
-	rev, mine string            // 握手时对方和自己的项目版本号，变了（加了、归档了项目）就重新握手
+	rev, mine string            // 握手时对方和自己的项目版本号，变了（加入、退出项目）就重新握手
 	tokens    map[string]string // 共同的项目 -> 通行证
 }
 
@@ -285,7 +285,7 @@ func readBody(resp *http.Response, what string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
 }
 
-// forPeer 是给同事的项目接口：按通行证找到是哪个项目，没有通行证、失效了、项目归档了的一律 401。
+// forPeer 是给同事的项目接口：按通行证找到是哪个项目，没有通行证、失效了、项目已退出的一律 401。
 func (a *App) forPeer(h func(*Project, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		pj := a.project(a.sessions.project(r.Header.Get(tokenHeader)))

@@ -26,7 +26,14 @@ jobs:
         with:
           go-version-file: go.mod
       - name: 检查和测试
-        run: go vet ./... && go test ./...
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$(plutil -extract CFBundleShortVersionString raw packaging/Info.plist)" = "$version"
+          test "$(plutil -extract CFBundleVersion raw packaging/Info.plist)" = "$version"
+          grep -Fx "## $version 更新" packaging/release-notes.md
+          node --test tests/web.test.cjs
+          go vet ./...
+          go test ./...
       - name: 导入 Mac 签名证书
         env:
           MAC_SIGN_P12: ${{ secrets.MAC_SIGN_P12 }}
@@ -67,7 +74,7 @@ jobs:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: >
           go run ./tools/signupdate -version "${GITHUB_REF_NAME#v}" -o dist/update.json
-          dist/lan-video-review-windows.exe dist/lan-video-review-mac.zip
+          "dist/lan-video-review-${GITHUB_REF_NAME#v}-windows.exe" "dist/lan-video-review-${GITHUB_REF_NAME#v}-mac.zip"
       - name: 发布
         env:
           GH_TOKEN: ${{ github.token }}
@@ -75,8 +82,8 @@ jobs:
         # 程序检查更新时找的是 update.json（internal/update/fetch.go）
         run: >
           gh release create "$GITHUB_REF_NAME"
-          dist/lan-video-review-windows.exe
-          dist/lan-video-review-mac.zip
+          "dist/lan-video-review-${GITHUB_REF_NAME#v}-windows.exe"
+          "dist/lan-video-review-${GITHUB_REF_NAME#v}-mac.zip"
           dist/update.json
           --title "$GITHUB_REF_NAME"
           --notes-file packaging/release-notes.md

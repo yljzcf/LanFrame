@@ -251,7 +251,7 @@ type peerInfo struct {
 	Port    int    `json:"port"`
 	Version string `json:"version,omitempty"`
 	Update  string `json:"update,omitempty"` // 缓存里安装包都下载好、可以给别人的版本，见 update.go
-	Rev     string `json:"rev,omitempty"`    // 项目版本号，变了说明加了或者归档了项目，要重新握手
+	Rev     string `json:"rev,omitempty"`    // 项目版本号，变了说明加入或退出了项目，要重新握手
 }
 
 func (a *App) fetchInfo(ctx context.Context, addr string) (*peerInfo, error) {

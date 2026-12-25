@@ -1,0 +1,169 @@
+'use strict';
+
+// ---------- 系统权限 ----------
+// 询问框由系统一个个弹，程序只能触发、看结果、打开对应的设置，见 perms.go
+
+const PERMS = {
+  folder: { name: '共享文件夹', why: '读取放在桌面等位置的共享文件夹', path: '隐私与安全性 → 文件与文件夹 → 局域网审片', off: '打不开共享文件夹' },
+  firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你的视频', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
+  network: { name: '本地网络', why: '找到同事，拿他们的视频和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的视频和新批注' },
+};
+const permPath = (id) => (S.os === 'windows' ? '控制面板 → Windows 防火墙 → 允许应用通过防火墙，专用和公用两项都勾上' : `系统设置 → ${PERMS[id].path}`);
+let permsAsked = false; // 引导页上点过"允许"了
+
+function renderPermBar() {
+  const off = S.paused ? [] : S.perms.items.filter((p) => p.state === 'denied');
+  $('#perm-bar').hidden = !off.length;
+  const text = off.length ? `“${off.map((p) => PERMS[p.id].name).join('”“')}”权限没开：${off.map((p) => PERMS[p.id].off).join('；')}。` : '';
+  if ($('#perm-text').textContent !== text) $('#perm-text').textContent = text;
+  if (modalKind === 'perms') pollPerms();
+}
+$('#btn-perms').onclick = () => openPerms();
+
+// openPerms 是权限的引导页：第一次打开时先出现，之后有没开的权限时从顶部的提示打开
+function openPerms() {
+  permsAsked = !S.perms.need || S.perms.asking;
+  openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用局域网审片'}</h2>
+    <p class="muted" id="pm-lead"></p>
+    <div id="pm-list"></div>
+    <div class="modal-actions"><span class="error" id="pm-err"></span><span id="pm-actions" class="row"></span></div>`);
+  $('#modal-box').onclick = async (e) => {
+    const act = e.target.closest('[data-pm]')?.dataset;
+    if (!act) return;
+    $('#pm-err').textContent = '';
+    try {
+      if (act.pm === 'next') {
+        closeModal();
+        await refresh();
+        return;
+      }
+      if (act.pm === 'ask') permsAsked = true;
+      S.perms = await post(`/api/perms/${act.pm}`, { id: act.id });
+      renderPerms();
+    } catch (err) {
+      $('#pm-err').textContent = err.message;
+    }
+  };
+  pollPerms();
+}
+
+// pollPerms：引导页开着时，每次轮询都让程序重新看一遍，用户在系统设置里一打开，这里就变
+function pollPerms() {
+  renderPerms();
+  if (permsAsked) post('/api/perms/check').catch(() => {});
+}
+
+function renderPerms() {
+  if (!$('#pm-list')) return;
+  const { need, asking, items } = S.perms;
+  const waiting = permsAsked && (need || asking); // 系统的询问还没走完
+  const left = items.filter((p) => p.state !== 'ok');
+  const denied = items.some((p) => p.state === 'denied');
+  const put = (sel, html) => { const el = $(sel); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
+  put('#pm-lead', !permsAsked ? `程序要用下面 ${items.length} 项权限。点“允许”后，系统会依次询问，每一个都点“允许”就行。`
+    : waiting ? '系统正在询问，请在弹出来的窗口里点“允许”。没看到的话，可能被浏览器挡住了。'
+      : denied ? '还有没开的。系统弹出了询问的，点“允许”；没弹出的，点“设置”，把“局域网审片”打开。开了以后这里会自动变。'
+        : left.length ? '没有发现被关掉的权限。' : '需要的权限都开了。');
+  put('#pm-list', items.map((p) => {
+    const ask = !permsAsked || (waiting && p.state !== 'ok');
+    const [cls, icon, word] = ask ? ['', 'clock', permsAsked ? '等待允许' : '还没问']
+      : { ok: ['ok', 'check', '已允许'], denied: ['denied', 'x', '没开'], unknown: ['', 'help', '没法确认'] }[p.state];
+    let tip = '';
+    if (!ask && p.state === 'unknown' && p.id === 'network') tip = '这台电脑现在没连局域网，连上以后再看。';
+    else if (!ask && p.state !== 'ok') tip = `${p.state === 'unknown' ? `用手机连同一个 WiFi，打开 ${myAddrs()}，能打开就是通的。` : ''}位置：${esc(permPath(p.id))}`;
+    return `<div class="perm"><div class="p-what"><b>${PERMS[p.id].name}</b> <span class="muted">${PERMS[p.id].why}</span>${tip ? `<div class="hint">${tip}</div>` : ''}</div>
+      <span class="p-state ${cls}">${ico(icon)}${word}</span>${tip ? btn('settings', '设置', `data-pm="open" data-id="${p.id}" title="打开系统设置"`) : ''}</div>`;
+  }).join(''));
+  put('#pm-actions', !permsAsked ? btn('check', '允许', 'class="primary" data-pm="ask" title="让系统依次询问这几项权限"')
+    : waiting ? btn('spinner', '等待', 'disabled')
+      : S.me.name ? btn('x', '关闭', 'data-pm="next"') : btn('start', '继续', 'class="primary" data-pm="next" title="填用户名，加入项目"'));
+}
+
+// openSetup 是"设置"：上面是正在看的项目，下面是这台电脑的。
+// 表单改动点“保存”才提交。打开目录和检查更新是独立操作。
+function openSetup(folder) {
+  const pj = S.project;
+  const info = pj.info || {};
+  const ab = pj.autoBackup;
+  const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
+  const lead = info.lead ? personName(info.lead, info.leadName) : '暂无';
+  const field = (label, value) => `<span><span class="muted">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
+  openModal('setup', `
+    <h2>设置</h2>
+    <div class="project-summary">${field('项目名', pj.name)}${field('负责人', lead)}${field('验证码', pj.code)}</div>
+    <div class="info-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(pj.shareDir)}</span>
+      ${btn('folder', '打开分享目录', 'class="mini" id="su-open" title="打开本项目的“分享”子文件夹"')}
+      ${btn('swap', '更换', 'class="mini" id="su-change" title="更换共享文件夹，原文件夹保留"')}</div>
+    <p class="hint">同项目成员可浏览和备份共享目录里的文件。请勿放入私人文件。</p>
+    <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
+    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动拿一份存到你的“备份”里：对方不在线时也能看，播放更流畅。只备份最新的版本">自动备份同事分享的文件</label>，每个不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
+      <div class="hint" id="su-auto-hint"></div></span></div>
+    <div class="section">
+      <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
+      <div class="field-row"><label class="inline-field">用户名<input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label></div>
+      <div class="toggle-row">
+        <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
+        <label class="toggle" title="开机启动时不打开浏览器，只在托盘里待命"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
+        <label class="toggle" title="关掉后所有项目都不分享、不同步，同事那边显示你离线"><input type="checkbox" data-toggle="running" ${S.paused ? '' : 'checked'}>启动服务</label>
+      </div>
+      <div class="info-row"><span class="kv"><span class="muted">设备码</span><b>${esc(S.me.code)}</b></span>
+        <span class="kv"><span class="muted">本机 IP</span><span>${ips}</span></span></div>
+      <div class="info-row"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
+    </div>
+    <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`);
+  const err = $('#su-err');
+  let picker = null;
+  const change = () => {
+    $('#su-folder').hidden = false;
+    $('#su-change').hidden = true;
+    picker = mountPicker('su-picker', pj.shareDir, err);
+  };
+  $('#su-change').onclick = change;
+  if (folder) change();
+  $('#su-open').onclick = () => post(inP('/open-share', pj.id)).catch((e) => { err.textContent = e.message; });
+  $('#su-cancel').onclick = closeModal;
+  $('#su-update').addEventListener('click', updateAction);
+  renderUpdateSettings();
+  renderAutoHint();
+  const auto = $('#su-auto');
+  const limit = $('#su-limit');
+  const silent = $('[data-toggle=silentStart]');
+  const startup = $('[data-toggle=autostart]');
+  startup.onchange = () => { silent.disabled = !startup.checked; };
+  auto.onchange = limit.oninput = renderAutoHint;
+  const controls = [...document.querySelectorAll('#modal-box [data-toggle]')].filter((box) => box !== auto);
+  const save = $('#su-ok');
+  save.onclick = async () => {
+    const nickname = $('#su-name').value.trim();
+    const limitMB = Number(limit.value.trim());
+    const move = picker?.path && picker.path !== pj.shareDir;
+    if (!nickname) { err.textContent = '请输入用户名'; return; }
+    if (!Number.isInteger(limitMB) || limitMB < 1 || limitMB > 1048576) { err.textContent = '请填写 1 至 1048576 之间的整数，单位为 MB'; return; }
+    if (move && !checkFolder(picker)) return;
+    const changes = controls.filter((box) => box.checked !== box.defaultChecked)
+      .map((box) => ({ name: box.dataset.toggle, on: box.checked }));
+    save.disabled = true;
+    let applied = false;
+    try {
+      const r = move ? await post(inP('/folder', pj.id), { dir: picker.path }) : {};
+      applied = !!move;
+      if (nickname !== S.me.name) { await post('/api/setup', { nickname }); applied = true; }
+      if (auto.checked !== ab.on || limitMB !== ab.limitMB) {
+        const body = { limitMB };
+        if (auto.checked !== ab.on) body.on = auto.checked;
+        await post(inP('/autobackup', pj.id), body);
+        applied = true;
+      }
+      for (const change of changes) { await post('/api/toggle', change); applied = true; }
+      if (save.isConnected) closeModal();
+      lastListKey = '';
+      await refresh();
+      if (r.note) alert(r.note);
+    } catch (e) {
+      save.disabled = false;
+      if (applied) await refresh();
+      const hint = (applied ? '已保存部分更改。' : '') + e.message;
+      if (save.isConnected) err.textContent = hint; else toast(hint);
+    }
+  };
+}

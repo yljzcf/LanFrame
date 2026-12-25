@@ -44,6 +44,8 @@ func (a *App) routes() http.Handler {
 	// 共享文件夹里的文件，给同事浏览和下载（只读），见 files.go
 	peer.HandleFunc("GET /peer/files", a.forPeer((*Project).peerFiles))
 	peer.HandleFunc("GET /peer/file", a.forPeer((*Project).peerFile))
+	peer.HandleFunc("GET /peer/check/file", a.forPeer((*Project).peerFile))
+	peer.HandleFunc("GET /peer/check/video/{fp}", a.forPeer((*Project).peerVideo))
 	// 新版本的安装包本来就是公开的，靠签名防伪，不需要验证码
 	peer.HandleFunc("GET /peer/update", a.peerUpdate)
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
@@ -67,14 +69,14 @@ func (a *App) routes() http.Handler {
 	// 项目，见 project.go
 	api.HandleFunc("POST /api/projects/find", a.apiFindProject)
 	api.HandleFunc("POST /api/projects", a.apiAddProject)
-	api.HandleFunc("POST /api/projects/{id}/{action}", a.apiProjectAction)
+	api.HandleFunc("POST /api/projects/{id}/remove", func(w http.ResponseWriter, r *http.Request) { reply(w, a.removeProject(r.PathValue("id"))) })
 	api.HandleFunc("GET /api/find", a.apiFindVideo)
 	// 一个项目里的接口，都是 /api/p/项目标记/…
 	inProject := func(method, path string, h func(*Project, http.ResponseWriter, *http.Request)) {
 		api.HandleFunc(method+" /api/p/{pid}"+path, func(w http.ResponseWriter, r *http.Request) {
 			pj := a.project(r.PathValue("pid"))
 			if pj == nil {
-				httpErr(w, errors.New("这个项目已经归档或者退出了"), http.StatusNotFound)
+				httpErr(w, errors.New("这个项目已经退出了"), http.StatusNotFound)
 				return
 			}
 			h(pj, w, r)
@@ -82,7 +84,6 @@ func (a *App) routes() http.Handler {
 	}
 	inProject("POST", "/info", (*Project).apiEditInfo)
 	inProject("POST", "/folder", (*Project).apiChangeFolder)
-	inProject("POST", "/fileshare", (*Project).apiFileShare)
 	inProject("POST", "/autobackup", (*Project).apiAutoBackup)
 	inProject("POST", "/people/remove", (*Project).apiRemovePerson)
 	inProject("POST", "/rescan", (*Project).apiRescan)
@@ -209,6 +210,10 @@ func (pj *Project) peerVideos(w http.ResponseWriter, r *http.Request) {
 }
 
 func (pj *Project) peerVideo(w http.ResponseWriter, r *http.Request) {
+	if !pj.fileShareOn() {
+		http.NotFound(w, r)
+		return
+	}
 	v := pj.videos.Get(r.PathValue("fp"))
 	if v == nil {
 		http.NotFound(w, r)
@@ -224,6 +229,9 @@ func serveVideoFile(w http.ResponseWriter, r *http.Request, v *media.VideoInfo) 
 		return
 	}
 	defer f.Close()
+	if serveChecksum(w, r, f) {
+		return
+	}
 	// 类型按扩展名给，不让浏览器自己猜：共享文件夹里的东西不能被当成网页打开
 	w.Header().Set("Content-Type", media.ContentType(v.Name))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -395,13 +403,13 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		a.upd.pageVisible()
 	}
 	type brief struct {
-		ID       string `json:"id"`
-		Name     string `json:"name"`
-		ShareDir string `json:"shareDir"`
-		Archived bool   `json:"archived,omitempty"`
-		Unread   int    `json:"unread"`
-		Newest   string `json:"newest,omitempty"` // 最新一条提醒，变了说明有新的
-		Error    bool   `json:"error,omitempty"`  // 共享文件夹打不开
+		ID           string `json:"id"`
+		Name         string `json:"name"`
+		ShareDir     string `json:"shareDir"`
+		InboxVersion int64  `json:"inboxVersion"`
+		Unread       int    `json:"unread"`
+		Newest       string `json:"newest,omitempty"` // 最新一条提醒，变了说明有新的
+		Error        bool   `json:"error,omitempty"`  // 共享文件夹打不开
 	}
 	projects := []brief{}
 	var cur *Project
@@ -409,19 +417,18 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		pc := pj.config()
 		b := brief{ID: pj.id, Name: pc.Name, ShareDir: pc.ShareDir, Error: pj.shareError() != ""}
 		b.Unread, b.Newest = pj.inboxSummary()
+		if st := pj.getStore(); st != nil {
+			b.InboxVersion = st.Version()
+		}
 		projects = append(projects, b)
 		if cur == nil || pj.id == r.URL.Query().Get("p") {
 			cur = pj
 		}
 	}
-	for _, pc := range c.Projects {
-		if pc.Archived {
-			projects = append(projects, brief{ID: pc.ID, Name: pc.Name, ShareDir: pc.ShareDir, Archived: true})
-		}
-	}
 	resp := map[string]any{
-		"me":     map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
-		"paused": c.Paused,
+		"me":      map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
+		"paused":  c.Paused,
+		"formats": media.Formats(),
 		"toggles": map[string]bool{
 			"autostart":          platform.AutostartEnabled(),
 			"autostartSupported": platform.AutostartSupported(),
@@ -451,7 +458,7 @@ func (pj *Project) state() map[string]any {
 		"code":       c.Code,
 		"shareDir":   c.ShareDir,
 		"shareError": pj.shareError(),
-		"fileShare":  !c.NoFileShare,
+		"linkRef":    pj.linkRef(),
 		"autoBackup": pj.autoView(),
 		"mine":       mine,
 		"peers":      peers,
@@ -520,7 +527,7 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	// movable：选它做共享文件夹时，有多少项会挪进"分享"，网页上先让用户确认
-	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": store.MovableCount(p)})
+	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": store.MovableCount(p), "system": store.SystemFolder(realPath(p))})
 }
 
 func (a *App) apiAddPeer(w http.ResponseWriter, r *http.Request) {

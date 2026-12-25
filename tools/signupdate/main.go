@@ -6,7 +6,7 @@
 //
 // 发布时签名（私钥从环境变量 UPDATE_SIGNING_KEY 读，安装包按扩展名对应系统：.exe 是 Windows，.zip 是 Mac）：
 //
-//	go run ./tools/signupdate -version 0.3.0 -o dist/update.json dist/lan-video-review-windows.exe dist/lan-video-review-mac.zip
+//	go run ./tools/signupdate -version 0.3.0 -o dist/update.json dist/lan-video-review-0.3.0-windows.exe dist/lan-video-review-0.3.0-mac.zip
 //
 // 签完会用程序内置的公钥验一遍，私钥和公钥对不上时报错，免得发布出去的版本谁都更新不了。
 package main

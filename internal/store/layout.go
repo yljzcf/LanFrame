@@ -58,6 +58,27 @@ func isDir(path string) bool {
 	return err == nil && st.IsDir()
 }
 
+// IsStoreDir 区分程序的同步目录与用户自己的同名文件夹。
+func IsStoreDir(dir string) bool {
+	st, err := os.Stat(dir)
+	if err != nil {
+		return !os.IsNotExist(err)
+	}
+	if !st.IsDir() {
+		return false
+	}
+	if isOurSyncDir(dir) {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(dir, projectFileName))
+	return err == nil || !os.IsNotExist(err)
+}
+
+// NestedProject 在扫描和浏览期间也检查后来移入的项目。
+func NestedProject(dir string) bool {
+	return IsStoreDir(filepath.Join(dir, SyncDirName)) || IsStoreDir(filepath.Join(dir, LegacySyncDirName))
+}
+
 // movable 判断共享文件夹根目录下的这一项要不要挪进"分享"。
 // 用户原来就有的"分享"文件夹直接当成程序的；旧结构（0.3.x）里还没有程序的"备份"，
 // 叫"备份"的是用户自己的文件夹，挪进"分享"，不和拿来的东西混在一起。
@@ -152,16 +173,16 @@ func PrepareShare(shareDir string, move bool) (Layout, error) {
 	if isDir(legacy) {
 		res.Migrated, move = true, true
 	}
+	for _, name := range []string{OutDirName, BackupDirName} {
+		if st, e := os.Lstat(filepath.Join(shareDir, name)); e == nil && !st.IsDir() && !(name == BackupDirName && res.Migrated) {
+			return res, fmt.Errorf("“%s”已被同名文件占用，请改名后重试", name)
+		}
+	}
 	out := filepath.Join(shareDir, OutDirName)
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return res, err
 	}
-	// 程序的"备份"等挪完再建：旧结构里用户自己的"备份"文件夹要先挪走
-	defer func() {
-		if err := os.MkdirAll(filepath.Join(shareDir, BackupDirName), 0o755); err != nil {
-			log.Printf("建\"%s\"文件夹失败：%v", BackupDirName, err)
-		}
-	}()
+	// 迁移旧结构时，用户原有的同名文件夹需要先挪走。
 	if move {
 		if res.Skipped = SystemFolder(shareDir); res.Skipped == "" {
 			entries, err := os.ReadDir(shareDir)
@@ -184,6 +205,9 @@ func PrepareShare(shareDir string, move bool) (Layout, error) {
 				log.Printf("把共享文件夹里原有的 %d 项挪进了\"%s\"", res.Moved, OutDirName)
 			}
 		}
+	}
+	if err := os.MkdirAll(filepath.Join(shareDir, BackupDirName), 0755); err != nil {
+		return res, err
 	}
 	if res.Migrated && len(res.Failed) == 0 {
 		target := filepath.Join(shareDir, SyncDirName)

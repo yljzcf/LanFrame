@@ -21,8 +21,7 @@ import (
 //   - 只备份原主人在线时直接从他那里看到的、每个视频最新的版本；
 //   - 一次只下一个，用户自己点的下载在前（见 scheduleDownloads）；
 //   - 磁盘剩余不到 20GB 时先停下；
-//   - 分享的人关了"允许同事自动备份"（或者不让下载文件）的，不自动备份。文件被别人备份以后收不回来，
-//     自动备份会让这件事变得很普遍，所以给分享的人一个开关。点"备份"不受影响；
+//   - 新版始终允许同项目成员备份，和旧版本通信时仍尊重对方返回的 files 和 noAuto；
 //   - 用户取消过的、自己删掉的，不再自动下。
 
 const (
@@ -193,7 +192,7 @@ func (pj *Project) autoBackup() {
 }
 
 // setAutoBackup 改自动备份的设置，nil 的不改。
-func (pj *Project) setAutoBackup(on *bool, limitMB *int, allow *bool) error {
+func (pj *Project) setAutoBackup(on *bool, limitMB *int) error {
 	if limitMB != nil && (*limitMB < 1 || *limitMB > autoLimitMax) {
 		return errors.New("大小要在 1 MB 以上")
 	}
@@ -203,9 +202,6 @@ func (pj *Project) setAutoBackup(on *bool, limitMB *int, allow *bool) error {
 		}
 		if limitMB != nil {
 			c.AutoBackupMB = *limitMB
-		}
-		if allow != nil {
-			c.NoAutoBackup = !*allow
 		}
 	}); err != nil {
 		return err
@@ -225,8 +221,7 @@ func (pj *Project) setAutoBackup(on *bool, limitMB *int, allow *bool) error {
 type autoView struct {
 	On      bool   `json:"on"`
 	LimitMB int    `json:"limitMB"`
-	Allow   bool   `json:"allow"` // 允许同事自动备份我分享的
-	Todo    int    `json:"todo"`  // 还没备份、大小合适的
+	Todo    int    `json:"todo"` // 还没备份、大小合适的
 	Bytes   int64  `json:"bytes"`
 	Free    uint64 `json:"free"`
 	Low     bool   `json:"low,omitempty"` // 磁盘快满了，停着
@@ -234,7 +229,7 @@ type autoView struct {
 
 func (pj *Project) autoView() autoView {
 	c := pj.config()
-	v := autoView{On: c.AutoBackup, LimitMB: int(c.autoLimit() >> 20), Allow: !c.NoAutoBackup}
+	v := autoView{On: c.AutoBackup, LimitMB: int(c.autoLimit() >> 20)}
 	for _, it := range pj.autoTodo(pj.peers()) {
 		v.Todo++
 		v.Bytes += it.entry.Size
@@ -249,13 +244,12 @@ func (pj *Project) apiAutoBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		On      *bool
 		LimitMB *int
-		Allow   *bool
 	}
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	reply(w, pj.setAutoBackup(body.On, body.LimitMB, body.Allow))
+	reply(w, pj.setAutoBackup(body.On, body.LimitMB))
 }
 
 func (a *App) autoPath(id string) string { return filepath.Join(a.projectDir(id), "autobackup.json") }

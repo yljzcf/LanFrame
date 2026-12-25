@@ -128,28 +128,17 @@ func TestAutoBackupRespectsOwner(t *testing.T) {
 		t.Errorf("没开自动备份，不应该下：%s", got)
 	}
 
-	localPost(t, a, "/autobackup", `{"allow":false}`)
-	if got := runAuto(t, a, b); got != "" {
-		t.Errorf("A 不允许自动备份：%s", got)
-	}
-	localPost(t, a, "/autobackup", `{"allow":true}`)
-	localPost(t, a, "/fileshare", `{"on":false}`)
-	if got := runAuto(t, a, b); got != "" {
-		t.Errorf("A 不让下载文件，也不应该自动备份：%s", got)
-	}
-
-	// 已经排上队，对方才改成不允许：不要了
-	localPost(t, a, "/fileshare", `{"on":true}`)
+	// 仍须尊重旧版本成员发来的限制，新版本不再提供限制开关。
 	syncFrom(b, a)
-	b.pj().autoBackup()
-	if len(b.downloadsView()) != 1 {
-		t.Fatal("应该排上队了")
+	p := b.pj().peers()[0]
+	p.NoAuto = true
+	if len(b.pj().autoTodo([]Peer{p})) != 0 {
+		t.Error("不应自动备份拒绝自动备份的旧版成员文件")
 	}
-	localPost(t, a, "/autobackup", `{"allow":false}`)
-	syncFrom(b, a)
-	b.pj().autoBackup()
-	if v := b.downloadsView(); len(v) != 0 {
-		t.Errorf("对方不允许了，没下的不要了：%+v", v)
+	p.NoAuto = false
+	p.Files = false
+	if len(b.pj().autoTodo([]Peer{p})) != 0 {
+		t.Error("不应自动备份关闭分享的旧版成员文件")
 	}
 	if err := b.pj().startVideoBackup(a.me().ID, a.pj().videos.List()[0].FP, false); err != nil {
 		t.Errorf("自己点备份应该照常能用：%v", err)

@@ -166,13 +166,13 @@ func (l *VideoLib) Scan(root string) {
 		name := d.Name()
 		if d.IsDir() {
 			// 批注文件夹只在共享文件夹根目录下；别的地方叫"批注"的是用户自己的文件夹
-			if path != root && ((filepath.Dir(path) == root && store.IsSyncDir(name)) || strings.HasPrefix(name, ".")) {
+			if path != root && ((filepath.Dir(path) == root && store.IsSyncDir(name)) || strings.HasPrefix(name, ".") || store.NestedProject(path)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		kind := KindOf(name)
-		if strings.HasPrefix(name, ".") || kind == "" {
+		if strings.HasPrefix(name, ".") || kind == "" || !d.Type().IsRegular() {
 			return nil
 		}
 		cands = append(cands, cand{path, kind, d})
@@ -275,4 +275,16 @@ func Fingerprint(path string, size int64) (string, error) {
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))[:32], nil
+}
+
+// Formats 返回扫描器实际支持的扩展名，供网页分类和帮助使用。
+func Formats() map[string][]string {
+	formats := map[string][]string{}
+	for ext, info := range mediaTypes {
+		formats[info.kind] = append(formats[info.kind], strings.TrimPrefix(ext, "."))
+	}
+	for _, list := range formats {
+		sort.Strings(list)
+	}
+	return formats
 }

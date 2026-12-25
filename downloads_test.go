@@ -346,11 +346,11 @@ func TestDownloadDelete(t *testing.T) {
 	}
 }
 
-// 对方归档或移除了项目以后，拿不到他的文件列表，提示说清楚原因。
+// 对方退出了项目以后，拿不到他的文件列表，提示说清楚原因。
 func TestDownloadNotMember(t *testing.T) {
 	a, b, _ := downloadPair(t, nil)
 	writeShareFile(t, a, "a.txt", "a")
-	if err := a.archiveProject(a.pj().id); err != nil {
+	if err := a.removeProject(a.pj().id); err != nil {
 		t.Fatal(err)
 	}
 	err := b.pj().startDownloads(a.me().ID, []string{"a.txt"})

@@ -23,7 +23,7 @@ type Peer struct {
 	Name     string              `json:"name"`
 	Code     string              `json:"code"`
 	Addr     string              `json:"addr"`
-	Online   bool                `json:"online"` // 程序开着，并且还在这个项目里（没归档、没移除）
+	Online   bool                `json:"online"` // 程序开着，并且还在这个项目里
 	LastSeen int64               `json:"lastSeen"`
 	Version  string              `json:"version,omitempty"`
 	Files    bool                `json:"files"`            // 对方开放了共享文件夹里的文件给同事下载
@@ -103,7 +103,7 @@ func (ms *members) seen(d Device, v projectView) {
 	ms.known[d.ID] = knownPeer{Name: d.Name, LastSeen: p.lastSeen, Version: d.Version}
 }
 
-// left 记下这台电脑不在这个项目里了（归档、移除了项目），之后显示成离线。
+// left 记下这台电脑不在这个项目里了（退出了项目），之后显示成离线。
 func (ms *members) left(id string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()

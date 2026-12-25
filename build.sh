@@ -1,14 +1,19 @@
 #!/bin/sh
 # 编译到 dist/：
-#   lan-video-review-windows.exe  没有命令行窗口的 Windows 版
+#   lan-video-review-版本号-windows.exe  没有命令行窗口的 Windows 版
 #   局域网审片.app                 Mac 版，Apple 芯片和 Intel 芯片通用
-#   lan-video-review-mac.zip      打包好的 Mac 版，给下载页用（保留可执行权限）
+#   lan-video-review-版本号-mac.zip      打包好的 Mac 版，给下载页用（保留可执行权限）
 # 可选：VERSION=0.3.0 ./build.sh 指定版本号，写进程序和 Mac 版的 Info.plist；不给的话沿用 packaging/Info.plist 里的
 # 可选：MAC_SIGN_IDENTITY=证书的 SHA-1 用固定的证书给 Mac 版签名（发布时 CI 会设，见 release.yml），
 #       证书不在默认钥匙串里时再用 MAC_SIGN_KEYCHAIN 指定钥匙串。不设就是临时签名
 set -e
 cd "$(dirname "$0")"
 VERSION="${VERSION:-$(plutil -extract CFBundleShortVersionString raw packaging/Info.plist)}"
+if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "版本号应为三段数字，例如 0.7.4" >&2
+    exit 1
+fi
+PACKAGE="lan-video-review-$VERSION"
 LDFLAGS="-s -w -X main.version=$VERSION"
 rm -rf dist
 mkdir -p dist
@@ -18,7 +23,7 @@ mkdir -p dist
 trap 'rm -f rsrc_windows_amd64.syso' EXIT
 go run ./tools/appicon -iconset dist/AppIcon.iconset -syso rsrc_windows_amd64.syso
 
-GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H=windowsgui" -o dist/lan-video-review-windows.exe .
+GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H=windowsgui" -o "dist/$PACKAGE-windows.exe" .
 
 APP="dist/局域网审片.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
@@ -36,5 +41,12 @@ iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -r dist/AppIcon.iconset
 # 临时签名每次编译都不一样，系统会当成新程序，重新询问本地网络、桌面文件夹等权限；固定证书签的才能保留
 codesign --force --deep ${MAC_SIGN_KEYCHAIN:+--keychain "$MAC_SIGN_KEYCHAIN"} -s "${MAC_SIGN_IDENTITY:--}" "$APP"
-(cd dist && ditto -c -k --keepParent "局域网审片.app" lan-video-review-mac.zip)
+(cd dist && ditto -c -k --keepParent "局域网审片.app" "$PACKAGE-mac.zip")
+# 同时校验应用和最终交付的压缩包，避免误发旧版本。
+codesign --verify --deep --strict "$APP"
+test -s "dist/$PACKAGE-windows.exe"
+for key in CFBundleShortVersionString CFBundleVersion; do
+    test "$(plutil -extract "$key" raw "$APP/Contents/Info.plist")" = "$VERSION"
+    test "$(unzip -p "dist/$PACKAGE-mac.zip" '*/Contents/Info.plist' | plutil -extract "$key" raw -)" = "$VERSION"
+done
 ls -lh dist

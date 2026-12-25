@@ -36,12 +36,13 @@ const (
 )
 
 type dlFile struct {
-	Path  string `json:"path"`  // 对方共享文件夹里的相对路径
-	Local string `json:"local"` // 存到本机的完整路径
-	Size  int64  `json:"size"`
-	MTime int64  `json:"mtime"`
-	Done  bool   `json:"done,omitempty"`
-	Err   string `json:"err,omitempty"` // 这个文件下载失败的原因，比如对方已经删了
+	Path   string `json:"path"`  // 对方共享文件夹里的相对路径
+	Local  string `json:"local"` // 存到本机的完整路径
+	Size   int64  `json:"size"`
+	MTime  int64  `json:"mtime"`
+	Digest string `json:"sha256,omitempty"` // 新建文件落盘时的完整内容
+	Done   bool   `json:"done,omitempty"`
+	Err    string `json:"err,omitempty"` // 这个文件下载失败的原因，比如对方已经删了
 
 	got     atomic.Int64 // 已经下载的字节数
 	active  bool
@@ -82,9 +83,11 @@ type dlView struct {
 	PeerName string   `json:"peerName"`
 	Name     string   `json:"name"`
 	Dir      bool     `json:"dir"`
-	State    string   `json:"state"` // queued running waiting paused archived nospace retrying done partial failed canceled
+	State    string   `json:"state"` // queued running waiting paused nospace retrying done partial failed canceled
 	Err      string   `json:"err,omitempty"`
 	Files    int      `json:"files"`
+	Saved    int      `json:"saved"` // 此任务写入且可检查的文件数
+	Location string   `json:"location"`
 	Done     int      `json:"done"`
 	Failed   []string `json:"failed,omitempty"` // 下载失败的文件和原因，最多 5 条
 	Size     int64    `json:"size"`
@@ -150,8 +153,8 @@ func (d *downloads) find(id string) *dlJob {
 	return nil
 }
 
-// stateLocked 是一项下载现在的状态。online 是对方在不在线，archived 是项目归档了，low 是磁盘快满了、自动备份停着。
-func (j *dlJob) stateLocked(online, paused, archived, low bool) string {
+// stateLocked 是一项下载现在的状态。online 是对方在不在线，low 是磁盘快满了、自动备份停着。
+func (j *dlJob) stateLocked(online, paused, low bool) string {
 	if j.Canceled {
 		return "canceled"
 	}
@@ -175,8 +178,6 @@ func (j *dlJob) stateLocked(online, paused, archived, low bool) string {
 		return "partial"
 	case done+failed == len(j.Files) || j.Err != "":
 		return "failed"
-	case archived:
-		return "archived"
 	case active == 0 && low:
 		return "nospace"
 	case active > 0:
@@ -236,16 +237,6 @@ func localError(dir string, err error) error {
 			"请打开 系统设置 → 隐私与安全性 → 文件与文件夹，找到「局域网审片」，打开共享文件夹所在的文件夹（比如\"桌面文件夹\"），再点\"重试\"。")
 	}
 	return fmt.Errorf("没法把文件存到 %s：%v", dir, err)
-}
-
-// sameFile 判断本机已有的文件是不是就是对方的这个文件（大小一样，修改时间差不到 2 秒：有的磁盘只记到 2 秒）。
-func sameFile(local string, size, mtime int64) bool {
-	st, err := os.Stat(local)
-	if err != nil || !st.Mode().IsRegular() || st.Size() != size {
-		return false
-	}
-	d := st.ModTime().UnixMilli() - mtime
-	return d > -2000 && d < 2000
 }
 
 // onlinePeer 返回项目里在线的同事。
@@ -353,7 +344,7 @@ func (d *downloads) takenPathsLocked() map[string]bool {
 }
 
 // startDownloads 从同事那里下载选中的文件和文件夹，每一项是一个下载任务。
-// 存到"备份/来源/"里，和已有的合并：已经有一样的文件（大小和修改时间都一样）就不再下，
+// 存到"备份/来源/"里，和已有的合并：已经有一样的文件（完整内容相同）就不再下，
 // 同名但不一样的存成"名字 (1)"，不覆盖。再拿一次同一个文件夹，等于把备份补全。
 func (pj *Project) startDownloads(peerID string, paths []string) error {
 	a := pj.app
@@ -379,6 +370,7 @@ func (pj *Project) startDownloads(peerID string, paths []string) error {
 		dir   bool
 	}
 	var items []item
+	reuse := map[string]bool{}
 	var total int64
 	for _, rel := range paths {
 		if rel = path.Clean(rel); rel == "." || rel == "/" {
@@ -391,13 +383,14 @@ func (pj *Project) startDownloads(peerID string, paths []string) error {
 		isDir := !(len(list) == 1 && list[0].Path == rel)
 		items = append(items, item{rel, list, isDir})
 		for _, f := range list {
-			if !sameFile(backupPath(dir, p.Name, f.Path), f.Size, f.MTime) {
+			reuse[f.Path] = pj.existingCopy(ctx, p, backupPath(dir, p.Name, f.Path), f)
+			if !reuse[f.Path] {
 				total += f.Size
 			}
 		}
 	}
 	if free, err := platform.FreeSpace(dir); err == nil && uint64(total) > free {
-		return fmt.Errorf("%s 所在的磁盘剩余空间不够：要下载 %s，只剩 %s", dir, humanSize(total), humanSize(int64(free)))
+		return fmt.Errorf("%s 所在的磁盘剩余空间不够：要备份 %s，只剩 %s", dir, humanSize(total), humanSize(int64(free)))
 	}
 
 	a.dl.mu.Lock()
@@ -416,7 +409,7 @@ func (pj *Project) startDownloads(peerID string, paths []string) error {
 			}
 			df := &dlFile{Path: f.Path, Local: local, Size: f.Size, MTime: f.MTime}
 			switch {
-			case sameFile(local, f.Size, f.MTime) && !taken[strings.ToLower(local)]:
+			case reuse[f.Path] && !taken[strings.ToLower(local)]:
 				df.Done = true // 已经备份过了
 				df.got.Store(f.Size)
 			case taken[strings.ToLower(local)] || fileExists(local):
@@ -425,6 +418,9 @@ func (pj *Project) startDownloads(peerID string, paths []string) error {
 				df.Local = local
 			}
 			taken[strings.ToLower(local)] = true
+			if !j.Dir {
+				j.Local, j.Name = df.Local, filepath.Base(df.Local)
+			}
 			j.Files = append(j.Files, df)
 		}
 		if it.dir && len(j.Files) == 0 {
@@ -523,7 +519,7 @@ func (a *App) scheduleDownloads() {
 		}
 		for _, j := range d.jobs {
 			from := projects[j.Project]
-			if j.Auto != auto || from.pj == nil || j.Canceled || j.Err != "" { // 归档了的项目先不下
+			if j.Auto != auto || from.pj == nil || j.Canceled || j.Err != "" { // 离线项目不启动任务
 				continue
 			}
 			if auto && from.pj.auto.lowDisk() {
@@ -591,6 +587,9 @@ func (pj *Project) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, ad
 	switch {
 	case err == nil:
 		f.Done, f.fails, f.lastErr = true, 0, ""
+		if !j.Dir {
+			j.Name, j.Local = filepath.Base(f.Local), f.Local
+		}
 		if j.finished() && !j.Canceled {
 			j.doneAt = time.Now()
 			log.Printf("从 %s 下载完了 %s", j.PeerName, j.Local)
@@ -600,7 +599,7 @@ func (pj *Project) runDownload(ctx context.Context, j *dlJob, f *dlFile, src, ad
 		}
 	case j.Canceled:
 		os.Remove(f.Local + partExt)
-	case ctx.Err() != nil: // 项目归档了，先停下，恢复以后接着下
+	case ctx.Err() != nil: // 任务取消或项目退出
 	case errors.As(err, &gone) && j.FP == "": // "备份视频"的话这台没有了还可以换一台，照常重试
 		f.Err = gone.msg
 	case errors.As(err, &local):
@@ -650,12 +649,21 @@ func (pj *Project) fetchFile(ctx context.Context, f *dlFile, peerID, addr, targe
 	}
 	defer resp.Body.Close()
 	size, mtime := f.Size, f.MTime
+	modern := resp.Header.Get(verifyHeader) == "sha256"
+	// 旧版本没有内容校验接口，无法证明断点仍属于同一文件。回退为完整请求。
+	if off > 0 && !modern && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+		if err := os.Remove(part); err != nil {
+			return false, errLocal{err}
+		}
+		f.got.Store(0)
+		return false, errors.New("对方版本不支持续传校验，将从头备份")
+	}
 	switch resp.StatusCode {
 	case http.StatusPartialContent:
 		var start, end, total int64
 		if _, err := fmt.Sscanf(resp.Header.Get("Content-Range"), "bytes %d-%d/%d", &start, &end, &total); err != nil || start != off || total != f.Size {
 			os.Remove(part)
-			return false, errors.New("续传的位置对不上，从头下载")
+			return false, errors.New("续传的位置对不上，从头备份")
 		}
 	case http.StatusOK:
 		off = 0 // 没要续传，或者对方的文件改过了，从头下
@@ -669,9 +677,9 @@ func (pj *Project) fetchFile(ctx context.Context, f *dlFile, peerID, addr, targe
 		// 文件没改过（If-Range 对上了），.lanpart 已经是完整的，只差改名
 		if off != f.Size {
 			os.Remove(part)
-			return false, errors.New("续传的位置对不上，从头下载")
+			return false, errors.New("续传的位置对不上，从头备份")
 		}
-		return false, pj.finishFile(peerID, f, part, size, mtime)
+		return false, pj.verifyDownload(ctx, f, peerID, addr, target, size, mtime, modern)
 	case http.StatusNotFound:
 		return false, errGone{"对方已经没有这个文件了"}
 	case http.StatusForbidden:
@@ -729,7 +737,8 @@ func (pj *Project) fetchFile(ctx context.Context, f *dlFile, peerID, addr, targe
 	if got != size {
 		return progressed, fmt.Errorf("收到 %d 字节，应该是 %d 字节，接着下", got, size)
 	}
-	return progressed, pj.finishFile(peerID, f, part, size, mtime)
+	stall.Stop()
+	return false, pj.verifyDownload(ctx, f, peerID, addr, target, size, mtime, modern)
 }
 
 // finishFile 把下完的 .lanpart 改回原名。下载期间有人在本机放了同名文件的话，换一个名字，不覆盖。
@@ -778,13 +787,24 @@ func (a *App) downloadsView() []dlView {
 			Err: j.Err,
 		}
 		here, ok := peers[j.Project]
+		if !ok {
+			continue
+		}
+		v.Location = j.Local
+		if !j.Dir && len(j.Files) == 1 {
+			v.Location = j.Files[0].Local
+			v.Name = filepath.Base(v.Location)
+		}
 		_, addr := downloadSource(j, here)
-		v.State = j.stateLocked(addr != "", paused, !ok, j.Auto && low[j.Project])
+		v.State = j.stateLocked(addr != "", paused, j.Auto && low[j.Project])
 		for _, f := range j.Files {
 			v.Size += f.Size
 			switch {
 			case f.Done:
 				v.Done++
+				if f.Digest != "" {
+					v.Saved++
+				}
 				v.Got += f.Size
 			case f.Err != "":
 				if len(v.Failed) < 5 {
@@ -814,19 +834,6 @@ func (a *App) downloadsView() []dlView {
 		out = append(out, v)
 	}
 	return out
-}
-
-// pauseProject 让一个项目正在下的停下，进度留着，项目恢复以后接着下。
-func (d *downloads) pauseProject(id string) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	for _, j := range d.jobs {
-		for _, f := range j.Files {
-			if j.Project == id && f.active {
-				f.cancel()
-			}
-		}
-	}
 }
 
 // drop 把符合的下载从列表里拿掉：正在下的停下，没下完的部分删掉，已经下完的文件保留。
@@ -866,7 +873,7 @@ func (d *downloads) listed(project string) map[string]bool {
 	defer d.mu.Unlock()
 	out := map[string]bool{}
 	for _, j := range d.jobs {
-		if j.Project == project && j.FP != "" {
+		if j.Project == project && j.FP != "" && (!j.Canceled || hasActive(j)) {
 			out[j.FP] = true
 		}
 	}
@@ -904,7 +911,7 @@ func (a *App) cancelDownload(id string) error {
 	defer d.mu.Unlock()
 	j := d.find(id)
 	if j == nil {
-		return errors.New("没有这项下载")
+		return errors.New("没有这项备份")
 	}
 	j.Canceled = true
 	for _, f := range j.Files {
@@ -929,7 +936,7 @@ func (a *App) retryDownload(id string) error {
 	defer d.mu.Unlock()
 	j := d.find(id)
 	if j == nil {
-		return errors.New("没有这项下载")
+		return errors.New("没有这项备份")
 	}
 	j.Err, j.Canceled = "", false
 	for _, f := range j.Files {
@@ -957,7 +964,7 @@ func (a *App) revealDownload(id string) error {
 	}
 	d.mu.Unlock()
 	if j == nil {
-		return errors.New("没有这项下载")
+		return errors.New("没有这项备份")
 	}
 	if _, err := os.Stat(target); err != nil {
 		target = filepath.Dir(target) // 还没下完，显示存放的文件夹
@@ -1004,17 +1011,21 @@ func (a *App) deleteDownload(id string) error {
 	j := d.find(id)
 	if j == nil {
 		d.mu.Unlock()
-		return errors.New("没有这项下载")
+		return errors.New("没有这项备份")
 	}
 	if !j.finished() || hasActive(j) {
 		d.mu.Unlock()
-		return errors.New("还在下载，先取消再删除")
+		return errors.New("请先取消正在进行的备份，再移除记录")
 	}
 	isDir, local, project, fp, auto := j.Dir, j.Local, j.Project, j.FP, j.Auto
 	var done, parts []string
+	sums := map[string]string{}
 	for _, f := range j.Files {
 		if f.Done {
-			done = append(done, f.Local)
+			if f.Digest != "" {
+				done = append(done, f.Local)
+				sums[f.Local] = f.Digest
+			}
 		} else {
 			parts = append(parts, f.Local+partExt)
 		}
@@ -1023,16 +1034,25 @@ func (a *App) deleteDownload(id string) error {
 
 	c, _ := a.projectConfig(project)
 	root := filepath.Join(c.ShareDir, store.BackupDirName)
-	for _, p := range append([]string{local}, done...) {
+	paths := append(slices.Clone(done), parts...)
+	if !isDir || local != root {
+		paths = append(paths, local)
+	}
+	for _, p := range paths {
 		if rel, err := filepath.Rel(root, p); err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 			return fmt.Errorf("%s 不在共享文件夹的\"备份\"里，不能删除", p)
+		}
+	}
+	for _, p := range done {
+		if err := checkBeforeTrash(p, sums[p]); err != nil {
+			return err
 		}
 	}
 	for _, p := range parts {
 		os.Remove(p)
 	}
 	targets := done
-	if isDir && onlyFiles(local, done) {
+	if isDir && local != root && len(done) > 0 && onlyFiles(local, done) {
 		targets = []string{local}
 	}
 	for _, p := range targets {
@@ -1046,7 +1066,7 @@ func (a *App) deleteDownload(id string) error {
 	if isDir {
 		// 只移走了一部分时，空下来的子文件夹（还有这项下载的文件夹本身）删掉
 		for _, p := range done {
-			for dir := filepath.Dir(p); dir == local || strings.HasPrefix(dir, local+string(filepath.Separator)); dir = filepath.Dir(dir) {
+			for dir := filepath.Dir(p); dir != root && (dir == local || strings.HasPrefix(dir, local+string(filepath.Separator))); dir = filepath.Dir(dir) {
 				if os.Remove(dir) != nil {
 					break
 				}
@@ -1063,9 +1083,13 @@ func (a *App) deleteDownload(id string) error {
 	}
 	d.saveLocked()
 	d.mu.Unlock()
-	log.Printf("把下载的 %s 移到了%s", local, platform.TrashName)
+	if len(done) > 0 {
+		log.Printf("已处理 %s 的备份记录，移除 %d 个备份文件", local, len(done))
+	} else {
+		log.Printf("已移除 %s 的备份记录，保留已有文件", local)
+	}
 	if pj := a.project(project); pj != nil {
-		if auto {
+		if auto && len(done) > 0 {
 			pj.auto.setSkip(fp, true) // 自己删掉的，不再自动下
 		}
 		go pj.rescan() // 删掉的视频马上从列表里消失，备份按钮也变回来
@@ -1073,7 +1097,7 @@ func (a *App) deleteDownload(id string) error {
 	return nil
 }
 
-// onlyFiles 判断文件夹里是不是只有这些文件（不算隐藏文件和没下完的部分）。
+// onlyFiles 判断文件夹里是不是只有这些文件（忽略 .DS_Store 和 Thumbs.db）。
 func onlyFiles(dir string, files []string) bool {
 	want := map[string]bool{}
 	for _, f := range files {
@@ -1085,7 +1109,7 @@ func onlyFiles(dir string, files []string) bool {
 		case err != nil:
 			only = false
 			return filepath.SkipAll
-		case e.IsDir() || store.HiddenName(e.Name()) || strings.HasSuffix(p, partExt):
+		case e.IsDir() || e.Name() == ".DS_Store" || e.Name() == "Thumbs.db":
 			return nil
 		case !want[p]:
 			only = false

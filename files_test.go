@@ -107,7 +107,7 @@ func TestPeerFilesListing(t *testing.T) {
 	}
 }
 
-// 共享文件夹以外的东西、隐藏文件和批注同步文件夹都拿不到；浏览器、没有通行证、关了文件下载时一律拒绝。
+// 共享文件夹以外的东西、隐藏文件和批注同步文件夹都拿不到；浏览器或没有通行证的请求一律拒绝。
 func TestPeerFilesRejects(t *testing.T) {
 	a := newTestApp(t, "A")
 	writeShareFile(t, a, "a.mp4", "video")
@@ -160,18 +160,12 @@ func TestPeerFilesRejects(t *testing.T) {
 		t.Errorf("带了正确的通行证应该能下载：%d", w.Code)
 	}
 
-	if w := localPost(t, a, "/fileshare", `{"on":false}`); w.Code != http.StatusOK {
-		t.Fatal(w.Body.String())
-	}
-	if w := peerGet(a, "/peer/file?path=a.mp4", nil); w.Code != http.StatusForbidden {
-		t.Errorf("关了文件下载应该拒绝：%d", w.Code)
-	}
-	if w := peerGet(a, filesQuery("", false), nil); w.Code != http.StatusForbidden {
-		t.Errorf("关了文件下载应该拒绝列文件：%d", w.Code)
+	if w := localPost(t, a, "/fileshare", `{"on":false}`); w.Code != http.StatusNotFound {
+		t.Fatal("旧开关接口不应继续可写")
 	}
 	var v projectView
 	json.Unmarshal(peerGet(a, "/peer/project", nil).Body.Bytes(), &v)
-	if v.Files || v.Name != "测试项目" {
-		t.Errorf("关了文件下载，不应该再说能下载：%+v", v)
+	if !v.Files || v.NoAuto || v.Name != "测试项目" {
+		t.Errorf("正常项目应开放文件且允许自动备份：%+v", v)
 	}
 }

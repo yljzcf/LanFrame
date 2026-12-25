@@ -60,12 +60,12 @@
   <div class="brand">局域网审片</div>
   <!-- 每个项目一个标签页，数字是没看的提醒 -->
   <div id="tabs" role="tablist"></div>
-  <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个；归档的项目也在这里恢复"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
+  <button id="btn-add" title="添加项目：用验证码加入同事的项目，或者新建一个"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
   <div class="spacer"></div>
   <div id="me"></div>
   <button id="btn-help" title="使用说明：选一个主题，在界面上指给你看"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
-  <button id="btn-people" title="这个项目里的人和他们的电脑；同事没自动出现时，在这里按 IP 添加"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
-  <button id="btn-settings" title="当前项目的名称、验证码、共享文件夹；用户名、运行选项、本机信息"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
+  <button id="btn-people" title="查看项目成员、浏览共享文件，或按 IP 添加同事"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
+  <button id="btn-settings" title="查看项目信息、打开分享目录、设置自动备份和本机选项"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
 </header>
 <div id="share-error" hidden>
   <span id="share-error-text"></span>
@@ -94,10 +94,10 @@
 
 <main id="main">
   <aside id="sidebar">
-    <!-- 常驻在侧栏顶部：提醒（我的视频收到的批注、@ 我的、回复我的）和下载（从同事那里拿的文件） -->
+    <!-- 常驻在侧栏顶部：提醒（我的视频收到的批注、@ 我的、回复我的）和下载（查看备份进度和记录） -->
     <div id="side-top">
       <button id="btn-inbox" title="我分享的文件收到的批注、@ 我的、回复我的"><svg class="ico"><use href="#i-bell"/></svg><span>提醒</span><span class="badge" hidden></span></button>
-      <button id="btn-downloads" title="从同事那里拿的文件"><svg class="ico"><use href="#i-download"/></svg><span>下载</span><span class="badge" hidden></span></button>
+      <button id="btn-downloads" title="从同事那里拿的文件"><svg class="ico"><use href="#i-download"/></svg><span>备份</span><span class="badge" hidden></span></button>
     </div>
     <div id="video-list"></div>
   </aside>
@@ -138,17 +138,17 @@
         <div class="tools">
           <!-- 画在画面上的工具，音频没有 -->
           <span class="draw-tools">
-          <span class="label">画笔</span>
+          <span class="label">标注工具</span>
           <button data-tool="pen" class="tool active" title="自由画"><svg class="ico"><use href="#i-pen"/></svg><span>画笔</span></button>
           <button data-tool="arrow" class="tool"><svg class="ico"><use href="#i-arrow"/></svg><span>箭头</span></button>
           <button data-tool="rect" class="tool"><svg class="ico"><use href="#i-rect"/></svg><span>方框</span></button>
           <button data-tool="text" class="tool" title="在画面上点一下写字"><svg class="ico"><use href="#i-text"/></svg><span>文字</span></button>
           <span class="colors">
-            <button data-color="#ff3b30" class="color active" style="--c:#ff3b30"></button>
-            <button data-color="#ffcc00" class="color" style="--c:#ffcc00"></button>
-            <button data-color="#34c759" class="color" style="--c:#34c759"></button>
-            <button data-color="#0a84ff" class="color" style="--c:#0a84ff"></button>
-            <button data-color="#ffffff" class="color" style="--c:#ffffff"></button>
+            <button aria-label="红色" data-color="#ff3b30" class="color active" style="--c:#ff3b30"></button>
+            <button aria-label="黄色" data-color="#ffcc00" class="color" style="--c:#ffcc00"></button>
+            <button aria-label="绿色" data-color="#34c759" class="color" style="--c:#34c759"></button>
+            <button aria-label="蓝色" data-color="#0a84ff" class="color" style="--c:#0a84ff"></button>
+            <button aria-label="白色" data-color="#ffffff" class="color" style="--c:#ffffff"></button>
           </span>
           <button id="ed-undo" title="撤销一笔"><svg class="ico"><use href="#i-undo"/></svg><span>撤销</span></button>
           </span>
@@ -196,7 +196,18 @@
 </div>
 <!-- 从"说明"按钮下面展开的主题 -->
 <div id="help" hidden><div id="help-pop" role="dialog" aria-label="说明"></div></div>
-<script src="/static/tour.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/tour.js"></script>
+<script src="/static/projects.js"></script>
+<script src="/static/media.js"></script>
+<script src="/static/annotations.js"></script>
+<script src="/static/notifications.js"></script>
+<script src="/static/members.js"></script>
+<script src="/static/sharing.js"></script>
+<script src="/static/export.js"></script>
+<script src="/static/updates.js"></script>
+<script src="/static/settings.js"></script>
+<script src="/static/backups.js"></script>
+<script src="/static/main.js"></script>
 </body>
 </html>

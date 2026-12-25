@@ -1,0 +1,27 @@
+name: 日常检查
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: 检查前端脚本和交互
+        run: |
+          for script in web/*.js; do node --check "$script"; done
+          node --test tests/web.test.cjs
+      - name: 检查 Go 格式和竞态
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race ./...

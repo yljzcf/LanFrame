@@ -32,7 +32,7 @@
     <h1>{{if .Name}}{{.Name}} {{end}}邀请你加入项目<span class="what"></span></h1>
     <p>已经装好局域网审片的话，先打开程序，再点：</p>
     <a class="open-app" id="join-app" href="#" title="在你电脑上的局域网审片程序里加入"><svg class="ico"><use href="#i-play"/></svg>加入</a>
-    <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"加入"，验证码会自动填好。手机、平板上用不了。</p>
+    <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"加入"，验证码会自动填好。确认项目名称和本机共享文件夹后再点“加入”。手机、平板上用不了。</p>
   </div>
   <h1>加入局域网审片</h1>
   <p class="muted">这是{{if .Name}} {{.Name}} {{end}}的电脑。大家的视频、图片、音频都留在各自电脑上，通过局域网直接看原文件、写批注，不需要外网。</p>
@@ -53,7 +53,8 @@
   <p>打开后，网页上先列出要用的系统权限。点"允许"，系统会依次询问，每一个都点"允许"。</p>
 
   <h2>3. 按网页引导完成设置</h2>
-  <p>程序没有窗口，会自动打开浏览器，填一个用户名、输入项目的验证码（找{{if .Name}} {{.Name}} {{else}}同事{{end}}要）、选一个放共享文件夹的位置就能开始。分享视频期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
+  <p id="join-help">首次运行请填用户名，再输入项目验证码、选择专用共享文件夹。加入项目请向同事索取验证码。</p>
+  <p>同项目成员可以浏览和备份共享目录里的文件。分享期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
 </div>
 <script>
 // 点分享链接来的：# 后面是分享的文件（v 指纹、o 分享者、n 项目名称、k 类型），或者项目的邀请（c 验证码、n 项目名称）。
@@ -65,13 +66,14 @@
   if (!invite && !p.get('v')) return;
   var appPort = {{.AppPort}};
   var link = 'http://localhost:' + (appPort || {{.Port}}) + '/#' + new URLSearchParams(invite
-    ? { c: invite, n: p.get('n') || '' } : { v: p.get('v'), o: p.get('o') || '', n: p.get('n') || '' });
+    ? { c: invite, n: p.get('n') || '' } : { v: p.get('v'), o: p.get('o') || '', n: p.get('n') || '', p: p.get('p') || '' });
   if (appPort) {
     location.replace(link);
     return;
   }
   if (invite) {
     document.getElementById('join-app').href = link;
+    document.getElementById('join-help').textContent = '首次运行请填用户名。回到本页点“加入”，验证码会自动填好。确认项目名称，选择本机专用文件夹，点“加入”完成设置。';
     if (p.get('n')) document.querySelector('#invite .what').textContent = '「' + p.get('n') + '」';
     document.getElementById('invite').hidden = false;
     return;

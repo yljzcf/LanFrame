@@ -59,13 +59,13 @@ type App struct {
 	mu       sync.Mutex
 	id       *store.Identity
 	cfg      Config
-	projects []*Project // 正在用的项目，归档的只在配置里
+	projects []*Project // 正在用的项目，旧版未启用的项目仅保留在配置里
 	revision string     // 项目版本号，见 rev()
 	unread   int        // 上次告诉托盘的未读数
 	onChange func()     // 设置变了时通知托盘刷新，有托盘时才有
 
 	saveMu sync.Mutex // 改配置一次一个，见 editConfig
-	projMu sync.Mutex // 添加、归档、恢复、移除项目一次一个
+	projMu sync.Mutex // 添加、切换目录、移除项目一次一个
 }
 
 // directTransport 是默认的连接设置，但不走环境变量里设的代理：同事都在局域网里，代理连不到他们。
@@ -100,7 +100,7 @@ func newApp(dataDir string, port int) (*App, error) {
 	a.perms = newPerms(a)
 	a.dl = loadDownloads(dataDir, a.cfg.Projects)
 	for _, c := range a.config().Projects {
-		if c.Archived {
+		if c.LegacyOffline {
 			continue
 		}
 		pj, err := a.load(c)
@@ -118,8 +118,14 @@ func newApp(dataDir string, port int) (*App, error) {
 
 // rescan 重新扫描共享文件夹，并把新出现的文件归入版本组。
 func (pj *Project) rescan() {
+	pj.shareMu.Lock()
+	defer pj.shareMu.Unlock()
+	pj.scanShare()
+}
+
+func (pj *Project) scanShare() {
 	dir := pj.config().ShareDir
-	if dir == "" {
+	if dir == "" || pj.getStore() == nil {
 		return
 	}
 	pj.videos.Scan(dir)
@@ -150,13 +156,18 @@ func (a *App) editConfig(f func(c *Config)) error {
 	c := a.config()
 	c.Projects = slices.Clone(c.Projects) // 别处可能正拿着旧的在读
 	f(&c)
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := store.WriteFileAtomic(filepath.Join(a.dataDir, "config.json"), data); err != nil {
+		return err
+	}
 	a.mu.Lock()
 	a.cfg = c
 	a.mu.Unlock()
-	data, _ := json.MarshalIndent(c, "", "  ")
-	err := store.WriteFileAtomic(filepath.Join(a.dataDir, "config.json"), data)
 	a.changed()
-	return err
+	return nil
 }
 
 func (a *App) setOnChange(f func()) {

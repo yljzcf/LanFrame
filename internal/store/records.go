@@ -418,6 +418,24 @@ func (s *Store) Annotations(fp, me string) ([]AnnView, []DeletedView) {
 			byAnn[r.Ann] = append(byAnn[r.Ann], r)
 		}
 	}
+	// 回复记录保留原始签名。网页只收到仍有可见来源的引文，删除后不通过回复还原原文。
+	type source struct{ root, author, text string }
+	visible := make(map[source]bool)
+	for ann, rs := range byAnn {
+		c := s.recs[ann]
+		if c == nil || c.Type != "create" || c.Video.FP != fp {
+			continue
+		}
+		root := ann
+		if c.ReplyTo != "" {
+			root = c.ReplyTo
+		}
+		for _, r := range rs {
+			if r.Author == c.Author && r.Content != nil {
+				visible[source{root, c.Author, r.Content.Text}] = true
+			}
+		}
+	}
 	for ann, rs := range byAnn {
 		create := s.recs[ann]
 		if create == nil || create.Type != "create" || create.Video.FP != fp {
@@ -438,6 +456,9 @@ func (s *Store) Annotations(fp, me string) ([]AnnView, []DeletedView) {
 			c.Frame, c.Seconds, c.Shot = create.Content.Frame, create.Content.Seconds, create.Content.Shot
 			v.Content = c
 			v.History = append(v.History, HistItem{r.Time, c})
+		}
+		if q := v.Quote; q != nil && (s.recs[v.ReplyTo] == nil || !visible[source{v.ReplyTo, q.Author, q.Text}]) {
+			v.Quote = nil
 		}
 		v.CanEdit = me == create.Author
 		items = append(items, v)

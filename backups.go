@@ -198,7 +198,7 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	rel := path.Join(entry.Dir, entry.Name)
 	local := backupPath(root, originName, rel)
 	if free, err := platform.FreeSpace(root); err == nil && uint64(entry.Size) > free {
-		return fmt.Errorf("%s 所在的磁盘剩余空间不够：要下载 %s，只剩 %s", root, humanSize(entry.Size), humanSize(int64(free)))
+		return fmt.Errorf("%s 所在的磁盘剩余空间不够：要备份 %s，只剩 %s", root, humanSize(entry.Size), humanSize(int64(free)))
 	}
 
 	pj.app.dl.mu.Lock()
@@ -211,27 +211,17 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 				pj.app.dl.kick()
 				return nil
 			}
-			return errors.New("这个视频已经在备份了，左边列表底部能看进度")
+			return errors.New("已经在备份，点左上角“备份”查看进度")
 		}
 	}
 	taken := pj.app.dl.takenPathsLocked()
 	f := &dlFile{Path: rel, Local: local, Size: entry.Size, MTime: entry.ModTime}
-	switch {
-	case sameFile(local, f.Size, f.MTime) && !taken[strings.ToLower(local)]:
-		f.Done = true // 文件已经在了（之前拿过，还没扫描到），直接记成备份
-		f.got.Store(f.Size)
-		if bk := pj.getBackups(); bk != nil {
-			bk.Add(fp, owner, originName, *entry)
-		}
-	case taken[strings.ToLower(local)] || fileExists(local):
+	if taken[strings.ToLower(local)] || fileExists(local) {
 		f.Local = uniqueName(filepath.Dir(local), filepath.Base(local), false, taken)
 	}
 	j := &dlJob{
 		ID: store.RandomHex(8), Project: pj.id, Peer: owner, PeerName: originName, Name: filepath.Base(f.Local), Local: f.Local,
 		FP: fp, Auto: auto, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
-	}
-	if f.Done {
-		j.doneAt = time.Now()
 	}
 	pj.app.dl.jobs = append(pj.app.dl.jobs, j)
 	pj.app.dl.saveLocked()

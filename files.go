@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -46,24 +47,27 @@ func sharePath(p string) (string, error) {
 	return path.Join(parts...), nil
 }
 
-func (pj *Project) fileShareOn() bool {
-	c := pj.config()
-	return c.ShareDir != "" && !c.NoFileShare
+// 仅已打开的项目提供文件，切换目录时始终从已就绪的批注库确定根目录。
+func (pj *Project) fileShareOn() bool { return pj.getStore() != nil }
+
+func (pj *Project) openShareRoot(w http.ResponseWriter) *os.Root {
+	if st := pj.getStore(); st != nil {
+		if root, err := os.OpenRoot(filepath.Dir(st.Dir())); err == nil {
+			return root
+		}
+	}
+	http.Error(w, "对方的共享文件夹暂时打不开", http.StatusServiceUnavailable)
+	return nil
 }
 
-// openShareRoot 打开共享文件夹，之后的访问都不会跳出这个文件夹（包括符号链接）。
-// 打不开时把原因写给对方：关闭了文件下载是 403，同事那边整个下载停下；共享文件夹打不开是 503，同事那边过一会儿重试。
-func (pj *Project) openShareRoot(w http.ResponseWriter) *os.Root {
-	if !pj.fileShareOn() {
-		http.Error(w, "对方关闭了文件下载", http.StatusForbidden)
-		return nil
+func visiblePath(root *os.Root, rel string) bool {
+	for p := rel; p != "."; p = path.Dir(p) {
+		st, err := root.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink != 0 || (st.IsDir() && store.NestedProject(filepath.Join(root.Name(), p))) {
+			return false
+		}
 	}
-	root, err := os.OpenRoot(pj.config().ShareDir)
-	if err != nil {
-		http.Error(w, "对方的共享文件夹暂时打不开", http.StatusServiceUnavailable)
-		return nil
-	}
-	return root
+	return true
 }
 
 func entryOf(rel string, info fs.FileInfo) fileEntry {
@@ -88,6 +92,9 @@ func listShare(root *os.Root, rel string) ([]fileEntry, error) {
 	out := []fileEntry{}
 	for _, d := range entries {
 		if store.HiddenName(d.Name()) || (rel == "." && store.IsSyncDir(d.Name())) || !(d.Type().IsRegular() || d.IsDir()) {
+			continue
+		}
+		if d.IsDir() && store.NestedProject(filepath.Join(root.Name(), rel, d.Name())) {
 			continue
 		}
 		info, err := d.Info()
@@ -125,6 +132,9 @@ func walkShare(root *os.Root, rel string) ([]fileEntry, error) {
 			}
 			return nil
 		}
+		if d.IsDir() && store.NestedProject(filepath.Join(root.Name(), p)) {
+			return fs.SkipDir
+		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
@@ -153,6 +163,10 @@ func (pj *Project) peerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
+	if !visiblePath(root, rel) {
+		httpErr(w, errNoFile, http.StatusNotFound)
+		return
+	}
 	var list []fileEntry
 	if r.URL.Query().Get("deep") == "1" {
 		list, err = walkShare(root, rel)
@@ -183,6 +197,10 @@ func (pj *Project) peerFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer root.Close()
+	if !visiblePath(root, rel) {
+		httpErr(w, errNoFile, http.StatusNotFound)
+		return
+	}
 	f, err := root.Open(rel)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
@@ -195,6 +213,9 @@ func (pj *Project) peerFile(w http.ResponseWriter, r *http.Request) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		httpErr(w, errNoFile, http.StatusNotFound)
+		return
+	}
+	if serveChecksum(w, r, f) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")

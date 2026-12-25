@@ -1,6 +1,6 @@
 'use strict';
 
-// 引导卡片和"说明"。在 app.js 之前加载，这里只有函数，用到的 $、btn、ico、S、cur 都在 app.js 里。
+// 引导卡片和"说明"。与其他脚本共享 app.js 的页面状态。
 //
 // 卡片都贴着界面上真实的按钮出现，用箭头指过去，一张一两句话。自动出现的分几段，每段只出现一次：
 //   start   有了项目以后第一次打开网页：分享放哪、怎么请同事、提醒在哪、说明在哪
@@ -10,7 +10,7 @@
 // 点"跳过"以后都不再出现；在"说明"里点"重看"可以再来一遍。看过哪几段只记在这个浏览器里。
 // "说明"里的每个主题也是这样一组卡片，随时能看。
 
-const TOURS = ['start', 'play', 'media', 'editor'];
+const TOURS = ['start', 'play', 'audioPlay', 'media', 'audioMedia', 'editor', 'audioEditor'];
 let tour = null;       // 正在走的引导：{ names, steps, i, alive, topic, placed }
 let tourMemory = null; // 看过的段落。浏览器存不了时，至少这次打开网页期间记得
 let tourDemo = false;  // 正在显示示例画面、示例同事（见 setDemo）
@@ -50,7 +50,7 @@ function beginTour({ names = [], steps, alive = () => true, topic = null, demo =
   if (!steps.length) { setDemo(false); return; }
   tour = { names, steps, i: 0, alive, topic, placed: '' };
   showStep();
-  requestAnimationFrame(tourFrame);
+  tour.raf = requestAnimationFrame(tourFrame);
 }
 
 function showStep() {
@@ -79,6 +79,7 @@ function finishTour(all = false) {
 }
 
 function closeTour() {
+  if (tour?.raf) cancelAnimationFrame(tour.raf);
   tour = null;
   $('#tour').hidden = true;
   setDemo(false);
@@ -97,7 +98,7 @@ function onTourClick(e) {
 function tourFrame() {
   if (!tour) return;
   if (!tour.alive()) { closeTour(); return; }
-  requestAnimationFrame(tourFrame);
+  tour.raf = requestAnimationFrame(tourFrame);
   $('#tour').hidden = !!modalKind;
   if (modalKind) return;
   if (tourDemo && cur) $('#video-wrap').classList.remove('demo'); // 看示例时点开了真的视频
@@ -178,7 +179,7 @@ function layoutDemo() {
 }
 
 const demoTag = '<span class="tag demo-tag">示例</span>';
-const demoListHTML = () => `<div class="group-head"><span class="dot on"></span>小王${demoTag}${btn('folder', '文件', 'class="mini files-btn" data-demo="files" tabindex="-1"')}</div>
+const demoListHTML = () => `<div class="group-head"><span class="dot on"></span>小王${demoTag}</div>
   <div class="demo-item active"><span class="name-col"><span class="name">${ico('film', 'kind-ico')}示例_EP01_v02</span></span><span class="badge count">1</span></div>
   <div class="video-tools">${btn('backup', '备份', 'data-demo="backup" tabindex="-1"')}${btn('share', '分享', 'data-demo="share" tabindex="-1"')}${btn('export', '导出', 'data-demo="export" tabindex="-1"')}</div>`;
 const demoCommentHTML = () => `<div class="demo-card"><div class="card-head"><span class="author">小王</span>${demoTag}<span class="spacer"></span><span class="muted">刚刚</span></div>
@@ -190,13 +191,13 @@ const demoCommentHTML = () => `<div class="demo-card"><div class="card-head"><sp
 // 几个主题和自动引导都要用的卡片
 const STEPS = {
   shareDir: () => ({
-    at: '[data-open-share]', side: 'right', icon: 'folder', title: '要分享的，放进这个文件夹',
-    html: '点“文件”会打开它。视频、图片、音频放进去，同事马上能看，不用上传。',
+    at: '#btn-settings', side: 'bottom', icon: 'folder', title: '要分享的，放进这个文件夹',
+    html: '点“设置”里的“打开分享目录”，放入视频、图片或音频。复制完成后稍等片刻，同事就能在列表中看到。',
   }),
   invite: () => ({
     at: '#tabs .tab.active', side: 'bottom', icon: 'users', title: '请同事加入',
-    html: `点标签上的三个点、“分享”，把邀请链接发给同事，点开就能加入。也可以只告诉他验证码 <code>${esc(S.project.code)}</code>。`,
-    act: { icon: 'copy', text: '复制', title: '复制验证码', run: copyCode },
+    html: `点项目标签上的“…” → “邀请成员”，复制含验证码的链接。请只发给要加入的人。也可以单独发送验证码 <code>${esc(S.project.code)}</code>。`,
+    act: { icon: 'copy', text: '复制验证码', title: '只复制验证码，不含链接', run: copyCode },
   }),
   inbox: () => ({
     at: '#btn-inbox', side: 'right', icon: 'bell', title: '有人找你，看这里',
@@ -204,7 +205,8 @@ const STEPS = {
   }),
   annotate: (spot) => ({
     at: '#btn-annotate', side: 'top', clear: '#video-area', icon: 'comment', title: '写批注点这里',
-    html: `${spot}，点它或者按 <kbd>C</kbd>。能在画面上画，也能写文字、贴截图。`,
+    html: cur?.kind === 'audio' ? '暂停在要讨论的时间点，点“批注”或按 <kbd>C</kbd>。可以写文字、贴图片。'
+      : `${spot}，点“批注”或按 <kbd>C</kbd>。可以在画面上标注、写文字、贴截图。`,
   }),
 };
 
@@ -214,14 +216,14 @@ function startTour(joined) {
   runTour(['start'], [
     joined && {
       at: '#video-list .group-head:not(:first-child), #video-list', side: 'right', icon: 'play', title: '同事分享的在这里',
-      html: '点一下就能看原片，不用下载。绿点表示对方在线。',
+      html: '点用户名可展开或收起文件，绿点表示在线。点文件名即可播放或查看。',
     },
     STEPS.shareDir(),
     !joined && STEPS.invite(),
     STEPS.inbox(),
     {
       at: '#btn-help', side: 'bottom', icon: 'help', title: '想知道别的，点这里',
-      html: '按主题指给你看。关掉网页没关系，程序还在后台分享；退出程序或者电脑睡眠，同事就看不到了。',
+      html: '按主题指给你看。关掉网页没关系，程序还在后台分享；退出或休眠会停止本机分享，其他在线成员的备份仍可播放。',
     },
   ], () => pid === home && !!S.project);
 }
@@ -232,13 +234,13 @@ function autoStartTour() {
   startTour((S.peers || []).length > 0);
 }
 
-// copyCode 复制验证码，"设置"里也用。浏览器不让写剪贴板时，把界面上的验证码选中，让用户自己复制
+// copyCode 只复制验证码。浏览器不让写剪贴板时，把界面上的验证码选中，让用户自己复制
 async function copyCode() {
   try {
     await navigator.clipboard.writeText(S.project.code);
     toast('验证码已复制');
   } catch {
-    const el = $('#su-code') || $('#tour-card code');
+    const el = $('#tour-card code');
     if (el) getSelection().selectAllChildren(el);
     toast(`浏览器不让自动复制，已经选中，按 ${S.os === 'darwin' ? 'Cmd' : 'Ctrl'}+C`);
   }
@@ -256,30 +258,33 @@ function mediaTour() {
   const { fp, kind } = cur;
   const mine = cur.owner === S.me.id;
   const fresh = (n) => !tourSeen()[n];
-  runTour(kind === 'image' ? ['media'] : ['play', 'media'], [
-    kind !== 'image' && fresh('play') && playStep(kind === 'audio'),
-    fresh('media') && STEPS.annotate({ video: '停在想说的那一帧', audio: '停在想说的地方', image: '看到想说的地方' }[kind]),
-    fresh('media') && {
+  const play = kind === 'audio' ? 'audioPlay' : 'play';
+  const media = kind === 'audio' ? 'audioMedia' : 'media';
+  runTour(kind === 'image' ? [media] : [play, media], [
+    kind !== 'image' && fresh(play) && playStep(kind === 'audio'),
+    fresh(media) && STEPS.annotate({ video: '停在想说的那一帧', audio: '停在想说的地方', image: '看到想说的地方' }[kind]),
+    fresh(media) && {
       at: '[data-vtool=share]', side: 'right', clear: '#video-area', icon: 'share', title: '发给同事',
-      html: `复制一个链接，同事点开直接看到它。${mine ? '' : '左边的“备份”是把原片拿一份到你电脑上。'}“导出”把批注存成网页。`,
+      html: `“分享”复制文件链接，供同项目成员打开。${mine ? '' : '左边的“备份”是把原片拿一份到你电脑上。'}“导出”把批注存成网页。`,
     },
   ], () => cur?.fp === fp && !editor);
 }
 
 // editorTour 在第一次写批注时出现。用户正要动手，不压暗界面
 function editorTour() {
-  if (tour?.names.includes('media')) finishTour(); // 已经自己点了"批注"，前面的不用再教
-  runTour(['editor'], [
+  if (tour?.names.some((n) => n === 'media' || n === 'audioMedia')) finishTour(); // 已经自己点了"批注"，前面的不用再教
+  const step = cur.kind === 'audio' ? 'audioEditor' : 'editor';
+  runTour([step], [
     cur.kind !== 'audio' && {
       at: '#editor .tools', side: 'top', shade: false, icon: 'pen', title: '先在画面上画',
       html: '选画笔、箭头、方框或文字，直接在上面的画面里标出位置。',
     },
     {
-      at: '#ed-text', side: 'top', shade: false, icon: 'comment', title: '再写意见',
+      at: '#ed-text', side: 'top', shade: false, icon: 'comment', title: cur.kind === 'audio' ? '在这个时间点写意见' : '再写意见',
       html: '输入 <kbd>@</kbd> 可以提醒某个同事，截图能直接粘贴。写完点右下角“发布”。',
     },
   ], () => !!editor);
-  markTour(['editor']); // 看到就算看过：很多人会直接写完发布，不点"继续"
+  markTour([step]); // 看到就算看过：很多人会直接写完发布，不点"继续"
 }
 
 // ---------- 说明 ----------
@@ -287,25 +292,26 @@ function editorTour() {
 
 const helpTopics = () => [
   { icon: 'play', title: '看片', brief: '打开、逐帧、快捷键', demo: true, steps: [
-    { at: '.video-item, .demo-item', side: 'right', icon: 'film', title: '点一下，打开原片', html: '左边是大家分享的视频、图片和音频，绿点表示对方在线。' },
+    { at: '.video-item, .demo-item', side: 'right', icon: 'film', title: '点一下，打开原片', html: '点击左侧用户名可展开或收起文件。绿点表示对方在线。' },
     playStep(cur?.kind === 'audio'),
     { at: '#timeline', side: 'top', clear: '#video-area', icon: 'clock', title: '点时间轴，跳到那里', html: '黄色的小竖条是批注的位置，点它直接跳到那条批注。' },
-    { at: '#video-meta', side: 'top', clear: '#video-area', icon: 'film', title: '放不了的话，看看格式', html: '视频要 H.264 等常见编码（ProRes 不行）；图片 JPG、PNG、GIF、WebP、BMP、AVIF；音频 MP3、WAV、M4A、AAC、FLAC、OGG。' },
+    { at: '#video-meta', side: 'top', clear: '#video-area', icon: 'film', title: '放不了的话，看看格式', html: `视频建议用 H.264，实际能否播放取决于浏览器。图片支持 ${formats('image')}。音频支持 ${formats('audio')}。` },
   ] },
   { icon: 'comment', title: '批注', brief: '画标注、回复、导出', demo: true, steps: [
     STEPS.annotate('停在想说的地方'),
-    { at: '#comments', side: 'left', icon: 'comment', title: '大家的批注在这一栏', html: '点一条就跳到那一帧，显示画的标注。每条都能回复；自己写的能改、能删。' },
-    { at: '[data-vtool=export], [data-demo=export]', side: 'right', icon: 'export', title: '批注能带走', html: '把当前版本的批注存成网页，带截图，可以打印成 PDF。' },
+    { at: '#comments', side: 'left', icon: 'comment', title: '大家的批注在这一栏', html: '点批注可定位到对应的画面或时间点。每条都能回复；自己写的能改、能删。' },
+    { at: '[data-vtool=export], [data-demo=export]', side: 'right', icon: 'export', title: '批注能带走', html: '把当前版本的批注和回复存成网页，视频和图片附带截图，音频显示时间。' },
   ] },
   { icon: 'share', title: '分享', brief: '放进文件夹、发链接', demo: true, steps: [
     STEPS.shareDir(),
     { at: '[data-vtool=share], [data-demo=share]', side: 'right', icon: 'share', title: '发链接给同事', html: '选中一个文件，点“分享”复制链接，同事点开直接看到它。' },
     { at: '#video-title', side: 'top', icon: 'layers', title: '新版本接在一起', html: '名字相近的新文件，会在画面上方问你是不是新版本。自己的文件，这里有“改名”和“版本”。' },
   ] },
-  { icon: 'layers', title: '项目', brief: '标签页、添加、归档', steps: [
+  { icon: 'layers', title: '项目', brief: '添加、改名、退出', steps: [
     { at: '#tabs .tab.active', side: 'bottom', icon: 'layers', title: '一个标签就是一个项目', html: '各有自己的文件夹、批注和成员，互不相通。没在看的也照常分享和同步。' },
-    { at: '#btn-add', side: 'bottom', icon: 'plus', title: '加入或新建项目', html: '输入验证码：有人在用就加入，没人用就新建。归档的项目也在这里恢复。' },
-    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: '验证码在这里复制。名称、负责人、共享文件夹也在这里改；做完的项目在这里归档。' },
+    { at: '#tabs .active [data-tab-act]', side: 'bottom', icon: 'more', title: '项目菜单', html: '在这里邀请成员、重新命名或退出项目。改名后所有成员可见，文件夹名称不变。退出会停止本机分享和同步，保留文件夹。' },
+    { at: '#btn-add', side: 'bottom', icon: 'plus', title: '加入或新建项目', html: '查找验证码，确认项目和共享文件夹后加入。新建项目时请单独设置验证码。' },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: '查看项目名、负责人和验证码。可打开分享目录、更换共享文件夹、设置自动备份。修改后点“保存”。' },
   ] },
   { icon: 'users', title: '成员', brief: '请同事加入，找不到人时', steps: [
     STEPS.invite(),
@@ -316,15 +322,15 @@ const helpTopics = () => [
     STEPS.inbox(),
     { at: '#tabs .tab.active', side: 'bottom', icon: 'layers', title: '别的项目，看标签页', html: '别的项目来了提醒，红色数字出现在它的标签上。' },
   ] },
-  { icon: 'download', title: '拿文件', brief: '从同事电脑下载、备份', demo: true, steps: [
-    { at: '[data-files], [data-demo=files]', side: 'right', icon: 'folder', title: '浏览同事的文件夹', html: '点同事名字旁的“文件”，勾选要的文件或文件夹下载。' },
+  { icon: 'download', title: '备份', brief: '选择文件、查看进度', demo: true, steps: [
+    { at: '#btn-people', side: 'bottom', icon: 'folder', title: '浏览同事的文件夹', html: '点“成员”，再点在线成员旁的“浏览文件”。勾选需要的文件或文件夹，点“备份”。' },
     { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '拿来的存在你的“备份”文件夹里。原主人不在时，别的同事也能从你这里看。' },
     { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '不想一个个点', html: '在“设置”里打开自动备份，不太大的文件会自动存一份；超过大小的还是自己点“备份”。' },
-    { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `在后台下载，断了会接着下。不要的可以删除，移到${S.os === 'windows' ? '回收站' : '废纸篓'}。` },
+    { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `备份在后台进行。“清除已结束记录”会保留文件。移除文件会将本次新增的副本移到${S.os === 'windows' ? '回收站' : '废纸篓'}。` },
   ] },
   { icon: 'help', title: '注意', brief: '别退程序，别动“批注”', steps: [
-    { at: '.brand', side: 'bottom', icon: 'help', title: '网页可以关，程序别退', html: `程序的图标在${S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏'}。退出程序或者电脑睡眠，同事就看不到你的视频了。` },
-    { at: '[data-open-share]', side: 'right', icon: 'folder', title: '“批注”文件夹别动', html: '共享文件夹里的“批注”由程序自动同步，不要手动改动或删除。' },
+    { at: '.brand', side: 'bottom', icon: 'help', title: '网页可以关，程序别退', html: `程序的图标在${S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏'}。退出或休眠会停止本机分享。其他在线成员的备份仍可播放。` },
+    { at: '#btn-settings', side: 'bottom', icon: 'folder', title: '“批注”文件夹别动', html: '共享文件夹里的“批注”由程序自动同步，不要手动改动或删除。' },
   ] },
 ];
 

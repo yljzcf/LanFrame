@@ -235,12 +235,12 @@ func TestJoinAndEditInfo(t *testing.T) {
 		t.Fatalf("B 改的项目信息应该同步给 A：%+v", info)
 	}
 	if err := pj.editInfo("改过的名字", b.peers.Snapshot()[0].ID+"x"); err == nil {
-		t.Fatal("负责人应该只能从成员里选")
+		t.Fatal("重命名不能更改负责人")
 	}
 }
 
-// 归档：对方看到离线，拿不到东西；恢复以后照旧。移除：文件夹不动，用同一个码、同一个文件夹能加回来。重启后都还记得。
-func TestArchiveRestoreRemove(t *testing.T) {
+// 旧配置只在用户确认后重新加入，退出后文件保持原样。
+func TestLegacyOfflineAndLeave(t *testing.T) {
 	a, b := newTestApp(t, "A"), newTestApp(t, "B")
 	id := writeNote(t, a.pj(), "留着")
 	serve(t, a, b)
@@ -250,25 +250,20 @@ func TestArchiveRestoreRemove(t *testing.T) {
 	if !peerNamed(b.pj(), "A").Online {
 		t.Fatal("A 应该在线")
 	}
-	if err := a.archiveProject(pid); err != nil {
+	if err := a.pj().editConfig(func(c *ProjectConfig) { c.LegacyOffline = true }); err != nil {
 		t.Fatal(err)
 	}
-	syncFrom(b, a)
-	if peerNamed(b.pj(), "A").Online {
-		t.Error("A 归档以后，在这个项目里应该是离线")
+	legacy, err := newApp(a.dataDir, 0)
+	if err != nil || len(legacy.active()) != 0 {
+		t.Fatalf("旧版未启用项目应保持离线 %v", err)
 	}
-	a2, err := newApp(a.dataDir, 0)
-	if err != nil || len(a2.active()) != 0 || !a2.config().Projects[0].Archived {
-		t.Fatalf("重启后应该还是归档的：%v", err)
+	if _, _, err := legacy.addProject(context.Background(), newProject{Code: testCode, Dir: dir}); err == nil {
+		t.Fatal("不能未经确认就分享旧目录")
 	}
-	if err := a.restoreProject(pid); err != nil {
-		t.Fatal(err)
+	p, _, err := legacy.addProject(context.Background(), newProject{Code: testCode, Dir: dir, Join: true})
+	if err != nil || !p.getStore().Has(id) || p.config().LegacyOffline {
+		t.Fatalf("主动重新加入失败 %v", err)
 	}
-	syncFrom(b, a)
-	if !peerNamed(b.pj(), "A").Online || !a.pj().getStore().Has(id) {
-		t.Error("恢复以后应该照旧")
-	}
-
 	if err := a.removeProject(pid); err != nil {
 		t.Fatal(err)
 	}
@@ -321,7 +316,7 @@ func TestFoldersDoNotOverlap(t *testing.T) {
 	}
 }
 
-// 下载存到各自项目的"备份"里；归档时停下，恢复后接着下；移除项目时从列表里拿掉。
+// 下载存到各自项目的"备份"里；移除项目时从列表里拿掉。
 func TestDownloadsFollowProject(t *testing.T) {
 	a, b := newTestApp(t, "A"), newTestApp(t, "B")
 	const code2 = "第二个项目 2"
@@ -336,19 +331,8 @@ func TestDownloadsFollowProject(t *testing.T) {
 	if err := b.pj().startDownloads(a.me().ID, []string{store.OutDirName + "/二.mp4"}); err == nil {
 		t.Error("第一个项目里没有 二.mp4，不应该拿得到")
 	}
-	if err := b.archiveProject(b2.id); err != nil {
-		t.Fatal(err)
-	}
-	b.scheduleDownloads()
-	if v := b.downloadsView(); len(v) != 1 || v[0].State != "archived" || v[0].Project != b2.id {
-		t.Fatalf("项目归档了，下载应该停着：%+v", v)
-	}
-	if err := b.restoreProject(b2.id); err != nil {
-		t.Fatal(err)
-	}
-	syncFrom(b, a)
 	if v := waitDownloads(t, b); v[0].State != "done" {
-		t.Fatalf("恢复后应该接着下完：%+v", v)
+		t.Fatalf("应成功备份：%+v", v)
 	}
 	if got := readFile(t, filepath.Join(b.project(b2.id).config().ShareDir, store.BackupDirName, "A", "二.mp4")); got != "二" {
 		t.Errorf("内容不对：%q", got)

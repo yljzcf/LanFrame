@@ -311,7 +311,7 @@ function videoRow(v, ownerId, sub) {
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtSize(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
     ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
-    ${n ? `<span class="badge count" title="${n} 条批注">${n}</span>` : ''}</div>
+    ${n ? `<span class="badge count" title="${n} 条批注和回复">${n}</span>` : ''}</div>
     ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
       ${btn('share', '分享', `data-vtool="share" title="分享${noun(v)}：复制一个直接打开这个${noun(v)}的链接"`)}
       ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
@@ -1326,7 +1326,34 @@ function threads() {
 }
 
 const expanded = new Set(); // 展开了完整内容的卡片
-let replyDraft = null;       // 正在写的回复：{ root, edit, text, atts }
+let replyDraft = null;       // 正在写的回复：{ root, to, edit, text, atts, mentions }，to 是在回复哪一条回复，回复原批注时是 null
+
+// repliedTo：r 回复的是别的回复时，返回被回复的人；回复的是原批注时返回 null。
+// 记录里带着被回复的内容（quote），和原批注的作者、各个版本的文字对得上的，就是在回复原批注
+function repliedTo(r) {
+  const q = r.quote;
+  const root = anns.items.find((x) => x.id === r.replyTo);
+  if (!q || (root && q.author === root.author && root.history.some((h) => h.content.text === q.text))) return null;
+  // 默认是"@昵称"开头的，前面只用再加"回复"两个字
+  const at = [rawName(q.author, q.authorName), q.authorName].some((n) => n && r.content.text.startsWith(`@${n}`));
+  // 原批注删了的，不再显示被回复的内容
+  return { lead: at ? '回复 ' : `回复 ${nameOf(q.author, q.authorName)}：`, text: root ? q.text : '' };
+}
+
+// replyTo 把正在写的回复换成回复 a 这一条（a 是空的就是回复原批注），默认 @ 对方。写到一半换人，写好的内容留着
+function replyTo(a) {
+  const d = replyDraft;
+  if (d.to?.at && d.text.startsWith(d.to.at)) {
+    d.text = d.text.slice(d.to.at.length);
+    d.mentions = d.mentions.filter((m) => m.id !== d.to.author || d.text.includes(`@${m.name}`));
+  }
+  d.to = a ? { id: a.id, author: a.author, name: nameOf(a.author, a.authorName), at: '' } : null;
+  const name = a && a.author !== S.me.id && rawName(a.author, a.authorName);
+  if (!name || d.text.includes(`@${name}`)) return;
+  d.to.at = `@${name} `;
+  d.text = d.to.at + d.text;
+  d.mentions = [...d.mentions.filter((m) => m.id !== a.author), { id: a.author, name }];
+}
 
 // textHTML 是批注文字，@ 的人加上高亮（@ 我的更醒目）。文字里写的是 @ 时的昵称，对方改过名的就不高亮了
 function textHTML(c) {
@@ -1377,11 +1404,12 @@ function cardHTML(a, replies) {
 }
 
 function replyHTML(r, open) {
+  const to = repliedTo(r);
   return `<div class="reply" data-id="${r.id}">
     <div class="reply-head"><span class="author">${esc(nameOf(r.author, r.authorName))}</span>
       <span class="muted">${fmtTime(r.created)}${r.history.length > 1 ? ' · 已修改' : ''}</span></div>
-    <div class="text" data-act="expand">${contentHTML(r.content, open, '')}</div>
-    ${r.canEdit ? `<div class="actions">${btn('edit', '修改', 'data-act="edit"')}${btn('trash', '删除', 'data-act="delete" class="danger"')}</div>` : ''}
+    <div class="text" data-act="expand">${to ? `<span class="reply-to" title="${esc(to.text.slice(0, 120))}">${esc(to.lead)}</span>` : ''}${contentHTML(r.content, open, '')}</div>
+    <div class="actions">${r.canEdit ? btn('edit', '修改', 'data-act="edit"') + btn('trash', '删除', 'data-act="delete" class="danger"') : ''}${btn('reply', '回复', `data-act="reply" title="回复 ${esc(nameOf(r.author, r.authorName))} 的这一条"`)}</div>
   </div>`;
 }
 
@@ -1391,12 +1419,14 @@ function orphanHTML(key, replies) {
   return `<div class="card orphan ${open ? 'expanded' : ''}" data-orphan="${key}">
     <div class="orphan-head">原批注已被作者删除</div>
     <div class="replies">${replies.map((r) => replyHTML(r, open)).join('')}</div>
+    ${replyDraft?.root === key ? replyBoxHTML() : ''}
   </div>`;
 }
 
 function replyBoxHTML() {
   const d = replyDraft;
   return `<div class="reply-box">
+    ${d.to ? `<div class="reply-to">回复 ${esc(d.to.name)}</div>` : ''}
     <textarea placeholder="写回复（输入 @ 提醒同事，可以直接粘贴图片），Ctrl+Enter 发送">${esc(d.text)}</textarea>
     ${d.atts.length ? `<div class="reply-atts">${d.atts.map((n, i) => `<div class="att"><img src="${inP(`/images/${n}`)}"><button data-rb="unatt" data-i="${i}" title="移除">×</button></div>`).join('')}</div>` : ''}
     <div class="row"><span class="error" id="rb-err"></span><span class="spacer"></span>
@@ -1472,9 +1502,13 @@ $('#comment-list').addEventListener('click', async (e) => {
       return;
     }
     if (act === 'reply') {
-      if (replyDraft?.root !== root.id) replyDraft = { root: root.id, edit: null, text: '', atts: [], mentions: [] };
+      const key = card.dataset.id || card.dataset.orphan;
+      if (replyDraft?.root !== key) replyDraft = { root: key, edit: null, text: '', atts: [], mentions: [] };
+      if (!replyDraft.edit) replyTo(a === root ? null : a);
       renderComments();
-      $(`.card[data-id="${root.id}"] .reply-box textarea`)?.focus();
+      const ta = $('#comment-list .reply-box textarea');
+      ta?.focus();
+      ta?.setSelectionRange(ta.value.length, ta.value.length);
       return;
     }
     if (act === 'edit') {
@@ -1482,7 +1516,7 @@ $('#comment-list').addEventListener('click', async (e) => {
         // 回复就在卡片里改，不进画面标注编辑器
         replyDraft = { root: a.replyTo, edit: a.id, text: a.content.text, atts: [...(a.content.attachments || [])], mentions: mentionsOf(a.content) };
         renderComments();
-        $(`.card[data-id="${a.replyTo}"] .reply-box textarea`)?.focus();
+        $('#comment-list .reply-box textarea')?.focus();
         return;
       }
       if (editor) return;
@@ -1523,14 +1557,14 @@ async function onReplyBoxClick(e) {
 async function sendReply() {
   const d = replyDraft;
   const text = d.text.trim();
-  if (!text && !d.atts.length) {
+  if ((!text || text === d.to?.at.trim()) && !d.atts.length) { // 只有默认带上的 @ 也算没写
     $('#rb-err').textContent = '写点文字或者加一张图';
     return;
   }
   try {
     const mentions = pickMentions(text, d.mentions);
     if (d.edit) await post(inP(`/annotations/${d.edit}/edit`), { content: { text, attachments: d.atts, mentions } });
-    else await post(inP('/annotations'), { replyTo: d.root, content: { text, attachments: d.atts, mentions } });
+    else await post(inP('/annotations'), { replyTo: d.to?.id || d.root, content: { text, attachments: d.atts, mentions } });
     replyDraft = null;
     await loadAnns();
   } catch (err) {
@@ -2050,8 +2084,9 @@ async function exportImgs(names) {
 async function exportReplies(rs) {
   const out = [];
   for (const r of rs || []) {
+    const to = repliedTo(r);
     out.push(`<div class="reply"><b>${esc(nameOf(r.author, r.authorName))}</b> <span class="muted">${fmtTime(r.created)}</span>
-      <div class="text">${esc(r.content.text)}</div>${await exportImgs(r.content.attachments)}</div>`);
+      <div class="text">${to ? `<span class="muted">${esc(to.lead)}</span>` : ''}${esc(r.content.text)}</div>${await exportImgs(r.content.attachments)}</div>`);
   }
   return out.join('');
 }

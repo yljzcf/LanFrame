@@ -28,6 +28,9 @@ type InboxItem struct {
 //   - reply：回复了我，或者回复了我写的批注、我回复过的讨论；
 //   - comment：在我的视频上写的批注和回复。
 //
+// 回复的是讨论里某一条回复时，只提醒被回复的人、原批注的作者（都是 reply）和视频的主人（comment），
+// 还有 @ 到的人；讨论里的其他人不提醒。
+//
 // 自己写的、已经删除的不算；一条记录只出一条提醒，按 mention、reply、comment 的顺序取第一个符合的。
 func (s *Store) Inbox(me string) []InboxItem {
 	s.mu.Lock()
@@ -60,6 +63,25 @@ func (s *Store) Inbox(me string) []InboxItem {
 		}
 		return false
 	}
+	// said：q 引用的就是 c（修改过的，每个版本都算）
+	said := func(c *Record, q *Quote) bool {
+		return c.Author == q.Author && (c.Content.Text == q.Text || slices.ContainsFunc(edits[c.ID], func(e *Record) bool {
+			return e.Author == c.Author && e.Content.Text == q.Text
+		}))
+	}
+	// toReply：r 回复的是讨论里的另一条回复，不是原批注
+	toReply := func(r *Record) bool {
+		if r.ReplyTo == "" || r.Quote == nil {
+			return false
+		}
+		if root := creates[r.ReplyTo]; root != nil {
+			return !said(root, r.Quote)
+		}
+		// 原批注删了：被回复的不是原批注的作者，或者找得到被回复的那一条
+		return !wroteAnn(r.Quote.Author, r.ReplyTo) || slices.ContainsFunc(threads[r.ReplyTo], func(x *Record) bool {
+			return x.ID != r.ID && said(x, r.Quote)
+		})
+	}
 	items := []InboxItem{}
 	for ann, c := range creates {
 		if c.Author == me {
@@ -84,11 +106,15 @@ func (s *Store) Inbox(me string) []InboxItem {
 				Frame: c.Content.Frame, Text: summary(latest), IsReply: c.ReplyTo != "",
 			}
 		}
-		kind := ""
+		kind, direct := "", toReply(c)
 		switch {
+		case direct && c.Quote.Author == me: // 回复时默认会 @ 对方，说"回复了你"更清楚
+			kind = "reply"
 		case slices.Contains(c.Content.Mentions, me):
 			kind = "mention"
-		case c.ReplyTo != "" && ((c.Quote != nil && c.Quote.Author == me) || spoke(root, c.Time)):
+		case direct && wroteAnn(me, c.ReplyTo):
+			kind = "reply"
+		case !direct && c.ReplyTo != "" && ((c.Quote != nil && c.Quote.Author == me) || spoke(root, c.Time)):
 			kind = "reply"
 		case c.Video.Owner == me:
 			kind = "comment"
@@ -116,6 +142,9 @@ func (s *Store) Inbox(me string) []InboxItem {
 	})
 	return items
 }
+
+// wroteAnn：批注 ann 是不是 id 写的。批注 ID 前半段就是作者标记，批注删了也认得出来。
+func wroteAnn(id, ann string) bool { return AuthorTag(id) == ann[:16] }
 
 // summary 是提醒里显示的一小段内容。
 func summary(c Content) string {

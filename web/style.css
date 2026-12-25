@@ -290,6 +290,9 @@ a { color: var(--accent); }
 .reply-head .muted { margin-left: auto; }
 .reply .text { font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 2px 0 4px; }
 .card:not(.expanded) .reply .text { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 回复的是别人的回复时，写明在回谁 */
+.reply-to { color: var(--muted); font-size: 12px; }
+.orphan .reply-box { margin-left: 12px; }
 .orphan-head { font-size: 12px; color: var(--muted); font-style: italic; }
 .reply-box { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; cursor: default; }
 .reply-box textarea { height: 56px; resize: vertical; font-size: 14px; }

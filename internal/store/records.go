@@ -465,13 +465,13 @@ func (s *Store) AnnotatedFPs() map[string]bool {
 	return out
 }
 
-// AnnCounts 是每个视频的批注数（不算已删除的，也不算回复）。
+// AnnCounts 是每个视频的批注和回复一共有多少条（不算已删除的）。
 func (s *Store) AnnCounts() map[string]int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	counts := map[string]int{}
 	for _, r := range s.recs {
-		if r.Type == "create" && r.ReplyTo == "" {
+		if r.Type == "create" {
 			counts[r.Video.FP]++
 		}
 	}

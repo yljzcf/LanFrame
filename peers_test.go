@@ -140,6 +140,54 @@ func TestSyncOneWay(t *testing.T) {
 	}
 }
 
+// 回复别人的回复：挂在最上面那条批注下，记着回的是谁，对方收到"回复了你"；左侧的数字把回复也算上，删掉的不算。
+func TestReplyToReply(t *testing.T) {
+	a, b := newTestApp(t, "A"), newTestApp(t, "B")
+	serve(t, b, a)
+	const fp = "0123456789abcdef0123456789abcdef"
+	reply := func(x *App, to, text string) string {
+		t.Helper()
+		body, _ := json.Marshal(map[string]any{"replyTo": to, "content": store.Content{Text: text}})
+		w := localPost(t, x, "/annotations", string(body))
+		if w.Code != http.StatusOK {
+			t.Fatalf("回复失败：%d %s", w.Code, w.Body.String())
+		}
+		var created struct{ ID string }
+		json.Unmarshal(w.Body.Bytes(), &created)
+		return created.ID
+	}
+	root := annotate(t, a, "原批注", "")
+	syncFrom(a, b)
+	first := reply(b, root, "B 的回复")
+	syncFrom(a, b)
+	second := reply(a, first, "回 B 的回复")
+	syncFrom(a, b)
+
+	r := b.pj().getStore().Get(second)
+	if r == nil || r.ReplyTo != root || r.Quote == nil || r.Quote.Author != b.me().ID || r.Quote.Text != "B 的回复" {
+		t.Fatalf("应该挂在原批注下，并记着回的是 B 的哪一条：%+v", r)
+	}
+	kinds := map[string]string{}
+	for _, it := range b.pj().inboxItems() {
+		kinds[it.ID] = it.Kind
+	}
+	if kinds[second] != "reply" {
+		t.Fatalf("B 应该收到“回复了你”：%v", kinds)
+	}
+	for _, x := range []*App{a, b} {
+		if n := x.pj().getStore().AnnCounts()[fp]; n != 3 {
+			t.Fatalf("1 条批注加 2 条回复应该是 3，实际 %d", n)
+		}
+	}
+	if w := localPost(t, a, "/annotations/"+second+"/delete", "{}"); w.Code != http.StatusOK {
+		t.Fatalf("删除回复失败：%d %s", w.Code, w.Body.String())
+	}
+	syncFrom(a, b)
+	if n := b.pj().getStore().AnnCounts()[fp]; n != 2 {
+		t.Fatalf("删掉一条回复后应该是 2，实际 %d", n)
+	}
+}
+
 // 送来的东西和自己去拉的一样要检查：没有通行证、签名不对、别的项目的、没人用的图片、内容对不上的图片都不收。
 func TestPushRejectsBad(t *testing.T) {
 	a, b := newTestApp(t, "A"), newTestApp(t, "B")

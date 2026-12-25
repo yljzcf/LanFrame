@@ -179,7 +179,7 @@ function layoutDemo() {
 
 const demoTag = '<span class="tag demo-tag">示例</span>';
 const demoListHTML = () => `<div class="group-head"><span class="dot on"></span>小王${demoTag}${btn('folder', '文件', 'class="mini files-btn" data-demo="files" tabindex="-1"')}</div>
-  <div class="demo-item active"><span class="name-col"><span class="name">${ico('film', 'kind-ico')}示例_EP01_v02</span></span><span class="badge">1</span></div>
+  <div class="demo-item active"><span class="name-col"><span class="name">${ico('film', 'kind-ico')}示例_EP01_v02</span></span><span class="badge count">1</span></div>
   <div class="video-tools">${btn('backup', '备份', 'data-demo="backup" tabindex="-1"')}${btn('share', '分享', 'data-demo="share" tabindex="-1"')}${btn('export', '导出', 'data-demo="export" tabindex="-1"')}</div>`;
 const demoCommentHTML = () => `<div class="demo-card"><div class="card-head"><span class="author">小王</span>${demoTag}<span class="spacer"></span><span class="muted">刚刚</span></div>
   <div class="card-main"><div class="text">这里的字幕早了两帧 <span class="at me">@${esc(S.me.name)}</span></div><div class="tc">00:00:02:10</div>
@@ -310,7 +310,7 @@ const helpTopics = () => [
   { icon: 'users', title: '成员', brief: '请同事加入，找不到人时', steps: [
     STEPS.invite(),
     { at: '#btn-people', side: 'bottom', icon: 'users', title: '谁在这个项目里', html: '同事没出现，点开看看：下面会列出开着程序、但还没加入的电脑。还是没有，就在里面按 IP 添加。' },
-    { at: '#btn-people', side: 'bottom', icon: 'download', title: '对方还没装程序', html: `请对方用浏览器打开 ${myAddrs()} 下载，双击运行，允许防火墙和本地网络访问。` },
+    { at: '#btn-people', side: 'bottom', icon: 'download', title: '对方还没装程序', html: `请对方用浏览器打开 ${myAddrs()} 下载，双击运行，系统询问权限时都点“允许”。` },
   ] },
   { icon: 'bell', title: '提醒', brief: '谁批注了你、@ 了你', steps: [
     STEPS.inbox(),

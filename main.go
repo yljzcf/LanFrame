@@ -54,10 +54,13 @@ func main() {
 	}
 
 	url := fmt.Sprintf("http://localhost:%d/", *port)
+	cfg, err := loadConfig(*dataDir)
+	if err != nil {
+		fatal("局域网审片无法启动。", err)
+	}
 	var ln net.Listener
-	var err error
 	for try := 0; ; try++ {
-		if ln, err = net.Listen("tcp", fmt.Sprintf(":%d", *port)); err == nil {
+		if ln, err = net.Listen("tcp", listenAddr(cfg, *port)); err == nil {
 			break
 		}
 		// 自动更新后重启：旧版本还没退出，等它让出端口。等不到就算了，旧版本还在运行，不弹框
@@ -100,7 +103,7 @@ func main() {
 	}
 	app.start()
 	platform.SetKeepAwake(!app.paused())
-	go func() { log.Fatal(http.Serve(ln, app.routes())) }()
+	go app.serve(ln)
 
 	log.Printf("已启动 %s：%s（开机启动：%v，自动更新后重启：%v，服务暂停：%v）", version, url, *autostart, *restart, app.paused())
 	switch {

@@ -223,8 +223,13 @@ func (a *App) connect(ctx context.Context, id, addr, rev string) (*link, error) 
 	return l, nil
 }
 
-// peerDo 带着这个项目的通行证向同事的 /peer/ 接口要东西。通行证失效了（对方重启过）时重新握手，再试一次。
+// peerDo 带着这个项目的通行证向同事的 /peer/ 接口要东西。
 func (pj *Project) peerDo(ctx context.Context, c *http.Client, id, addr, path string, header http.Header) (*http.Response, error) {
+	return pj.peerSend(ctx, c, id, addr, http.MethodGet, path, header, nil)
+}
+
+// peerSend 带着这个项目的通行证向同事的 /peer/ 接口发一个请求。通行证失效了（对方重启过）时重新握手，再试一次。
+func (pj *Project) peerSend(ctx context.Context, c *http.Client, id, addr, method, path string, header http.Header, body []byte) (*http.Response, error) {
 	a := pj.app
 	for fresh := false; ; fresh = true {
 		token := a.peers.token(id, pj.id)
@@ -237,7 +242,7 @@ func (pj *Project) peerDo(ctx context.Context, c *http.Client, id, addr, path st
 				return nil, errNotMember
 			}
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+path, nil)
+		req, err := http.NewRequestWithContext(ctx, method, "http://"+addr+path, bytes.NewReader(body))
 		if err != nil {
 			return nil, err
 		}

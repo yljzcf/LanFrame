@@ -29,6 +29,20 @@ type Config struct {
 	ManualPeers []string        `json:"manualPeers,omitempty"`
 	SilentStart bool            `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
 	Paused      bool            `json:"paused,omitempty"`      // 程序留在后台，但不分享、不同步
+	PermsAsked  bool            `json:"permsAsked,omitempty"`  // 第一次打开时的系统权限已经问过，见 perms.go
+}
+
+// loadConfig 读配置，还没有时是空的。
+func loadConfig(dataDir string) (Config, error) {
+	var c Config
+	data, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return c, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &c)
+	}
+	return c, err
 }
 
 type App struct {
@@ -40,6 +54,7 @@ type App struct {
 	stream   *http.Client // 转发视频，不设总超时
 	upd      *updater
 	dl       *downloads // 从同事那里拿的文件，见 downloads.go
+	perms    *perms     // 系统权限，见 perms.go
 
 	mu       sync.Mutex
 	id       *store.Identity
@@ -72,15 +87,10 @@ func newApp(dataDir string, port int) (*App, error) {
 			ResponseHeaderTimeout: 10 * time.Second,
 		}},
 	}
-	data, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if a.cfg, err = loadConfig(dataDir); err != nil {
 		return nil, err
 	}
-	if err == nil {
-		if err := json.Unmarshal(data, &a.cfg); err != nil {
-			return nil, err
-		}
-	}
+	a.perms = newPerms(a)
 	a.dl = loadDownloads(dataDir, a.cfg.Projects)
 	for _, c := range a.config().Projects {
 		if c.Archived {
@@ -296,10 +306,14 @@ func (pj *Project) fixVersionName(fp string) (string, error) {
 }
 
 func (a *App) start() {
-	go a.discoveryLoop()
+	go func() {
+		<-a.perms.asked // 一碰局域网系统就会询问，等用户在引导页上点了"允许"再开始
+		go a.discoveryLoop()
+		go a.manualLoop()
+		go a.subnetScanLoop()
+		go a.permLoop()
+	}()
 	go a.syncLoop()
-	go a.manualLoop()
-	go a.subnetScanLoop()
 	go a.updateLoop()
 	go a.downloadLoop()
 	go func() {

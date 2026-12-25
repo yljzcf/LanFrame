@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -87,6 +88,135 @@ func TestSyncBetweenApps(t *testing.T) {
 	syncFrom(b, a)
 	if !b.pj().getStore().Has(created.ID) {
 		t.Fatal("B 没有同步到 A 的批注")
+	}
+}
+
+// annotate 让 a 在网页上写一条批注，返回批注 ID。shot 是截图的文件名，没有就给空的。
+func annotate(t *testing.T, a *App, text, shot string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"video":   store.VideoRef{FP: "0123456789abcdef0123456789abcdef", Name: "x.mp4", Owner: a.me().ID, OwnerName: "主人", FPS: 25},
+		"content": store.Content{Frame: 10, Seconds: 0.4, Text: text, Shot: shot},
+	})
+	w := localPost(t, a, "/annotations", string(body))
+	if w.Code != http.StatusOK {
+		t.Fatalf("写批注失败：%d %s", w.Code, w.Body.String())
+	}
+	var created struct{ ID string }
+	json.Unmarshal(w.Body.Bytes(), &created)
+	return created.ID
+}
+
+var testPNG = []byte("\x89PNG\r\n\x1a\n测试图片")
+
+// 只有 A 连得上 B、B 连不上 A 时，A 的批注、截图、删除也能到 B。
+func TestSyncOneWay(t *testing.T) {
+	a, b := newTestApp(t, "A"), newTestApp(t, "B")
+	serve(t, b, a) // B 不知道 A
+	sa, sb := a.pj().getStore(), b.pj().getStore()
+	shot, err := sa.PutImage(testPNG, "png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, theirs := annotate(t, a, "A 写的", shot), annotate(t, b, "B 写的", "")
+
+	syncFrom(a, b)
+	if !sa.Has(theirs) || !sb.Has(mine) {
+		t.Fatalf("同步一轮后两边都应该有对方的批注：A 有 B 的 %v，B 有 A 的 %v", sa.Has(theirs), sb.Has(mine))
+	}
+	if data, err := os.ReadFile(sb.ImagePath(shot)); err != nil || !bytes.Equal(data, testPNG) {
+		t.Fatalf("B 应该收到 A 的截图：%v", err)
+	}
+	if n := len(b.peers.Snapshot()); n != 0 {
+		t.Fatalf("B 应该一直没有发现别人，结果有 %d 个", n)
+	}
+
+	if w := localPost(t, a, "/annotations/"+mine+"/delete", "{}"); w.Code != http.StatusOK {
+		t.Fatalf("删除批注失败：%d %s", w.Code, w.Body.String())
+	}
+	syncFrom(a, b)
+	if !sb.IsDeleted(mine) || sb.Has(mine) {
+		t.Fatal("A 删掉的批注，B 那里也应该删掉")
+	}
+}
+
+// 送来的东西和自己去拉的一样要检查：没有通行证、签名不对、别的项目的、没人用的图片、内容对不上的图片都不收。
+func TestPushRejectsBad(t *testing.T) {
+	a, b := newTestApp(t, "A"), newTestApp(t, "B")
+	addr := serve(t, b, a)
+	syncFrom(a, b)
+	st := b.pj().getStore()
+	d := Device{ID: b.me().ID, Addr: addr}
+	post := func(path string, data []byte) int {
+		t.Helper()
+		code, err := a.pj().peerPost(context.Background(), d, path, data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return code
+	}
+
+	shot, _ := a.pj().getStore().PutImage(testPNG, "png")
+	id := annotate(t, a, "原来的内容", shot)
+	good := *a.pj().getStore().Get(id)
+	forged := good
+	content := *good.Content
+	content.Text = "被改过的内容"
+	forged.Content = &content
+	other := good
+	other.Project = strings.Repeat("0", 16)
+	for name, r := range map[string]store.Record{"内容被改过": forged, "别的项目": other} {
+		data, _ := json.Marshal(r)
+		if code := post("/peer/record", data); code != http.StatusBadRequest || st.Has(id) {
+			t.Fatalf("%s的记录不应该收下：%d", name, code)
+		}
+	}
+	if code := post("/peer/image/"+shot, testPNG); code != http.StatusNotFound {
+		t.Fatalf("没有批注用到的图片不应该收下：%d", code)
+	}
+
+	data, _ := json.Marshal(good)
+	resp, err := http.Post("http://"+addr+"/peer/record", "application/json", bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || st.Has(id) {
+		t.Fatalf("没有通行证不应该能送：%d", resp.StatusCode)
+	}
+	if code := post("/peer/record", data); code != http.StatusOK || !st.Has(id) {
+		t.Fatalf("正常的记录应该收下：%d", code)
+	}
+	if code := post("/peer/image/"+shot, []byte("别的内容")); code != http.StatusBadRequest {
+		t.Fatalf("内容对不上的图片不应该收下：%d", code)
+	}
+	if _, err := os.Stat(st.ImagePath(shot)); err == nil {
+		t.Fatal("内容对不上的图片不应该存下来")
+	}
+	if code := post("/peer/image/"+shot, testPNG); code != http.StatusOK {
+		t.Fatalf("缺的图片应该收下：%d", code)
+	}
+}
+
+// 对方不收的记录，下一轮不再送。
+func TestRefusedRecordNotResent(t *testing.T) {
+	a, bad := newTestApp(t, "A"), newTestApp(t, "不收")
+	var posts atomic.Int32
+	mux := http.NewServeMux()
+	mux.Handle("/", bad.routes())
+	mux.HandleFunc("POST /peer/record", func(w http.ResponseWriter, r *http.Request) {
+		posts.Add(1)
+		http.Error(w, "不收", http.StatusBadRequest)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	introduce(bad, a, srv.URL)
+	annotate(t, a, "A 写的", "")
+	for range 3 {
+		syncFrom(a, bad)
+	}
+	if n := posts.Load(); n != 1 {
+		t.Fatalf("对方不收的记录送了 %d 次，应该只送 1 次", n)
 	}
 }
 

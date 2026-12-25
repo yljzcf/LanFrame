@@ -217,6 +217,9 @@ func validateRecord(r *Record, project string) error {
 	return nil
 }
 
+// Validate 检查一条记录是不是这个项目的、完整的、由作者本人签名的。
+func (r *Record) Validate(project string) error { return validateRecord(r, project) }
+
 // Add 校验并保存一条记录。返回 false 表示已存在或被拒绝（比如批注已被删除）。
 func (s *Store) Add(r *Record) (bool, error) {
 	if err := validateRecord(r, s.project); err != nil {
@@ -378,6 +381,15 @@ func (s *Store) PutImage(data []byte, ext string) (string, error) {
 		return name, nil
 	}
 	return name, WriteFileAtomic(path, data)
+}
+
+// AddImage 保存从同事那里来的图片。图片名就是内容的哈希，对不上的不收。
+func (s *Store) AddImage(name string, data []byte) error {
+	sum := sha256.Sum256(data)
+	if !ValidImageName(name) || hex.EncodeToString(sum[:]) != strings.SplitN(name, ".", 2)[0] {
+		return errors.New("图片内容和名字对不上")
+	}
+	return WriteFileAtomic(s.ImagePath(name), data)
 }
 
 func sortRecords(rs []*Record) {

@@ -37,6 +37,10 @@ func (a *App) routes() http.Handler {
 	peer.HandleFunc("GET /peer/records", a.forPeer((*Project).peerRecords))
 	peer.HandleFunc("GET /peer/record/{id}", a.forPeer((*Project).peerRecord))
 	peer.HandleFunc("GET /peer/image/{name}", a.forPeer((*Project).peerImage))
+	// 同事送来这台电脑缺的批注和图片，见 pushTo
+	peer.HandleFunc("POST /peer/record", a.forPeer((*Project).peerAddRecord))
+	peer.HandleFunc("GET /peer/missing-images", a.forPeer((*Project).peerMissingImages))
+	peer.HandleFunc("POST /peer/image/{name}", a.forPeer((*Project).peerAddImage))
 	// 共享文件夹里的文件，给同事浏览和下载（只读），见 files.go
 	peer.HandleFunc("GET /peer/files", a.forPeer((*Project).peerFiles))
 	peer.HandleFunc("GET /peer/file", a.forPeer((*Project).peerFile))
@@ -53,6 +57,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
+	api.HandleFunc("POST /api/perms/{action}", a.apiPerms) // 系统权限，见 perms.go
 	api.HandleFunc("POST /api/update/check", a.apiUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", a.apiUpdateApply)
 	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 downloads.go
@@ -105,7 +110,7 @@ func (a *App) routes() http.Handler {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web)))
 	mux.HandleFunc("GET /favicon.png", favicon)
 	mux.HandleFunc("GET /{$}", a.index)
-	return a.pausedGate(mux)
+	return a.noteInbound(a.pausedGate(mux))
 }
 
 // notFromBrowser：/peer/ 只给其他电脑上的审片程序用。浏览器发的请求都带 Sec-Fetch-Site，程序之间的请求不带，
@@ -253,6 +258,52 @@ func (pj *Project) peerImage(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, st.ImagePath(name))
 }
 
+// peerAddRecord 收下同事送来的一条批注记录，校验和自己去拉的一样（项目、作者、签名）。
+func (pj *Project) peerAddRecord(w http.ResponseWriter, r *http.Request) {
+	st := pj.getStore()
+	if st == nil {
+		httpErr(w, errors.New("共享文件夹打不开"), http.StatusServiceUnavailable)
+		return
+	}
+	var rec store.Record
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20)).Decode(&rec); err != nil {
+		httpErr(w, errors.New("记录不对"), http.StatusBadRequest)
+		return
+	}
+	if err := rec.Validate(pj.id); err != nil {
+		httpErr(w, err, http.StatusBadRequest)
+		return
+	}
+	if _, err := st.Add(&rec); err != nil { // 校验过了，剩下的是写不进硬盘
+		httpErr(w, err, http.StatusInternalServerError)
+		return
+	}
+	reply(w, nil)
+}
+
+// peerMissingImages 是批注里用到、这台电脑还没有的图片。
+func (pj *Project) peerMissingImages(w http.ResponseWriter, r *http.Request) {
+	names := []string{}
+	if st := pj.getStore(); st != nil {
+		names = append(names, st.MissingImages()...)
+	}
+	writeJSON(w, names)
+}
+
+// peerAddImage 收下同事送来的一张图片。只收批注里用到、还缺着的，别的不收。
+func (pj *Project) peerAddImage(w http.ResponseWriter, r *http.Request) {
+	st, name := pj.getStore(), r.PathValue("name")
+	if st == nil || !slices.Contains(st.MissingImages(), name) {
+		http.NotFound(w, r)
+		return
+	}
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+	if err == nil {
+		err = st.AddImage(name, data)
+	}
+	reply(w, err)
+}
+
 // downloadDir 是放安装包的文件夹：程序所在的文件夹；Mac 上是 .app 所在的文件夹。
 func downloadDir() string {
 	exe, err := os.Executable()
@@ -377,6 +428,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		"os":        runtime.GOOS,
 		"version":   version,
 		"update":    a.updateState(),
+		"perms":     a.permsView(),
 		"downloads": a.downloadsView(),
 		"projects":  projects,
 	}

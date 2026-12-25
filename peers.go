@@ -2,14 +2,14 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strconv"
@@ -398,7 +398,7 @@ func (a *App) syncPeer(p Device) {
 	}
 }
 
-// syncPeer 同步一个项目：对方的视频列表、项目信息，再补齐自己缺少的批注记录和图片。
+// syncPeer 同步一个项目：对方的视频列表、项目信息，再互相补齐批注记录和图片，自己缺的拉过来，对方缺的送过去。
 func (pj *Project) syncPeer(p Device) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -458,12 +458,75 @@ func (pj *Project) syncPeer(p Device) {
 		if err != nil {
 			continue
 		}
-		sum := sha256.Sum256(data)
-		if hex.EncodeToString(sum[:]) != strings.SplitN(name, ".", 2)[0] {
+		if err := st.AddImage(name, data); err != nil {
+			log.Printf("没有收下 %s 的图片 %s：%v", p.Name, name, err)
+		}
+	}
+	pj.pushTo(ctx, p, st, stubs)
+}
+
+// pushTo 把对方缺的批注记录和图片送过去。对方平时自己会来拉，但连接可能只有一个方向是通的（比如对方的 Mac
+// 没给程序"本地网络"权限，或者没发现这台电脑），这时只有连得上的一方能送。theirs 是对方已有的记录。
+func (pj *Project) pushTo(ctx context.Context, p Device, st *store.Store, theirs []store.RecordStub) {
+	has, deleted := map[string]bool{}, map[string]bool{}
+	for _, s := range theirs {
+		has[s.ID] = true
+		if s.Type == "delete" {
+			deleted[s.Ann] = true
+		}
+	}
+	mine := st.List()
+	sort.SliceStable(mine, func(i, j int) bool { return mine[i].Type == "delete" && mine[j].Type != "delete" })
+	for _, s := range mine {
+		// 对方不收的记录也隔一阵再送，和拉的时候分开记
+		if has[s.ID] || (s.Type != "delete" && deleted[s.Ann]) || pj.members.rejectedRecently("送给 "+p.ID, s.ID) {
 			continue
 		}
-		store.WriteFileAtomic(st.ImagePath(name), data)
+		r := st.Get(s.ID)
+		if r == nil {
+			continue // 刚被删了
+		}
+		data, err := json.Marshal(r)
+		if err != nil {
+			continue
+		}
+		switch code, err := pj.peerPost(ctx, p, "/peer/record", data); {
+		case err != nil:
+			return
+		case code == http.StatusBadRequest:
+			pj.members.reject("送给 "+p.ID, s.ID)
+			log.Printf("%s 没有收下记录 %s", p.Name, s.ID)
+		case code != http.StatusOK:
+			return // 对方的共享文件夹打不开之类的，下一轮再送
+		}
 	}
+	var missing []string
+	if pj.peerJSON(ctx, p.ID, p.Addr, "/peer/missing-images", &missing) != nil {
+		return
+	}
+	for _, name := range missing {
+		if !store.ValidImageName(name) {
+			continue
+		}
+		data, err := os.ReadFile(st.ImagePath(name))
+		if err != nil {
+			continue // 这台电脑也没有
+		}
+		if _, err := pj.peerPost(ctx, p, "/peer/image/"+name, data); err != nil {
+			return
+		}
+	}
+}
+
+// peerPost 给同事送一份东西，返回对方回应的状态码。
+func (pj *Project) peerPost(ctx context.Context, p Device, path string, data []byte) (int, error) {
+	resp, err := pj.peerSend(ctx, pj.app.client, p.ID, p.Addr, http.MethodPost, path, nil, data)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16)) // 读完才能接着用这个连接
+	return resp.StatusCode, nil
 }
 
 // fetchJSON 发一个请求，读回 JSON。

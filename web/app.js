@@ -134,12 +134,14 @@ async function refresh() {
   if (!s.me.name || !s.project) {
     if (cur) leaveVideo();
     renderVideos();
-    if (!modalKind) openAdd();
+    if (modalKind === 'perms') pollPerms();
+    else if (!modalKind) { if (S.perms.need) openPerms(); else openAdd(); }
     return;
   }
   indexPeople();
   $('#me').textContent = `${s.me.name} · 设备码 ${s.me.code}`;
   $('#paused-bar').hidden = !s.paused;
+  renderPermBar();
   if (renderUpdate()) return;
   renderUpdateSettings();
   renderAutoHint();
@@ -293,9 +295,13 @@ function versionedName(v) {
   return v.fileVer === v.version ? base : withVersion(base, v.version);
 }
 
+// unreadOf 是一个文件还没看的提醒数。红色只表示没看过，批注总数是灰色的
+const unreadOf = (fp) => inboxItems().filter((it) => !it.read && it.video.fp === fp).length;
+
 // 最新版本是主行，旧版本缩进列在下面。原主人那边已经没有这个文件、显示的是备份时，名字下面标"备份版"
 function videoRow(v, ownerId, sub) {
   const n = S.counts?.[v.fp] || 0;
+  const fresh = unreadOf(v.fp);
   const active = cur && cur.fp === v.fp && cur.owner === ownerId;
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
@@ -304,7 +310,8 @@ function videoRow(v, ownerId, sub) {
       ${v.backup ? `<span class="sub-note" title="原主人那边已经没有这个文件，这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtSize(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
-    ${n ? `<span class="badge" title="批注数">${n}</span>` : ''}</div>
+    ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
+    ${n ? `<span class="badge count" title="${n} 条批注">${n}</span>` : ''}</div>
     ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
       ${btn('share', '分享', `data-vtool="share" title="分享${noun(v)}：复制一个直接打开这个${noun(v)}的链接"`)}
       ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
@@ -334,7 +341,8 @@ function renderVideos() {
   const groups = [{ id: S.me.id, name: '我的分享', online: true, videos: S.mine || [], mine: true }];
   for (const p of S.peers || []) groups.push({ id: p.id, name: personName(p.id, p.name), online: p.online, videos: p.videos || [], files: p.files });
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp); // "备份中…"的按钮跟着变
-  const key = JSON.stringify([groups, S.counts, cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
+  const fresh = inboxItems().filter((it) => !it.read).map((it) => it.video.fp);
+  const key = JSON.stringify([groups, S.counts, fresh, cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
   let html = groups.map((g) => {
@@ -1702,7 +1710,11 @@ async function loadInbox(p) {
     fresh.forEach((it) => ib.known.add(it.id));
     fresh.slice(0, 3).reverse().forEach((it) => announce(it, p)); // 一下子来很多时只弹最新的几条
   }
-  if (p.id === pid && modalKind === 'inbox') renderInboxList();
+  if (p.id !== pid) return;
+  if (modalKind === 'inbox') renderInboxList();
+  renderVideos();
+  // 正在看的视频来了新批注：批注和提醒是分开取的，批注先到的话，要等提醒到了再记成看过
+  if (annVersion !== null) readCurrentVideo();
 }
 
 // announce 告诉用户来了新提醒：网页在后台时弹浏览器通知（点通知跳过去），在前台时页面上提示一下
@@ -1810,11 +1822,91 @@ function readCurrentVideo() {
   if (!cur || document.hidden || !inboxItems().some((it) => !it.read && it.video.fp === cur.fp)) return;
   const fp = cur.fp;
   inboxItems().forEach((it) => { if (it.video.fp === fp) it.read = true; });
+  renderVideos();
   post(inP('/inbox/read'), { fp }).then(refresh).catch(() => {});
 }
 document.addEventListener('visibilitychange', () => { if (!document.hidden) readCurrentVideo(); });
 
 $('#btn-inbox').onclick = () => S?.project && openInbox();
+
+// ---------- 系统权限 ----------
+// 询问框由系统一个个弹，程序只能触发、看结果、打开对应的设置，见 perms.go
+
+const PERMS = {
+  folder: { name: '共享文件夹', why: '读取放在桌面等位置的共享文件夹', path: '隐私与安全性 → 文件与文件夹 → 局域网审片', off: '打不开共享文件夹' },
+  firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你的视频', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
+  network: { name: '本地网络', why: '找到同事，拿他们的视频和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的视频和新批注' },
+};
+const permPath = (id) => (S.os === 'windows' ? '控制面板 → Windows 防火墙 → 允许应用通过防火墙，专用和公用两项都勾上' : `系统设置 → ${PERMS[id].path}`);
+let permsAsked = false; // 引导页上点过"允许"了
+
+function renderPermBar() {
+  const off = S.paused ? [] : S.perms.items.filter((p) => p.state === 'denied');
+  $('#perm-bar').hidden = !off.length;
+  const text = off.length ? `“${off.map((p) => PERMS[p.id].name).join('”“')}”权限没开：${off.map((p) => PERMS[p.id].off).join('；')}。` : '';
+  if ($('#perm-text').textContent !== text) $('#perm-text').textContent = text;
+  if (modalKind === 'perms') pollPerms();
+}
+$('#btn-perms').onclick = () => openPerms();
+
+// openPerms 是权限的引导页：第一次打开时先出现，之后有没开的权限时从顶部的提示打开
+function openPerms() {
+  permsAsked = !S.perms.need || S.perms.asking;
+  openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用局域网审片'}</h2>
+    <p class="muted" id="pm-lead"></p>
+    <div id="pm-list"></div>
+    <div class="modal-actions"><span class="error" id="pm-err"></span><span id="pm-actions" class="row"></span></div>`);
+  $('#modal-box').onclick = async (e) => {
+    const act = e.target.closest('[data-pm]')?.dataset;
+    if (!act) return;
+    $('#pm-err').textContent = '';
+    try {
+      if (act.pm === 'next') {
+        closeModal();
+        await refresh();
+        return;
+      }
+      if (act.pm === 'ask') permsAsked = true;
+      S.perms = await post(`/api/perms/${act.pm}`, { id: act.id });
+      renderPerms();
+    } catch (err) {
+      $('#pm-err').textContent = err.message;
+    }
+  };
+  pollPerms();
+}
+
+// pollPerms：引导页开着时，每次轮询都让程序重新看一遍，用户在系统设置里一打开，这里就变
+function pollPerms() {
+  renderPerms();
+  if (permsAsked) post('/api/perms/check').catch(() => {});
+}
+
+function renderPerms() {
+  if (!$('#pm-list')) return;
+  const { need, asking, items } = S.perms;
+  const waiting = permsAsked && (need || asking); // 系统的询问还没走完
+  const left = items.filter((p) => p.state !== 'ok');
+  const denied = items.some((p) => p.state === 'denied');
+  const put = (sel, html) => { const el = $(sel); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
+  put('#pm-lead', !permsAsked ? `程序要用下面 ${items.length} 项权限。点“允许”后，系统会依次询问，每一个都点“允许”就行。`
+    : waiting ? '系统正在询问，请在弹出来的窗口里点“允许”。没看到的话，可能被浏览器挡住了。'
+      : denied ? '还有没开的。系统弹出了询问的，点“允许”；没弹出的，点“设置”，把“局域网审片”打开。开了以后这里会自动变。'
+        : left.length ? '没有发现被关掉的权限。' : '需要的权限都开了。');
+  put('#pm-list', items.map((p) => {
+    const ask = !permsAsked || (waiting && p.state !== 'ok');
+    const [cls, icon, word] = ask ? ['', 'clock', permsAsked ? '等待允许' : '还没问']
+      : { ok: ['ok', 'check', '已允许'], denied: ['denied', 'x', '没开'], unknown: ['', 'help', '没法确认'] }[p.state];
+    let tip = '';
+    if (!ask && p.state === 'unknown' && p.id === 'network') tip = '这台电脑现在没连局域网，连上以后再看。';
+    else if (!ask && p.state !== 'ok') tip = `${p.state === 'unknown' ? `用手机连同一个 WiFi，打开 ${myAddrs()}，能打开就是通的。` : ''}位置：${esc(permPath(p.id))}`;
+    return `<div class="perm"><div class="p-what"><b>${PERMS[p.id].name}</b> <span class="muted">${PERMS[p.id].why}</span>${tip ? `<div class="hint">${tip}</div>` : ''}</div>
+      <span class="p-state ${cls}">${ico(icon)}${word}</span>${tip ? btn('settings', '设置', `data-pm="open" data-id="${p.id}" title="打开系统设置"`) : ''}</div>`;
+  }).join(''));
+  put('#pm-actions', !permsAsked ? btn('check', '允许', 'class="primary" data-pm="ask" title="让系统依次询问这几项权限"')
+    : waiting ? btn('spinner', '等待', 'disabled')
+      : S.me.name ? btn('x', '关闭', 'data-pm="next"') : btn('start', '继续', 'class="primary" data-pm="next" title="填用户名，加入项目"'));
+}
 
 // ---------- 成员 ----------
 
@@ -2273,7 +2365,7 @@ function askConfirm(title, body, okText, okIcon = 'trash', okTitle = '') {
   });
 }
 $('#modal').addEventListener('click', (e) => {
-  if (e.target.id === 'modal' && modalKind !== 'add-first') closeModal();
+  if (e.target.id === 'modal' && modalKind !== 'add-first' && !(modalKind === 'perms' && !S.me.name)) closeModal();
 });
 
 // pickerHTML 和 mountPicker：网页里的文件夹选择器。浏览器拿不到本地路径，由程序列出目录（/api/fs）。

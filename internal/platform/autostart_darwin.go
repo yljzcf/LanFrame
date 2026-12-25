@@ -11,6 +11,8 @@ import (
 
 // Mac 的开机启动：在 ~/Library/LaunchAgents 里放一个启动项，登录时由系统启动程序。
 
+// launchAgentLabel 和 .app 的 CFBundleIdentifier 一样。启动项里写明属于这个 .app，开机启动的和双击打开的
+// 在系统看来是同一个程序，"本地网络"等权限只用允许一次。
 const launchAgentLabel = "local.lan-video-review"
 
 func autostartPath() string {
@@ -58,6 +60,8 @@ func SetAutostart(on bool, args []string) error {
 	b.WriteString(`	</array>
 	<key>RunAtLoad</key>
 	<true/>
+	<key>AssociatedBundleIdentifiers</key>
+	<string>` + launchAgentLabel + `</string>
 	<key>ProcessType</key>
 	<string>Interactive</string>
 </dict>

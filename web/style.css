@@ -61,7 +61,7 @@ input[type=text], textarea {
 #tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; scrollbar-width: none; align-self: stretch; margin: -8px 0; }
 #tabs::-webkit-scrollbar { display: none; }
 .tab {
-  display: flex; align-items: center; gap: 6px; padding: 0 12px; flex: none; max-width: 200px;
+  display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; flex: none; max-width: 240px;
   color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; border-top: 2px solid transparent;
 }
 .tab:hover { color: var(--text); background: var(--panel-2); }
@@ -69,6 +69,17 @@ input[type=text], textarea {
 .tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tab-warn { color: var(--warn); font-weight: 700; }
+/* 标签页上的三个点和关闭：小图标，平时淡一点 */
+.tab-acts { display: flex; margin-left: 2px; }
+#topbar .tab-acts button { padding: 3px; border: 0; background: none; color: var(--muted); border-radius: 4px; }
+#topbar .tab-acts button:hover, #topbar .tab-acts button.open { color: var(--text); background: rgba(255,255,255,.12); }
+.tab-acts .ico { width: 14px; height: 14px; }
+#tab-menu {
+  position: fixed; z-index: 60; min-width: 120px; padding: 4px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4);
+}
+#tab-menu button { width: 100%; border: 0; background: none; padding: 6px 10px; }
+#tab-menu button:hover, #tab-menu button:focus-visible { background: rgba(255,255,255,.1); }
 
 #main { flex: 1; display: flex; min-height: 0; }
 #sidebar { width: clamp(170px, 20vw, 260px); flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
@@ -280,23 +291,27 @@ a { color: var(--accent); }
 /* 批注里 @ 的人；@ 我的更醒目 */
 .at { color: #7cb8ff; }
 .at.me { color: #fff; background: #2f5c96; border-radius: 3px; padding: 0 2px; }
-/* 回复放在卡片右栏、原批注下面，和批注文字左对齐，像聊天里的回复；回复之间用虚线隔开 */
-.replies { margin-top: 8px; padding-left: 10px; border-left: 2px solid var(--line); display: flex; flex-direction: column; }
+/* 回复在截图和批注内容下面，从卡片左边缩进大约四个字母，尽量用满宽度；回复之间用虚线隔开 */
+.card { --reply-indent: 30px; }
+.replies { margin: 8px 0 0 calc(var(--reply-indent) - 12px); padding-left: 10px; border-left: 2px solid var(--line); display: flex; flex-direction: column; }
 .reply + .reply { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line); }
-.orphan .replies { margin-left: 12px; }
 /* 回复人在左，时间在右 */
 .reply-head { display: flex; flex-wrap: wrap; justify-content: space-between; column-gap: 8px; align-items: baseline; font-size: 12px; }
 .reply-head .author { font-weight: 600; white-space: nowrap; }
 .reply-head .muted { margin-left: auto; }
-.reply .text { font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 2px 0 4px; }
+.reply .text { font-size: 14px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; margin: 2px 0 4px; cursor: pointer; border-radius: 4px; }
+.reply .text:hover { background: rgba(255,255,255,.06); }
 .card:not(.expanded) .reply .text { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 /* 回复的是别人的回复时，写明在回谁 */
 .reply-to { color: var(--muted); font-size: 12px; }
-.orphan .reply-box { margin-left: 12px; }
 .orphan-head { font-size: 12px; color: var(--muted); font-style: italic; }
-.reply-box { margin-top: 6px; display: flex; flex-direction: column; gap: 6px; cursor: default; }
+.reply-box { margin: 6px 0 0 var(--reply-indent); display: flex; flex-direction: column; gap: 6px; cursor: default; }
 .reply-box textarea { height: 56px; resize: vertical; font-size: 14px; }
-.reply-box .row { justify-content: flex-end; }
+/* 图片、发送在一行，出错的提示单独占一行 */
+.reply-box .row { justify-content: flex-end; gap: 6px; }
+.reply-box .row .spacer, .reply-box .row .error:empty { display: none; }
+.reply-box .row .error { flex: 1 0 100%; }
+.reply-box .row button, .reply-box .row .btn { padding: 3px 10px; font-size: 12px; }
 .reply-box .reply-atts { display: flex; gap: 6px; flex-wrap: wrap; }
 .reply-box .reply-atts img { height: 40px; border-radius: 4px; }
 .history { margin-top: 6px; padding: 6px 8px; border-left: 2px solid var(--line); font-size: 12px; color: var(--muted); }

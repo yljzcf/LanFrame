@@ -11,8 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
+	"time"
 
+	"lanreview/internal/store"
 	"lanreview/internal/update"
 )
 
@@ -251,5 +254,129 @@ func TestPeerUpdateGuards(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if err := json.Unmarshal(w.Body.Bytes(), &st); err != nil || st["update"] == nil {
 		t.Fatalf("/api/state 里应该有 update：%s", w.Body.String())
+	}
+}
+
+// 同事已经在用新版本、这台也下载好了，才弹窗提醒：网页开着由网页弹，没开着用系统弹窗；点"稍后"过一阵再提醒。
+func TestUrgeUpdate(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(update.SetPublicKey(pub))
+	old := version
+	version = "0.3.0"
+	t.Cleanup(func() { version = old })
+	b := newTestApp(t, "B")
+	asked := make(chan string, 10)
+	answer := make(chan bool)
+	b.upd.ask = func(ctx context.Context, title, msg, ok, later string) bool {
+		asked <- title + "|" + msg + "|" + ok
+		select {
+		case do := <-answer:
+			return do
+		case <-ctx.Done():
+			return false
+		}
+	}
+	pageGoneNow := func() {
+		b.upd.mu.Lock()
+		b.upd.pageAt = time.Now().Add(-pageGone - time.Second)
+		b.upd.mu.Unlock()
+	}
+	popped := func() string {
+		b.remindUpdate()
+		select {
+		case s := <-asked:
+			return s
+		case <-time.After(50 * time.Millisecond):
+			return ""
+		}
+	}
+	peer := func(name, ver string) {
+		id := store.RandomHex(16)
+		b.peers.seen(id, name, "192.168.1.20:1")
+		b.peers.update(id, func(p *Device) { p.Version = ver })
+	}
+
+	pageGoneNow()
+	peer("小王", "0.3.1")
+	if b.updateState().Urge || popped() != "" {
+		t.Fatal("新版本还没下载好，不应该弹")
+	}
+	b.peers = newPeers()
+	releaseTo(t, b, priv, "0.3.1")
+	peer("没更新的", "0.3.0")
+	if b.updateState().Urge {
+		t.Fatal("没有人更新，不应该弹窗，提示条就够了")
+	}
+	peer("小王", "0.3.1")
+	peer("小李", "0.3.1")
+	s := b.updateState()
+	if !s.Urge || len(s.By) != 2 {
+		t.Fatalf("有两个人更新了，应该弹窗：%+v", s)
+	}
+
+	localDo(b, "GET", "/api/state?v=1", "")
+	if popped() != "" {
+		t.Fatal("网页开着，由网页弹，不应该弹系统的")
+	}
+	pageGoneNow()
+	localDo(b, "GET", "/api/state", "") // 在后台的标签页，看不见
+	if s := popped(); !strings.Contains(s, "0.3.1") || !strings.Contains(s, "等 2 人") || !strings.HasSuffix(s, "|更新") {
+		t.Fatalf("应该弹系统的提示框：%q", s)
+	}
+	if popped() != "" {
+		t.Fatal("上一个还没回答，不应该再弹")
+	}
+	localDo(b, "GET", "/api/state?v=1", "") // 打开了网页：系统的收掉，由网页接着提醒，不算点了"稍后"
+	b.upd.closeAsk()
+	if b.upd.mu.Lock(); b.upd.asking != nil {
+		t.Fatal("打开网页后应该收掉系统的提示框")
+	}
+	b.upd.mu.Unlock()
+	if !b.updateState().Urge {
+		t.Fatal("网页应该接着提醒")
+	}
+	pageGoneNow()
+	if popped() == "" {
+		t.Fatal("网页关了，应该再弹系统的")
+	}
+	answer <- false // 稍后
+	for i := 0; b.updateState().Urge; i++ {
+		if i == 200 {
+			t.Fatal("点了稍后，应该先不提醒")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if popped() != "" {
+		t.Fatal("点了稍后，应该先不弹")
+	}
+
+	later := func() { // 过了 4 小时
+		b.upd.mu.Lock()
+		b.upd.urgeAt = time.Now().Add(-time.Second)
+		b.upd.mu.Unlock()
+	}
+	later()
+	if !b.updateState().Urge {
+		t.Fatal("过了一阵应该再提醒")
+	}
+	if w := localDo(b, "POST", "/api/update/later", "{}"); w.Code != 200 || b.updateState().Urge {
+		t.Fatalf("网页上点了稍后，应该先不提醒：%d", w.Code)
+	}
+	later()
+	if err := b.setPaused(true); err != nil {
+		t.Fatal(err)
+	}
+	if b.updateState().Urge {
+		t.Fatal("暂停服务时不应该弹")
+	}
+}
+
+// 从同事那里拿安装包不走代理。
+func TestUpdateProxySkipsLAN(t *testing.T) {
+	for _, u := range []string{"http://192.168.1.20:28380/peer/update", "http://10.0.0.8:28380/peer/update", "http://127.0.0.1:28380/"} {
+		r := httptest.NewRequest("GET", u, nil)
+		if p, err := updateProxy(r); p != nil || err != nil {
+			t.Errorf("%s 应该直接连：%v %v", u, p, err)
+		}
 	}
 }

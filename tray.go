@@ -108,5 +108,5 @@ func (a *App) runTray(url string) {
 				}
 			}
 		}()
-	}, func() {})
+	}, a.upd.closeAsk) // 从菜单退出时也要收掉系统弹窗
 }

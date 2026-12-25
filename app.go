@@ -68,6 +68,13 @@ type App struct {
 	projMu sync.Mutex // 添加、归档、恢复、移除项目一次一个
 }
 
+// directTransport 是默认的连接设置，但不走环境变量里设的代理：同事都在局域网里，代理连不到他们。
+func directTransport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return t
+}
+
 func newApp(dataDir string, port int) (*App, error) {
 	id, err := store.LoadIdentity(dataDir)
 	if err != nil {
@@ -81,7 +88,7 @@ func newApp(dataDir string, port int) (*App, error) {
 		peers:    newPeers(),
 		sessions: newSessions(),
 		upd:      newUpdater(dataDir),
-		client:   &http.Client{Timeout: 30 * time.Second},
+		client:   &http.Client{Timeout: 30 * time.Second, Transport: directTransport()},
 		stream: &http.Client{Transport: &http.Transport{
 			DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
 			ResponseHeaderTimeout: 10 * time.Second,
@@ -209,6 +216,7 @@ func (a *App) hasTray() bool {
 
 // quit 退出程序：有托盘时让托盘收尾，否则直接退出。
 func (a *App) quit() {
+	a.upd.closeAsk()
 	if a.hasTray() {
 		systray.Quit()
 		return
@@ -320,6 +328,7 @@ func (a *App) start() {
 		for i := 0; ; i++ {
 			time.Sleep(5 * time.Second)
 			a.checkInbox() // 未读数变了就刷新托盘
+			a.remindUpdate()
 			for _, pj := range a.active() {
 				pj.tick(i, a.paused())
 			}

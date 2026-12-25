@@ -195,7 +195,7 @@ const STEPS = {
   }),
   invite: () => ({
     at: '#tabs .tab.active', side: 'bottom', icon: 'users', title: '请同事加入',
-    html: `把验证码 <code>${esc(S.project.code)}</code> 发给同事，对方装好程序、输入它就能加入这个项目。`,
+    html: `点标签上的三个点、“分享”，把邀请链接发给同事，点开就能加入。也可以只告诉他验证码 <code>${esc(S.project.code)}</code>。`,
     act: { icon: 'copy', text: '复制', title: '复制验证码', run: copyCode },
   }),
   inbox: () => ({

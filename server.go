@@ -60,6 +60,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("POST /api/perms/{action}", a.apiPerms) // 系统权限，见 perms.go
 	api.HandleFunc("POST /api/update/check", a.apiUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", a.apiUpdateApply)
+	api.HandleFunc("POST /api/update/later", a.apiUpdateLater)
 	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 downloads.go
 	api.HandleFunc("POST /api/downloads/{id}/{action}", a.apiDownloadAction)
 	api.HandleFunc("POST /api/downloads/clear", a.apiClearDownloads)
@@ -73,7 +74,7 @@ func (a *App) routes() http.Handler {
 		api.HandleFunc(method+" /api/p/{pid}"+path, func(w http.ResponseWriter, r *http.Request) {
 			pj := a.project(r.PathValue("pid"))
 			if pj == nil {
-				httpErr(w, errors.New("这个项目已经归档或者移除了"), http.StatusNotFound)
+				httpErr(w, errors.New("这个项目已经归档或者退出了"), http.StatusNotFound)
 				return
 			}
 			h(pj, w, r)
@@ -387,9 +388,12 @@ func (a *App) visitorAppPort(r *http.Request) int {
 
 // ---- 本机接口 ----
 
-// apiState 是网页轮询的状态：本机的、所有项目的概况，和正在看的项目（p）的详细情况。
+// apiState 是网页轮询的状态：本机的、所有项目的概况，和正在看的项目（p）的详细情况。网页看得见时带着 v。
 func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	c, me, active := a.config(), a.me(), a.active()
+	if r.URL.Query().Get("v") != "" { // 网页看得见，不是在后台的标签页里
+		a.upd.pageVisible()
+	}
 	type brief struct {
 		ID       string `json:"id"`
 		Name     string `json:"name"`

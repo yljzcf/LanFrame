@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -24,6 +25,8 @@ import (
 const (
 	updateInterval = 6 * time.Hour    // 多久查一次 GitHub
 	updateRetry    = 10 * time.Minute // 查 GitHub 失败、或者某个来源下载失败后，多久再试
+	urgeAgain      = 4 * time.Hour    // 弹窗提醒更新时点了"稍后"，多久再提醒
+	pageGone       = 15 * time.Second // 这么久没有看得见的网页来问状态，就算网页没开着
 )
 
 // updateKick 是一次检查的要求。
@@ -46,20 +49,36 @@ type updater struct {
 	next     time.Time            // 下次查 GitHub 的时间
 	failed   map[string]time.Time // 来源（同事地址或 github）-> 上次失败的时间
 	applying bool
+	urgeAt   time.Time     // 这之前不弹窗提醒更新
+	pageAt   time.Time     // 看得见的网页上次来问状态的时间
+	asking   chan struct{} // 系统弹窗开着，关上时关掉
+	dismiss  func()        // 收掉开着的系统弹窗
+
+	ask func(ctx context.Context, title, msg, ok, later string) bool // 系统弹窗，测试里换掉
 }
 
 func newUpdater(dataDir string) *updater {
 	return &updater{
 		cache: update.OpenCache(filepath.Join(dataDir, "updates"), version),
 		client: &http.Client{Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 updateProxy,
 			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   10 * time.Second,
 			ResponseHeaderTimeout: 15 * time.Second,
 		}},
 		signal: make(chan struct{}, 1),
 		failed: map[string]time.Time{},
+		pageAt: time.Now(), // 刚启动，网页可能正在打开
+		ask:    platform.Ask,
 	}
+}
+
+// updateProxy：从 GitHub 下载时走环境变量里设的代理，从局域网里的同事那里拿时直接连。
+func updateProxy(r *http.Request) (*url.URL, error) {
+	if ip := net.ParseIP(r.URL.Hostname()); ip != nil && (ip.IsPrivate() || ip.IsLoopback()) {
+		return nil, nil
+	}
+	return http.ProxyFromEnvironment(r)
 }
 
 // kick 要求检查一次。已经有一次在排队时合并成一次。
@@ -142,11 +161,15 @@ type updateState struct {
 	Download  string `json:"download,omitempty"` // 不能原地替换时，手动下载新版本的地址
 	Checked   int64  `json:"checked,omitempty"`  // 上次查 GitHub 的时间
 	Applying  bool   `json:"applying,omitempty"` // 正在换新版本、重启
+	// 局域网里有人已经在用更新的版本，这台的新版本也下载好了：除了提示条，再弹窗提醒，见 remindUpdate
+	Urge bool     `json:"urge,omitempty"`
+	By   []string `json:"by,omitempty"` // 已经更新的人
 }
 
 func (a *App) updateState() updateState {
 	u := a.upd
 	latest, ready := u.ready()
+	by, paused := a.updatedPeers(), a.paused()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	s := updateState{
@@ -165,7 +188,98 @@ func (a *App) updateState() updateState {
 			s.Download = "/download/" + f.Name
 		}
 	}
+	if ready && len(by) > 0 {
+		s.By = by
+		s.Urge = !paused && !u.applying && time.Now().After(u.urgeAt)
+	}
 	return s
+}
+
+// updatedPeers 是在用比这台更新的版本的人，这次运行见过就算，下线了也算。
+func (a *App) updatedPeers() []string {
+	var out []string
+	for _, p := range a.peers.Snapshot() {
+		if p.ID != a.me().ID && p.Name != "" && update.Newer(p.Version, version) && !slices.Contains(out, p.Name) {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+// urgeLater：用户点了"稍后"，过一阵再弹窗提醒。
+func (u *updater) urgeLater() {
+	u.mu.Lock()
+	u.urgeAt = time.Now().Add(urgeAgain)
+	u.mu.Unlock()
+}
+
+// pageVisible 记下有一个看得见的网页开着，提醒由网页来弹，开着的系统弹窗就收掉。
+func (u *updater) pageVisible() {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.pageAt = time.Now()
+	if u.asking != nil {
+		u.dismiss()
+	}
+}
+
+// closeAsk 收掉开着的系统弹窗，退出程序之前调用：Mac 上程序退出后它不会自己消失。
+func (u *updater) closeAsk() {
+	u.mu.Lock()
+	done, dismiss := u.asking, u.dismiss
+	u.mu.Unlock()
+	if done == nil {
+		return
+	}
+	dismiss()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+	}
+}
+
+// remindUpdate 定时看要不要提醒更新。网页开着时由网页弹窗；没开着、或者被挡住时，用系统弹窗。
+func (a *App) remindUpdate() {
+	u, s := a.upd, a.updateState()
+	u.mu.Lock()
+	if !s.Urge || u.asking != nil || time.Since(u.pageAt) <= pageGone {
+		u.mu.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	u.asking, u.dismiss = done, cancel
+	u.mu.Unlock()
+	go func() {
+		defer cancel()
+		who := s.By[0]
+		if len(s.By) > 1 {
+			who = fmt.Sprintf("%s等 %d 人", who, len(s.By))
+		}
+		msg := fmt.Sprintf("%s已经更新了，你这台还是 %s。\n", who, version)
+		yes := "更新"
+		if s.Blocked != "" {
+			msg += "这台不能自动换上新版本，打开界面看看怎么办。"
+			yes = "打开"
+		} else {
+			msg += "新版本已经下载好，更新时程序会重启几秒钟。"
+		}
+		log.Printf("更新：弹窗提醒更新到 %s", s.Latest)
+		do := u.ask(ctx, "局域网审片有新版本 "+s.Latest, msg, yes, "稍后")
+		if ctx.Err() == nil {
+			u.urgeLater() // 点了"更新"也算：没换成的话，不要马上又弹
+		}
+		u.mu.Lock()
+		u.asking = nil
+		u.mu.Unlock()
+		close(done)
+		switch {
+		case do && s.Blocked != "":
+			openBrowser(fmt.Sprintf("http://localhost:%d/", a.port))
+		case do:
+			a.applyUpdateFromTray()
+		}
+	}()
 }
 
 // updateLoop 处理检查要求，并且每隔一段时间查一次 GitHub。开发版不检查。
@@ -464,6 +578,11 @@ func (a *App) apiUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	a.upd.setBusy("正在检查新版本")
 	a.upd.kick(updateKick{github: true, manual: true})
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *App) apiUpdateLater(w http.ResponseWriter, r *http.Request) {
+	a.upd.urgeLater()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

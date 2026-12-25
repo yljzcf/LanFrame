@@ -316,7 +316,7 @@ const helpTopics = () => [
   { icon: 'users', title: '成员', brief: '请同事加入，找不到人时', steps: [
     STEPS.invite(),
     { at: '#btn-people', side: 'bottom', icon: 'users', title: '谁在这个项目里', html: '同事没出现，点开看看：下面会列出开着程序、但还没加入的电脑。还是没有，就在里面按 IP 添加。' },
-    { at: '#btn-people', side: 'bottom', icon: 'download', title: '对方还没装程序', html: `请对方用浏览器打开 ${myAddrs()} 下载，双击运行，系统询问权限时都点“允许”。` },
+    { at: '#btn-people', side: 'bottom', icon: 'download', title: '对方还没装程序', html: `请对方在电脑上打开邀请链接或 ${myAddrs()}。页面会推荐对应的安装包，也可以复制提示词交给 AI 助手安装。` },
   ] },
   { icon: 'bell', title: '提醒', brief: '谁批注了你、@ 了你', steps: [
     STEPS.inbox(),

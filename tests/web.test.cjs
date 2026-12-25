@@ -129,3 +129,82 @@ test('邀请查找失败或服务暂停时只能重试，不会误建同名项�
     assert.match(el('#ad-find').innerHTML, /重新查找/);
   }
 });
+
+function guide(navigator, hash = '', port = 0) {
+  const html = web('guide.html');
+  const nodes = Object.fromEntries([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [id, {
+    hidden: false, textContent: '', focus() {}, select() { this.selected = true; },
+  }]));
+  nodes.guide.dataset = { appPort: String(port), port: '28380' };
+  nodes.sender.textContent = '小陈';
+  nodes.prompt.value = html.match(/id="prompt"[^>]*value="([^"]+)"/)[1];
+  const result = { nodes };
+  const ctx = vm.createContext({
+    navigator, URLSearchParams, location: { hash, replace: (url) => { result.url = url; } },
+    document: { getElementById: (id) => nodes[id], addEventListener() {}, removeEventListener() {} },
+    setInterval(fn) { result.check = fn; }, clearInterval() { result.stopped = true; },
+    fetch: async (path) => {
+      result.request = path;
+      return { ok: true, json: async () => ({ port: result.port || 0 }) };
+    },
+  });
+  new vm.Script(web('guide.js'), { filename: 'guide.js' }).runInContext(ctx);
+  return result;
+}
+
+test('分享页在 Mac 和 Windows 各提供一个默认选择，可切换，识别不了则列出两项', () => {
+  for (const nav of [{ userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)' }, { userAgentData: { platform: 'macOS' } }]) {
+    const { nodes } = guide(nav);
+    assert.equal(nodes.mac.hidden, false);
+    assert.equal(nodes.windows.hidden, true);
+    nodes['switch-os'].onclick();
+    assert.equal(nodes.windows.hidden, false);
+    assert.equal(nodes.mac.hidden, true);
+  }
+  const win = guide({ userAgent: 'Windows NT 10.0; Win64; x64' }).nodes;
+  assert.equal(win.mac.hidden, true);
+  assert.equal(win.windows.hidden, false);
+  const unknown = guide({}).nodes;
+  assert.ok(!unknown.mac.hidden && !unknown.windows.hidden && unknown['switch-os'].hidden);
+});
+
+test('手机和使用桌面 UA 的 iPad 提示改用电脑，不误跳本机服务', () => {
+  for (const nav of [{ userAgent: 'Android' }, { userAgent: 'iPhone' }, { platform: 'MacIntel', maxTouchPoints: 5 }]) {
+    const { nodes, url, check } = guide(nav, '#c=ABCDEF', 28380);
+    assert.ok(nodes.install.hidden && nodes.resume.hidden && !nodes.mobile.hidden);
+    assert.equal(url, undefined);
+    assert.equal(check, undefined);
+  }
+});
+
+test('复制安装提示词不带项目信息，剪贴板不可用时保留手动选择', async () => {
+  let copied;
+  const hash = '#c=ABCDEF&n=保密项目';
+  const { nodes } = guide({ clipboard: { writeText: (s) => { copied = s; } } }, hash);
+  await nodes.copy.onclick();
+  assert.match(copied, /https:\/\/github.com\/yljzcf\/LanFrame\/releases\/latest/);
+  assert.match(copied, /SHA-256/);
+  assert.doesNotMatch(copied, /ABCDEF|小陈|保密项目|localhost|192\.168/);
+  const plain = guide({}, hash).nodes;
+  await plain.copy.onclick();
+  assert.equal(plain.prompt.selected, true);
+  assert.match(plain['copy-status'].textContent, /选中/);
+});
+
+test('已运行时打开原文件，新安装后只轮询同源端口，自动回到原邀请', async () => {
+  const file = guide({ platform:'MacIntel' }, '#v=123&o=owner&n=样片&p=ref&k=audio', 28381);
+  const link = new URL(file.url);
+  assert.equal(link.origin, 'http://localhost:28381');
+  assert.equal(new URLSearchParams(link.hash.slice(1)).get('p'), 'ref');
+  assert.match(file.nodes.headline.textContent, /一段音频/);
+  const page = guide({ platform:'Win32' }, '#c=ABCDEF&n=项目甲');
+  await page.check();
+  assert.equal(page.request, '/guide/status');
+  assert.equal(page.url, undefined);
+  page.port = 28382;
+  await page.check();
+  const dest = new URL(page.url);
+  assert.equal(dest.origin, 'http://localhost:28382');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(dest.hash.slice(1))), { c: 'ABCDEF', n: '项目甲' });
+  assert.equal(page.stopped, true);
+});

@@ -103,15 +103,62 @@ func TestGuideAppPort(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if body := get("192.168.1.20:50000"); !strings.Contains(body, "var appPort =  28381 ;") {
+	if body := get("192.168.1.20:50000"); !strings.Contains(body, `data-app-port="28381"`) {
 		t.Errorf("开着程序的同事打开时，页面里应该是他程序的端口：\n%s", body)
 	}
-	if body := get("192.168.1.30:50000"); !strings.Contains(body, "var appPort =  0 ;") {
+	if body := get("192.168.1.30:50000"); !strings.Contains(body, `data-app-port="0"`) {
 		t.Errorf("没发现过程序的电脑打开时，端口应该是 0：\n%s", body)
 	}
 	if addrs := a.lanAddrs(); len(addrs) > 0 {
-		if body := get(addrs[0] + ":50000"); !strings.Contains(body, "var appPort =  28380 ;") {
+		if body := get(addrs[0] + ":50000"); !strings.Contains(body, `data-app-port="28380"`) {
 			t.Errorf("用局域网地址打开自己时，应该跳回本机程序：\n%s", body)
 		}
 	}
+}
+
+func TestGuidePackages(t *testing.T) {
+	files := []downloadFile{
+		{Name: "lan-video-review-0.7.10-mac.zip"},
+		{Name: "lan-video-review-mac.zip"},
+		{Name: "lan-video-review-0.7.9-mac.zip"},
+		{Name: "lan-video-review-windows.exe"},
+		{Name: "lan-video-review-other-windows.exe"},
+	}
+	if got := selectPackage(files, "mac.zip"); got.Version != "0.7.10" || got.Name != files[0].Name {
+		t.Fatalf("应选用数字版本更高的 Mac 包 %+v", got)
+	}
+	if got := selectPackage(files, "windows.exe"); got.Name != files[3].Name || got.Version != "" {
+		t.Fatalf("应兼容旧版 Windows 包 %+v", got)
+	}
+	if got := selectPackage(files[:1], "windows.exe"); got.Name != "" {
+		t.Fatalf("不应跨系统推荐安装包 %+v", got)
+	}
+	var page bytes.Buffer
+	err := guideTmpl.Execute(&page, map[string]any{"Name": "<b>小甲</b>", "Mac": selectPackage(files, "mac.zip"), "Windows": guidePackage{}, "AppPort": 0, "Port": defaultPort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := page.String()
+	if strings.Contains(html, "<b>小甲</b>") || !strings.Contains(html, `href="/download/lan-video-review-0.7.10-mac.zip"`) || !strings.Contains(html, "去 GitHub 下载 Windows 版") || !strings.Contains(html, "https://github.com/yljzcf/LanFrame/releases/latest") {
+		t.Fatal("安装包或缺包回退有误")
+	}
+}
+
+func TestGuideStatus(t *testing.T) {
+	a := newTestApp(t, "甲")
+	h := a.routes()
+	check := func(ip, want string) {
+		t.Helper()
+		req := httptest.NewRequest("GET", "http://192.168.1.10:28380/guide/status", nil)
+		req.RemoteAddr = ip + ":50000"
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || strings.TrimSpace(w.Body.String()) != want {
+			t.Fatalf("分享页只应获知来源电脑的应用端口 %d %s", w.Code, w.Body.String())
+		}
+	}
+	check("192.168.1.20", `{"port":0}`)
+	a.peers.seen("peer-b", "测试B", "192.168.1.20:28381")
+	check("192.168.1.20", `{"port":28381}`)
+	check("192.168.1.21", `{"port":0}`)
 }

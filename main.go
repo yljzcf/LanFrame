@@ -21,6 +21,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
+const defaultPort = 28380
 const appName = "lan-video-review"
 
 // version 是程序的版本号，打包时由 build.sh 用 -ldflags "-X main.version=..." 写进来。
@@ -28,7 +29,7 @@ var version = "dev"
 
 func main() {
 	// 端口不能放在 49152 以上：Mac 和 Windows 会从那一段随机挑端口给对外连接用，随时可能被占
-	port := flag.Int("port", 28380, "HTTP 端口")
+	port := flag.Int("port", defaultPort, "HTTP 端口")
 	dataDir := flag.String("data", "", "配置目录，默认在系统的用户配置目录下")
 	noBrowser := flag.Bool("no-browser", false, "启动后不自动打开浏览器")
 	noTray := flag.Bool("no-tray", false, "不显示托盘图标（开发测试用）")

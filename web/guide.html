@@ -3,89 +3,69 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>加入局域网审片</title>
+<meta name="referrer" content="no-referrer">
+<title>局域网审片 · LanFrame</title>
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/static/style.css">
-<style>
-  body { display: block; }
-  .guide { max-width: 640px; margin: 0 auto; padding: 32px 16px; }
-  .guide h1 { font-size: 22px; margin: 0 0 8px; }
-  .guide h2 { font-size: 16px; margin: 24px 0 8px; }
-  .guide li { margin-bottom: 6px; }
-  .files a, .open-app { display: inline-flex; align-items: center; gap: 6px; margin: 4px 8px 4px 0; padding: 6px 14px; background: var(--accent); color: #fff; border-radius: 6px; text-decoration: none; }
-  .shared { padding-bottom: 16px; margin-bottom: 24px; border-bottom: 1px solid var(--line); }
-</style>
+<link rel="stylesheet" href="/static/guide.css">
+<script src="/static/guide.js" defer></script>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></symbol>
-</svg>
-<div class="guide">
-  <div class="shared" id="shared" hidden>
-    <h1>{{if .Name}}{{.Name}} {{end}}分享了<span class="what">一个视频</span></h1>
-    <p>要在局域网审片程序里看。已经装好的话，先打开程序，再点：</p>
-    <a class="open-app" id="open-app" href="#" title="在你电脑上的局域网审片程序里打开"><svg class="ico"><use href="#i-play"/></svg>打开</a>
-    <p class="muted" id="need-code" hidden>它在项目「<span></span>」里，还没加入的话，找{{if .Name}} {{.Name}} {{else}}分享的人{{end}}要这个项目的验证码。</p>
-    <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"打开"。手机、平板上看不了。</p>
-  </div>
-  <div class="shared" id="invite" hidden>
-    <h1>{{if .Name}}{{.Name}} {{end}}邀请你加入项目<span class="what"></span></h1>
-    <p>已经装好局域网审片的话，先打开程序，再点：</p>
-    <a class="open-app" id="join-app" href="#" title="在你电脑上的局域网审片程序里加入"><svg class="ico"><use href="#i-play"/></svg>加入</a>
-    <p class="muted">还没装的话，按下面的步骤装好、打开程序，再回来点"加入"，验证码会自动填好。确认项目名称和本机共享文件夹后再点“加入”。手机、平板上用不了。</p>
-  </div>
-  <h1>加入局域网审片</h1>
-  <p class="muted">这是{{if .Name}} {{.Name}} {{end}}的电脑。大家的视频、图片、音频都留在各自电脑上，通过局域网直接看原文件、写批注，不需要外网。</p>
+<main id="guide" data-app-port="{{.AppPort}}" data-port="{{.Port}}">
+  <header><img src="/favicon.png" width="36" height="36" alt="">局域网审片 <span>LanFrame</span></header>
+  <h1 id="headline">在电脑上使用局域网审片</h1>
+  <p id="context">在同一局域网看原片、写批注、备份文件。</p>
+  <span id="sender" hidden>{{.Name}}</span>
 
-  <h2>1. 下载程序</h2>
-  {{if .Files}}
-  <div class="files">{{range .Files}}<a href="/download/{{.Name}}">{{.Name}}</a>{{end}}</div>
-  <p class="muted">Windows 选 .exe；Mac 选 mac.zip（Apple 芯片和 Intel 芯片通用），下载后双击解压，得到"局域网审片"，可以拖进"应用程序"文件夹。</p>
-  {{else}}
-  <p class="muted">这台电脑上没有放安装包，请找{{if .Name}} {{.Name}} {{end}}要一份。</p>
-  {{end}}
+  <section id="install" aria-label="下载应用">
+    <div id="mac" class="package">
+      <div class="choice">
+        <a class="install-link" {{if .Mac.Name}}href="/download/{{.Mac.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          {{if .Mac.Name}}下载 Mac 版{{else}}去 GitHub 下载 Mac 版{{end}}
+        </a>
+        <span>{{if .Mac.Version}}v{{.Mac.Version}} · {{end}}macOS 13 及以上<br>Apple 芯片和 Intel 通用</span>
+      </div>
+      <p>{{if not .Mac.Name}}在发布页选择以 <b>mac.zip</b> 结尾的文件。{{end}}解压后将“局域网审片”拖入“应用程序”，双击打开。</p>
+    </div>
+    <div id="windows" class="package">
+      <div class="choice">
+        <a class="install-link" {{if .Windows.Name}}href="/download/{{.Windows.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+          {{if .Windows.Name}}下载 Windows 版{{else}}去 GitHub 下载 Windows 版{{end}}
+        </a>
+        <span>{{if .Windows.Version}}v{{.Windows.Version}} · {{end}}Windows x64</span>
+      </div>
+      <p>{{if not .Windows.Name}}在发布页选择以 <b>windows.exe</b> 结尾的文件。{{end}}将程序存到常用文件夹，双击运行，无需安装。</p>
+    </div>
+    <button id="switch-os" type="button" hidden></button>
+    <details>
+      <summary>首次打开遇到系统提示</summary>
+      <p id="mac-help">如果 Mac 提示无法验证开发者，请先核实来源，再到“系统设置 → 隐私与安全性”查看打开选项。</p>
+      <p id="windows-help">如果 Windows 提示电脑受到保护，请先核实来源，再点“更多信息”查看运行选项。</p>
+      <p>首次启动时，按提示确认本地网络、防火墙和文件夹权限。请为项目选择独立文件夹，成员可以浏览和备份其中的文件。</p>
+    </details>
+  </section>
 
-  <h2>2. 双击运行</h2>
-  <ul>
-    <li><b>Windows</b>：如果弹出"Windows 已保护你的电脑"，点"更多信息"→"仍要运行"。</li>
-    <li><b>Mac</b>：如果提示"无法验证开发者"，打开"系统设置"→"隐私与安全性"，在下方点"仍要打开"。</li>
-  </ul>
-  <p>打开后，网页上先列出要用的系统权限。点"允许"，系统会依次询问，每一个都点"允许"。</p>
+  <section id="mobile" hidden>
+    <h2>请在电脑上打开这个链接</h2>
+    <p>目前支持 Mac 和 Windows 电脑。也可以把下方的安装提示词发给电脑上的 AI 助手。</p>
+  </section>
 
-  <h2>3. 按网页引导完成设置</h2>
-  <p id="join-help">首次运行请填用户名，再输入项目验证码、选择专用共享文件夹。加入项目请向同事索取验证码。</p>
-  <p>同项目成员可以浏览和备份共享目录里的文件。分享期间请保持程序运行。程序在托盘里有图标（Mac 在屏幕顶部菜单栏，Windows 在右下角），可以从那里打开界面、设置开机启动或退出。</p>
-</div>
-<script>
-// 点分享链接来的：# 后面是分享的文件（v 指纹、o 分享者、n 项目名称、k 类型），或者项目的邀请（c 验证码、n 项目名称）。
-// 在对方自己电脑上的程序里打开（网页接口只给本机用），
-// 这台电脑发现对方电脑开着审片程序时直接跳过去，否则显示"打开"按钮和安装步骤。
-(function () {
-  var p = new URLSearchParams(location.hash.slice(1));
-  var invite = p.get('c');
-  if (!invite && !p.get('v')) return;
-  var appPort = {{.AppPort}};
-  var link = 'http://localhost:' + (appPort || {{.Port}}) + '/#' + new URLSearchParams(invite
-    ? { c: invite, n: p.get('n') || '' } : { v: p.get('v'), o: p.get('o') || '', n: p.get('n') || '', p: p.get('p') || '' });
-  if (appPort) {
-    location.replace(link);
-    return;
-  }
-  if (invite) {
-    document.getElementById('join-app').href = link;
-    document.getElementById('join-help').textContent = '首次运行请填用户名。回到本页点“加入”，验证码会自动填好。确认项目名称，选择本机专用文件夹，点“加入”完成设置。';
-    if (p.get('n')) document.querySelector('#invite .what').textContent = '「' + p.get('n') + '」';
-    document.getElementById('invite').hidden = false;
-    return;
-  }
-  document.getElementById('open-app').href = link;
-  document.querySelector('#shared .what').textContent = { image: '一张图片', audio: '一段音频' }[p.get('k')] || '一个视频';
-  if (p.get('n')) {
-    document.querySelector('#need-code span').textContent = p.get('n');
-    document.getElementById('need-code').hidden = false;
-  }
-  document.getElementById('shared').hidden = false;
-})();
-</script>
+  <section class="agent" aria-labelledby="ai-title">
+    <h2 id="ai-title">让 AI 助手安装</h2>
+    <p>把这行提示词发给能操作电脑的助手。需要系统授权时由你确认。</p>
+    <div class="copy-row">
+      <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开局域网审片 LanFrame。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
+      <button id="copy" type="button">复制提示词</button>
+    </div>
+    <p id="copy-status" role="status" hidden></p>
+  </section>
+
+  <footer id="resume">
+    <div><strong>已经安装？</strong><p id="next">先启动程序，再打开审片界面。</p></div>
+    <a id="open-app" class="btn" rel="noreferrer" href="http://localhost:{{.Port}}/">打开应用</a>
+  </footer>
+</main>
 </body>
 </html>

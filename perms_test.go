@@ -69,7 +69,9 @@ func TestAskPerms(t *testing.T) {
 		Items        []permItem
 	}) {
 		t.Helper()
-		resp, err := http.Post("http://127.0.0.1:"+strconv.Itoa(port)+"/api/perms/"+action, "application/json", strings.NewReader("{}"))
+		req, _ := http.NewRequest(http.MethodPost, "http://127.0.0.1:"+strconv.Itoa(port)+"/api/perms/"+action, strings.NewReader("{}"))
+		req.Header.Set("X-LanFrame", "1")
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -104,7 +106,7 @@ func TestAskPerms(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if c, err := loadConfig(dir); err != nil || !c.PermsAsked || c.needPerms() {
+	if c, _, err := loadConfig(dir); err != nil || !c.PermsAsked || c.needPerms() {
 		t.Fatalf("应该记下问过了：%+v %v", c, err)
 	}
 }

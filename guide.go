@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"html/template"
 	"net"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"lanreview/internal/update"
@@ -63,16 +65,12 @@ func (a *App) download(w http.ResponseWriter, r *http.Request) {
 
 type guidePackage struct{ Name, Version string }
 
-// 同一系统只推荐一个安装包。优先采用更新清单中的文件，手动放置的包按数字版本选择，兼容旧版无版本号文件名。
+// 同一系统只推荐一个安装包。优先采用更新清单中的文件，手动放置的包按数字版本选择。
 func selectPackage(files []downloadFile, suffix string) guidePackage {
 	var best guidePackage
 	for _, file := range files {
 		base, ok := strings.CutPrefix(file.Name, appName+"-")
 		if !ok {
-			continue
-		}
-		if base == suffix && best.Name == "" {
-			best.Name = file.Name
 			continue
 		}
 		v, ok := strings.CutSuffix(base, "-"+suffix)
@@ -129,5 +127,19 @@ func (a *App) visitorAppPort(r *http.Request) int {
 	if slices.Contains(a.lanAddrs(), host) {
 		return a.port
 	}
-	return a.peers.appPortAt(host)
+	if port := a.peers.appPortAt(host); port != 0 {
+		return port
+	}
+	// 还没发现他。组播可能到不了，但他正开着这个页面，说明两边连得通：直接到他的地址上问一句程序开了没有，
+	// 这样新同事装好打开以后，页面能自动跳过去
+	addr := invitedAddr(net.JoinHostPort(host, strconv.Itoa(a.port)))
+	if !a.live.Load() || addr == "" {
+		return 0
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), scanTimeout)
+	defer cancel()
+	if _, err := a.reach(ctx, addr); err != nil {
+		return 0
+	}
+	return a.port
 }

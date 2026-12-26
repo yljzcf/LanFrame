@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"log"
 	"runtime"
@@ -24,7 +25,6 @@ func (a *App) runTray(url string) {
 		systray.AddSeparator()
 		mAuto := systray.AddMenuItemCheckbox("开机启动", "登录电脑时自动打开程序", false)
 		mSilent := systray.AddMenuItemCheckbox("静默运行", "开机启动时不弹出浏览器", false)
-		mRun := systray.AddMenuItemCheckbox("启动服务", "关掉后程序留在后台，但不再分享视频、不再同步批注", true)
 		systray.AddSeparator()
 		mQuit := systray.AddMenuItem("退出", "退出后同事就看不了你的视频了")
 
@@ -37,16 +37,8 @@ func (a *App) runTray(url string) {
 		}
 		refresh := func() {
 			c := a.config()
-			name, status := c.Nickname, "运行中"
-			if name == "" {
-				name = "还没设置"
-			}
-			if c.Paused {
-				status = "服务已暂停"
-			}
-			mStatus.SetTitle("局域网审片 · " + name + " · " + status)
+			mStatus.SetTitle("局域网审片 · " + cmp.Or(c.Nickname, "还没填用户名"))
 			auto := platform.AutostartEnabled()
-			check(mRun, !c.Paused)
 			check(mAuto, auto)
 			check(mSilent, c.SilentStart)
 			if auto {
@@ -74,11 +66,11 @@ func (a *App) runTray(url string) {
 			} else {
 				mUpdate.Hide()
 			}
-			if runtime.GOOS == "darwin" {
-				systray.SetTemplateIcon(platform.TrayTemplateIcon(c.Paused), platform.TrayTemplateIcon(c.Paused))
-			} else {
-				systray.SetIcon(platform.TrayWindowsIcon(c.Paused))
-			}
+		}
+		if runtime.GOOS == "darwin" {
+			systray.SetTemplateIcon(platform.TrayTemplateIcon(), platform.TrayTemplateIcon())
+		} else {
+			systray.SetIcon(platform.TrayWindowsIcon())
 		}
 		refresh()
 		a.setOnChange(refresh)
@@ -93,8 +85,6 @@ func (a *App) runTray(url string) {
 					openBrowser(url + "#inbox")
 				case <-mUpdate.ClickedCh:
 					go a.applyUpdateFromTray()
-				case <-mRun.ClickedCh:
-					err = a.setPaused(!a.config().Paused)
 				case <-mAuto.ClickedCh:
 					err = a.setAutostart(!platform.AutostartEnabled())
 				case <-mSilent.ClickedCh:
@@ -108,5 +98,5 @@ func (a *App) runTray(url string) {
 				}
 			}
 		}()
-	}, a.upd.closeAsk) // 从菜单退出时也要收掉系统弹窗
+	}, a.beforeExit) // 从菜单退出、关机注销时也会走到
 }

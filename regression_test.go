@@ -3,13 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -32,7 +29,7 @@ func TestRegressionResumeSameSecond(t *testing.T) {
 	source := writeShareFile(t, a, "分享/"+name, "AAAABBBB")
 	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
 	regressionSetTime(t, source, stamp)
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/" + name}))
+	startBackup(t, b, a.me().ID, "分享/"+name)
 	regressionCheck(t, os.MkdirAll(dest, 0755))
 	// 用旧版本前四字节模拟中断，在调度下载前等长替换源文件。
 	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("AAAA"), 0644))
@@ -51,9 +48,10 @@ func TestRegressionSameSizeNewVersion(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	const path = "分享/对白.txt"
 	source := writeShareFile(t, a, path, "AAAA")
-	stamp := time.Now().Add(-time.Hour).Truncate(time.Second)
+	// 带着毫秒，和真实的导出一样。正好是整秒的时间分不清是不是磁盘取整的，差 2 秒以内会当成同一个（见 sameTime）
+	stamp := time.Now().Add(-time.Hour).Truncate(time.Second).Add(123 * time.Millisecond)
 	regressionSetTime(t, source, stamp)
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+	startBackup(t, b, a.me().ID, path)
 	waitDownloads(t, b)
 	target := filepath.Join(dest, "对白.txt")
 	if readFile(t, target) != "AAAA" {
@@ -61,7 +59,7 @@ func TestRegressionSameSizeNewVersion(t *testing.T) {
 	}
 	regressionCheck(t, os.WriteFile(source, []byte("BBBB"), 0644))
 	regressionSetTime(t, source, stamp.Add(time.Second))
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+	startBackup(t, b, a.me().ID, path)
 	jobs := waitDownloads(t, b)
 	if readFile(t, target) != "AAAA" {
 		t.Error("旧文件被覆盖")
@@ -104,7 +102,7 @@ func TestRegressionFolderRollback(t *testing.T) {
 	if _, err := p.changeFolder(dir); err == nil {
 		t.Fatal("测试前提不成立，目录切换成功了")
 	}
-	cfg, err := loadConfig(a.dataDir)
+	cfg, _, err := loadConfig(a.dataDir)
 	regressionCheck(t, err)
 	if p.config().ShareDir != old || cfg.Projects[0].ShareDir != old || p.getStore() == nil {
 		t.Errorf("切换失败后，内存仍指向原目录 %v，磁盘仍指向原目录 %v，批注库已加载 %v", p.config().ShareDir == old, cfg.Projects[0].ShareDir == old, p.getStore() != nil)
@@ -116,7 +114,7 @@ func TestRegressionDisplayActualName(t *testing.T) {
 	writeShareFile(t, a, "分享/说明.txt", "data")
 	regressionCheck(t, os.MkdirAll(dest, 0755))
 	regressionCheck(t, os.WriteFile(filepath.Join(dest, "说明.txt"), []byte("previous"), 0644))
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/说明.txt"}))
+	startBackup(t, b, a.me().ID, "分享/说明.txt")
 	item := waitDownloads(t, b)[0]
 	actual := b.dl.jobs[0].Files[0].Local
 	if readFile(t, actual) != "data" {
@@ -130,7 +128,7 @@ func TestRegressionDisplayActualName(t *testing.T) {
 func TestRegressionPreserveLocalEdits(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	writeShareFile(t, a, "分享/笔记.txt", "original")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/笔记.txt"}))
+	startBackup(t, b, a.me().ID, "分享/笔记.txt")
 	item := waitDownloads(t, b)[0]
 	path := filepath.Join(dest, "笔记.txt")
 	if readFile(t, path) != "original" {
@@ -142,9 +140,12 @@ func TestRegressionPreserveLocalEdits(t *testing.T) {
 	var planned []string
 	trashPath = func(p string) error { planned = append(planned, p); return nil }
 	// 允许拒绝、要求二次确认或仅清理记录，未经新确认不应移动修改过的文件。
-	err := b.deleteDownload(item.ID)
+	res, err := b.deleteDownload(item.ID)
 	if len(planned) > 0 {
 		t.Errorf("本地文件改动后仍被列为移入废纸篓的目标 %q，返回 %v", filepath.Base(planned[0]), err)
+	}
+	if err != nil || res.Moved != 0 || res.Note != "「笔记.txt」在本机改过，已经保留" || len(b.downloadsView()) != 0 {
+		t.Errorf("改过的文件应该保留、说清楚，记录照样删掉：%+v %v", res, err)
 	}
 }
 
@@ -184,36 +185,6 @@ func TestRegressionDepartedFileLink(t *testing.T) {
 	}
 }
 
-func TestRegressionLegacyResume(t *testing.T) {
-	a, b, dest := downloadPair(t, func(a *App) http.Handler {
-		h := a.routes()
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/peer/file" {
-				h.ServeHTTP(w, r)
-				return
-			}
-			// 旧端提供范围请求，不提供内容校验。
-			rec := httptest.NewRecorder()
-			h.ServeHTTP(rec, r)
-			rec.Header().Del(verifyHeader)
-			for k, v := range rec.Header() {
-				w.Header()[k] = v
-			}
-			w.WriteHeader(rec.Code)
-			io.Copy(w, rec.Body)
-		})
-	})
-	const name = "分镜.txt"
-	writeShareFile(t, a, "分享/"+name, "CCCCDDDD")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/" + name}))
-	regressionCheck(t, os.MkdirAll(dest, 0755))
-	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("AAAA"), 0644))
-	jobs := waitDownloads(t, b)
-	if len(jobs) != 1 || jobs[0].State != "done" || readFile(t, filepath.Join(dest, name)) != "CCCCDDDD" {
-		t.Fatalf("旧版文件未完整重传 %+v", jobs)
-	}
-}
-
 func TestRegressionReuseDoesNotOwnFile(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	const name = "说明.txt"
@@ -221,7 +192,7 @@ func TestRegressionReuseDoesNotOwnFile(t *testing.T) {
 	regressionCheck(t, os.MkdirAll(dest, 0755))
 	path := filepath.Join(dest, name)
 	regressionCheck(t, os.WriteFile(path, []byte("相同"), 0644))
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/" + name}))
+	startBackup(t, b, a.me().ID, "分享/"+name)
 	item := waitDownloads(t, b)[0]
 	if item.State != "done" || item.Name != name || item.Saved != 0 {
 		t.Fatalf("应复用已存在的文件 %+v", item)
@@ -229,7 +200,8 @@ func TestRegressionReuseDoesNotOwnFile(t *testing.T) {
 	old := trashPath
 	t.Cleanup(func() { trashPath = old })
 	trashPath = func(p string) error { t.Errorf("不应移动已有文件 %q", p); return nil }
-	regressionCheck(t, b.deleteDownload(item.ID))
+	_, err := b.deleteDownload(item.ID)
+	regressionCheck(t, err)
 	if readFile(t, path) != "相同" {
 		t.Fatal("不应删除已有文件")
 	}
@@ -265,47 +237,21 @@ func TestRegressionRenamedFileLink(t *testing.T) {
 		addMedia(t, p, "片名.png", "poster")
 	}
 	ref := other.linkRef()
-	regressionCheck(t, other.editInfo(first.config().Name, ""))
+	regressionCheck(t, other.editInfo(first.config().Name))
 	q := url.Values{"v": {other.videos.List()[0].FP}, "o": {a.me().ID}, "n": {"旧名字"}, "p": {ref}}
-	check := func(project string, ambiguous bool) {
+	check := func(project string) {
 		t.Helper()
 		w := localDo(a, "GET", "/api/find?"+q.Encode(), "")
-		var v struct {
-			Project   string
-			Ambiguous bool
-		}
+		var v struct{ Project string }
 		regressionCheck(t, json.Unmarshal(w.Body.Bytes(), &v))
-		if v.Project != project || v.Ambiguous != ambiguous {
+		if v.Project != project {
 			t.Fatalf("定位错误 %+v", v)
 		}
 	}
-	check(other.id, false)
-	q.Del("p")
-	q.Set("n", first.config().Name)
-	check("", true)
+	check(other.id)
 	regressionCheck(t, a.removeProject(other.id))
 	q.Set("p", ref)
-	check("", false)
-}
-
-func TestRegressionOldShareSettings(t *testing.T) {
-	a := newTestApp(t, "甲")
-	path := filepath.Join(a.dataDir, "config.json")
-	data := strings.Replace(readFile(t, path), `"shareDir":`, `"noFileShare":true,"noAutoBackup":true,"shareDir":`, 1)
-	if !strings.Contains(data, "noFileShare") {
-		t.Fatal("没有写入旧版设置")
-	}
-	regressionCheck(t, os.WriteFile(path, []byte(data), 0600))
-	b, err := newApp(a.dataDir, 0)
-	regressionCheck(t, err)
-	if !b.pj().fileShareOn() || b.pj().config().AutoBackup {
-		t.Fatal("升级应允许同事备份，而本机的自动备份仍须手动开启")
-	}
-	for _, action := range []string{"archive", "restore"} {
-		if w := localDo(b, "POST", "/api/projects/"+b.pj().id+"/"+action, "{}"); w.Code < 400 {
-			t.Fatalf("旧接口仍有效 %s", action)
-		}
-	}
+	check("")
 }
 
 func TestRegressionNestedProjectAfterScan(t *testing.T) {

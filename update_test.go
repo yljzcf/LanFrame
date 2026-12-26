@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"lanreview/internal/store"
 	"lanreview/internal/update"
 )
 
@@ -89,7 +88,7 @@ func TestUpdateFromPeer(t *testing.T) {
 	}
 	// B 现在也能把新版本给别人
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest("GET", "http://x/peer/update", nil)
+	r := httptest.NewRequest("GET", "http://192.168.1.10:28380/peer/update", nil)
 	r.RemoteAddr = "192.168.1.30:50000"
 	b.routes().ServeHTTP(w, r)
 	if m, err := update.Parse(w.Body.Bytes()); err != nil || m.Version != "0.3.1" {
@@ -152,7 +151,7 @@ func TestPeerInfoWaitsForPackages(t *testing.T) {
 	path, _, _ := a.upd.cache.Path("plan9")
 	os.Remove(path)
 	info := func() string {
-		r := httptest.NewRequest("GET", "http://x/peer/info", nil)
+		r := httptest.NewRequest("GET", "http://192.168.1.10:28380/peer/info", nil)
 		r.RemoteAddr = "192.168.1.30:50000"
 		w := httptest.NewRecorder()
 		a.routes().ServeHTTP(w, r)
@@ -228,7 +227,7 @@ func TestPeerUpdateGuards(t *testing.T) {
 		{"/peer/update/lan-video-review-mac.zip", "", 404},
 		{"/peer/update", "cross-site", 403},
 	} {
-		r := httptest.NewRequest("GET", "http://x"+c.path, nil)
+		r := httptest.NewRequest("GET", "http://192.168.1.10:28380"+c.path, nil)
 		r.RemoteAddr = "192.168.1.20:50000"
 		if c.fetchSite != "" {
 			r.Header.Set("Sec-Fetch-Site", c.fetchSite)
@@ -291,7 +290,7 @@ func TestUrgeUpdate(t *testing.T) {
 		}
 	}
 	peer := func(name, ver string) {
-		id := store.RandomHex(16)
+		id := fakeID()
 		b.peers.seen(id, name, "192.168.1.20:1")
 		b.peers.update(id, func(p *Device) { p.Version = ver })
 	}
@@ -361,22 +360,5 @@ func TestUrgeUpdate(t *testing.T) {
 	}
 	if w := localDo(b, "POST", "/api/update/later", "{}"); w.Code != 200 || b.updateState().Urge {
 		t.Fatalf("网页上点了稍后，应该先不提醒：%d", w.Code)
-	}
-	later()
-	if err := b.setPaused(true); err != nil {
-		t.Fatal(err)
-	}
-	if b.updateState().Urge {
-		t.Fatal("暂停服务时不应该弹")
-	}
-}
-
-// 从同事那里拿安装包不走代理。
-func TestUpdateProxySkipsLAN(t *testing.T) {
-	for _, u := range []string{"http://192.168.1.20:28380/peer/update", "http://10.0.0.8:28380/peer/update", "http://127.0.0.1:28380/"} {
-		r := httptest.NewRequest("GET", u, nil)
-		if p, err := updateProxy(r); p != nil || err != nil {
-			t.Errorf("%s 应该直接连：%v %v", u, p, err)
-		}
 	}
 }

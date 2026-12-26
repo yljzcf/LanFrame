@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"log"
@@ -12,12 +13,13 @@ import (
 	"sort"
 	"strings"
 
+	"lanreview/internal/media"
 	"lanreview/internal/store"
 )
 
-// 共享文件夹里的所有文件都给同事浏览和下载（只读），同事的程序在后台下载，见 downloads.go。
+// 共享文件夹里的所有文件都给同事浏览和备份（只读），同事的程序在后台传，见 downloads.go。
 
-// maxDeepFiles 是一次能下载的文件夹里最多有多少个文件，防止有人选了一个巨大的文件夹把内存撑爆。
+// maxDeepFiles 是一次能备份的文件夹里最多有多少个文件，防止有人选了一个巨大的文件夹把内存撑爆。
 const maxDeepFiles = 50000
 
 type fileEntry struct {
@@ -25,7 +27,16 @@ type fileEntry struct {
 	Path  string `json:"path"` // 相对共享文件夹的路径，用 / 分隔
 	Dir   bool   `json:"dir,omitempty"`
 	Size  int64  `json:"size"`
-	MTime int64  `json:"mtime"` // 修改时间，毫秒
+	MTime int64  `json:"mtime"`        // 修改时间，毫秒
+	FP    string `json:"fp,omitempty"` // 指纹。只有展开的清单里、扫描过的媒体才有，对方靠它认出改过名、换过位置的
+}
+
+// fileTree 是一个文件夹展开以后的清单（/peer/files 带 deep=1），备份整个文件夹用。
+type fileTree struct {
+	Files   []fileEntry       `json:"files"`
+	Skipped []string          `json:"skipped,omitempty"` // 读不了的子文件夹，不说的话对方会以为备份是完整的
+	Owners  map[string]string `json:"owners,omitempty"`  // “备份”里的文件夹本来是谁的：文件夹名 -> 设备 ID，见 sources
+	Err     string            `json:"err,omitempty"`     // 列到一半出的错：空行已经送出去，改不了状态码了
 }
 
 var errNoFile = errors.New("文件或文件夹不存在，可能已经被对方移走或删除")
@@ -60,11 +71,29 @@ func (pj *Project) openShareRoot(w http.ResponseWriter) *os.Root {
 	return nil
 }
 
+// nestedProject 判断一个子文件夹是不是别的项目的。读不了的文件夹看不出来，store.NestedProject 会当成是（宁可不给看），
+// 这里单独报出来：备份时要告诉对方漏了哪个文件夹。
+func nestedProject(root *os.Root, p string) (bool, error) {
+	if _, err := root.Stat(path.Join(p, store.SyncDirName)); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
+	}
+	return store.NestedProject(filepath.Join(root.Name(), p)), nil
+}
+
 func visiblePath(root *os.Root, rel string) bool {
 	for p := rel; p != "."; p = path.Dir(p) {
 		st, err := root.Lstat(p)
-		if err != nil || st.Mode()&os.ModeSymlink != 0 || (st.IsDir() && store.NestedProject(filepath.Join(root.Name(), p))) {
+		if err != nil || st.Mode()&os.ModeSymlink != 0 {
 			return false
+		}
+		if st.IsDir() {
+			// 选中的这个文件夹本身读不了的，留给后面去说清楚
+			if nested, err := nestedProject(root, p); nested || err != nil && p != rel {
+				return false
+			}
 		}
 	}
 	return true
@@ -112,19 +141,31 @@ func listShare(root *os.Root, rel string) ([]fileEntry, error) {
 	return out, nil
 }
 
-// walkShare 把一个文件夹展开成里面所有文件的清单；rel 是文件时就只有它自己。
-func walkShare(root *os.Root, rel string) ([]fileEntry, error) {
+// walkShare 把一个文件夹展开成里面所有文件的清单；rel 是文件时就只有它自己。读不了的子文件夹记在 Skipped 里。
+// beat 每看一项调用一次，见 heartbeat。
+func walkShare(ctx context.Context, root *os.Root, rel string, beat func()) (*fileTree, error) {
 	info, err := root.Stat(rel)
 	if err != nil {
 		return nil, errNoFile
 	}
 	if !info.IsDir() {
-		return []fileEntry{entryOf(rel, info)}, nil
+		return &fileTree{Files: []fileEntry{entryOf(rel, info)}}, nil
 	}
-	out := []fileEntry{}
+	tree := &fileTree{Files: []fileEntry{}}
+	unreadable := func(p string, err error) {
+		if !errors.Is(err, fs.ErrNotExist) { // 刚好被删掉的不算
+			tree.Skipped = append(tree.Skipped, p)
+			log.Printf("同事要备份的 %s 读不了：%v", p, err)
+		}
+	}
 	err = fs.WalkDir(root.FS(), rel, func(p string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err() // 对方不等了
+		}
+		beat()
 		if err != nil {
-			return nil // 读不了的子文件夹跳过
+			unreadable(p, err)
+			return nil
 		}
 		if p != rel && (store.HiddenName(d.Name()) || store.IsSyncDir(p)) {
 			if d.IsDir() {
@@ -132,26 +173,34 @@ func walkShare(root *os.Root, rel string) ([]fileEntry, error) {
 			}
 			return nil
 		}
-		if d.IsDir() && store.NestedProject(filepath.Join(root.Name(), p)) {
-			return fs.SkipDir
+		if d.IsDir() {
+			nested, err := nestedProject(root, p)
+			if err != nil {
+				unreadable(p, err)
+			}
+			if nested || err != nil {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
 		info, err := d.Info()
 		if err != nil {
+			unreadable(p, err)
 			return nil
 		}
-		if len(out) == maxDeepFiles {
-			return errors.New("这个文件夹里的文件超过 5 万个，请进去分开下载")
+		if len(tree.Files) == maxDeepFiles {
+			return errors.New("这个文件夹里的文件超过 5 万个，请进去分开备份")
 		}
-		out = append(out, entryOf(p, info))
+		tree.Files = append(tree.Files, entryOf(p, info))
 		return nil
 	})
-	return out, err
+	return tree, err
 }
 
-// peerFiles 列出共享文件夹里的一层；带 deep=1 时把选中的文件夹展开成文件清单，下载整个文件夹用。
+// peerFiles 列出共享文件夹里的一层；带 deep=1 时把选中的文件夹展开成文件清单，备份整个文件夹用。
 func (pj *Project) peerFiles(w http.ResponseWriter, r *http.Request) {
 	rel, err := sharePath(r.URL.Query().Get("path"))
 	if err != nil {
@@ -167,9 +216,17 @@ func (pj *Project) peerFiles(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errNoFile, http.StatusNotFound)
 		return
 	}
-	var list []fileEntry
+	var list any
+	alive := newHeartbeat(w)
 	if r.URL.Query().Get("deep") == "1" {
-		list, err = walkShare(root, rel)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		var tree *fileTree
+		if tree, err = walkShare(r.Context(), root, rel, alive.beat); err == nil {
+			pj.labelTree(tree, rel)
+		} else if alive.sent {
+			tree, err = &fileTree{Err: logged(err).Error()}, nil
+		}
+		list = tree
 	} else {
 		list, err = listShare(root, rel)
 	}
@@ -182,6 +239,23 @@ func (pj *Project) peerFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, list)
+}
+
+// labelTree 给展开的清单补上程序已经知道的：媒体的指纹，和“备份”里的文件夹本来是谁的。
+func (pj *Project) labelTree(tree *fileTree, rel string) {
+	known := map[string]*media.VideoInfo{}
+	for _, v := range pj.videos.List() {
+		known[path.Join(v.Dir, v.Name)] = v
+	}
+	for i := range tree.Files {
+		f := &tree.Files[i]
+		if v := known[f.Path]; v != nil && v.Size == f.Size && v.ModTime == f.MTime {
+			f.FP = v.FP
+		}
+	}
+	if rel == store.BackupDirName || strings.HasPrefix(rel, store.BackupDirName+"/") {
+		tree.Owners = pj.getSources().owners()
+	}
 }
 
 // peerFile 把一个文件交给同事。支持 Range，断了能从断点接着下；带 Last-Modified，

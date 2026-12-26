@@ -11,7 +11,7 @@ const testProject = "0011223344556677"
 
 func newTestIdentity(t *testing.T) *Identity {
 	t.Helper()
-	id, err := LoadIdentity(t.TempDir())
+	id, _, err := LoadIdentity(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

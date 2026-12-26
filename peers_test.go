@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +18,16 @@ import (
 
 func TestMain(m *testing.M) {
 	codeRounds = 10 // 测试里不用防人试码，算快一点
+	catalogAge = 0  // 改了文件列表马上看得到
+	pushWait = 0    // 对方没来取过东西就当他连不过来，马上送过去
+	rescanDelay = 0
 	os.Exit(m.Run())
+}
+
+// fakeID 是一个格式合法、但没有对应电脑的设备 ID。
+func fakeID() string {
+	b, _ := hex.DecodeString(store.RandomHex(32))
+	return base64.RawURLEncoding.EncodeToString(b)
 }
 
 const testCode = "测试项目 001"
@@ -32,7 +43,25 @@ func newTestApp(t *testing.T, name string) *App {
 		t.Fatal(err)
 	}
 	addTestProject(t, a, testCode, "测试项目")
+	settleAfter(t, a)
 	return a
+}
+
+// settleAfter：测试结束、删临时文件夹之前，让正在传的停下，等后台的收尾做完。
+func settleAfter(t *testing.T, a *App) {
+	t.Cleanup(func() {
+		d := a.dl
+		d.mu.Lock()
+		for _, j := range d.jobs {
+			for _, f := range j.Files {
+				if f.active {
+					f.cancel()
+				}
+			}
+		}
+		d.mu.Unlock()
+		d.bg.Wait()
+	})
 }
 
 // addTestProject 让 a 加入一个项目，共享文件夹是新的临时文件夹。
@@ -42,7 +71,31 @@ func addTestProject(t *testing.T, a *App, code, name string) *Project {
 	if err != nil {
 		t.Fatal(err)
 	}
+	a.dl.bg.Wait() // 加好以后在后台扫描
 	return pj
+}
+
+// restart 像重启过一样，用同一份配置再开一个。共享文件夹由后台打开、扫描，测试里当场做完。
+func restart(t *testing.T, a *App) *App {
+	t.Helper()
+	b, err := newApp(a.dataDir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settleAfter(t, b)
+	for _, pj := range b.active() {
+		pj.work(0)
+	}
+	return b
+}
+
+// reopen 从硬盘上重新打开共享文件夹，再把文件查一遍。
+func reopen(t *testing.T, pj *Project) {
+	t.Helper()
+	if _, err := pj.openShare(pj.config().ShareDir, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	pj.rescan()
 }
 
 // pj 是第一个项目，大多数测试只用一个。
@@ -95,7 +148,7 @@ func TestSyncBetweenApps(t *testing.T) {
 func annotate(t *testing.T, a *App, text, shot string) string {
 	t.Helper()
 	body, _ := json.Marshal(map[string]any{
-		"video":   store.VideoRef{FP: "0123456789abcdef0123456789abcdef", Name: "x.mp4", Owner: a.me().ID, OwnerName: "主人", FPS: 25},
+		"video":   store.VideoRef{FP: "0123456789abcdef0123456789abcdef", Name: "x.mp4", Owner: stranger, OwnerName: "主人", FPS: 25},
 		"content": store.Content{Frame: 10, Seconds: 0.4, Text: text, Shot: shot},
 	})
 	w := localPost(t, a, "/annotations", string(body))
@@ -276,7 +329,7 @@ func TestRejectedRecordNotRefetched(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/", bad.routes())
 	mux.HandleFunc("GET /peer/records", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, []store.RecordStub{{ID: recID, Ann: recID, Type: "create"}})
+		writeJSON(w, recordList{Boot: "b", Ver: 1, List: []store.RecordStub{{ID: recID, Ann: recID, Type: "create"}}})
 	})
 	mux.HandleFunc("GET /peer/record/{id}", func(w http.ResponseWriter, r *http.Request) {
 		fetches.Add(1)
@@ -297,7 +350,7 @@ func TestRejectedRecordNotRefetched(t *testing.T) {
 	}
 }
 
-// 成员目录只记在同一个项目里的同事；离线的人能移除，再上线时自动回来。
+// 成员目录只记在同一个项目里的同事，离线、重启以后也还在。
 func TestPeopleDirectory(t *testing.T) {
 	a, b, c := newTestApp(t, "A"), newTestApp(t, "B"), newTestApp(t, "C")
 	if err := c.removeProject(c.pj().id); err != nil {
@@ -332,24 +385,10 @@ func TestPeopleDirectory(t *testing.T) {
 		t.Fatalf("C 开着程序、不在这个项目里，应该列在附近的电脑里：%+v", out)
 	}
 
-	if err := pj.removePerson(b.me().ID); err == nil {
-		t.Fatal("B 在线，不应该能移除")
-	}
 	a.peers.update(b.me().ID, func(p *Device) { p.LastSeen = 0 }) // B 下线了
-	if err := pj.removePerson(b.me().ID); err != nil {
-		t.Fatal(err)
-	}
-	if names()["B"] {
-		t.Fatal("移除后 B 不应该在成员列表里")
-	}
-	// 重启后仍然是移除的
-	pj.members = loadMembers(pj.members.path)
-	if names()["B"] {
-		t.Fatal("重启后 B 仍然应该是移除的")
-	}
-	// B 再上线：自动回到列表里
-	syncFrom(a, b)
+	pj.members.save()
+	pj.members = loadMembers(pj.members.path) // 重启
 	if !names()["B"] {
-		t.Fatal("B 再上线后应该回到成员列表里")
+		t.Fatal("离线、重启以后，见过的 B 仍然应该在成员列表里")
 	}
 }

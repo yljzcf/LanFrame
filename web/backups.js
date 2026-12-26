@@ -1,7 +1,7 @@
 'use strict';
 
-// ---------- 从同事电脑拿文件 ----------
-// 同事共享文件夹里的文件都能浏览和备份（只读）。备份由程序在后台做：网页关了也继续，断了从断点继续备份。
+// ---------- 从同事电脑备份文件 ----------
+// 同事共享文件夹里的文件都能浏览和备份（只读）。备份由程序在后台做：网页关了也继续，断了从断点接着传。
 
 let fileSel = null; // 文件窗口：{ peer, path, checked: 路径 -> 条目 }，在不同文件夹里勾的都算
 
@@ -15,11 +15,12 @@ async function openFiles(peerId, dir) {
   selection.request = request;
   const stale = () => modalKind !== 'files' || fileSel !== selection || selection.request !== request;
   if (modalKind !== 'files') {
-    openModal('files', `<h2>${esc(peer.name)} 的文件</h2>
+    openModal('files', `<h2>${esc(personName(peer.id, peer.name))} 的文件</h2>
       <div class="crumbs" id="fl-crumbs"></div>
       <div class="file-list" id="fl-list"></div>
-      <p class="muted">保存到本项目的“备份”文件夹，按原始来源分类。原主人离线时，同事仍能从你这里播放已备份的媒体。</p>
-      <div class="modal-actions"><span class="muted" id="fl-sum"></span><span class="error" id="fl-err"></span>${btn('x', '关闭', 'id="fl-close"')}${btn('download', '备份', 'class="primary" id="fl-ok" disabled title="备份勾选的文件和文件夹"')}</div>`);
+      <p class="muted">存到你的“备份”文件夹里，按文件是谁的分开放。原主人不在线时，同事也能从你这里看这些视频、图片和音频。</p>
+      <div class="modal-actions"><span class="muted" id="fl-sum"></span><span class="error" id="fl-err"></span>${btn('x', '关闭', 'id="fl-close"')}${btn('download', '备份', 'class="primary" id="fl-ok" disabled title="备份勾选的文件和文件夹"')}</div>`,
+    { dirty: () => !fileSel.busy && fileSel.checked.size > 0 });
     $('#fl-close').onclick = closeModal;
     $('#fl-ok').onclick = startDownload;
     $('#fl-crumbs').onclick = (e) => {
@@ -97,9 +98,10 @@ async function startDownload() {
   $('#fl-list').inert = true;
   $('#fl-err').classList.remove('error');
   $('#fl-err').classList.add('muted');
-  $('#fl-err').textContent = '正在读取清单并检查已有备份…关闭窗口后仍会继续。';
+  $('#fl-err').textContent = '正在列出要备份的文件，关掉窗口也会继续…';
+  let r;
   try {
-    await post(inP('/downloads', project), { peer: selection.peer, paths });
+    r = await post(inP('/downloads', project), { peer: selection.peer, paths });
   } catch (e) {
     if (!stillOpen()) { toast(e.message); return; }
     selection.busy = false;
@@ -112,14 +114,25 @@ async function startDownload() {
   }
   if (stillOpen()) closeModal();
   await refresh();
-  toast(`已提交 ${paths.length} 项，点左上角“备份”查看进度`);
+  toast(`${r?.note ? `${r.note}。` : `开始备份 ${paths.length} 项，`}点左上角“传输”看进度`, 4000); // note：有几个正在备份、跳过了
 }
 
-const dlStates = {
-  queued: '排队中', running: '备份中', waiting: '等对方上线，上线后自动继续备份', paused: '服务已暂停，恢复后继续备份',
-  nospace: '磁盘快满了，先停下', retrying: '网络不稳，正在重试', done: '已备份', partial: '部分文件没备份成功', failed: '备份失败', canceled: '已取消',
+// ---------- 传输 ----------
+// 左上角的“传输”：所有项目的备份，看进度，结束以后重试、删除、清除。
+
+// 一项备份的状态，和程序里的 stateLocked 一一对应
+const DL_STATES = {
+  queued: '排队中', running: '备份中', checking: '核对中', waiting: '等待中', nospace: '磁盘快满', retrying: '正在重试', removing: '正在删除',
+  done: '已备份', partial: '没全部备份成功', failed: '没备份成功', canceled: '已取消',
 };
-const dlActive = (d) => ['queued', 'running', 'waiting', 'paused', 'nospace', 'retrying'].includes(d.state);
+const dlState = (d) => (d.state === 'partial' && d.failedN ? `${d.failedN} 个没备份成功` : DL_STATES[d.state] || '');
+const dlActive = (d) => ['queued', 'running', 'checking', 'waiting', 'nospace', 'retrying'].includes(d.state);
+const dlEnded = (d) => ['done', 'partial', 'failed', 'canceled'].includes(d.state); // 正在删除的两样都不算：不能取消，也不能清除
+const dlBad = (d) => d.state === 'failed' || d.state === 'partial';
+const dlPart = (d) => d.state !== 'done' && d.got > 0 && d.got < d.size; // 有没传完、还留着的部分
+
+const trashName = () => (S.os === 'windows' ? '回收站' : '废纸篓');
+const showIn = (d) => `在${S.os === 'windows' ? '资源管理器' : '访达'}里显示这个文件${d.dir ? '夹' : ''}`;
 
 function fmtLeft(sec) {
   if (sec < 60) return `${Math.ceil(sec)} 秒`;
@@ -127,38 +140,59 @@ function fmtLeft(sec) {
   return `${(sec / 3600).toFixed(1)} 小时`;
 }
 
-let dlSeen = null; // 已经提示过"备份完了"的备份
-
-// renderDownloads 在每次轮询时更新：侧栏顶部"备份"上的数字、备份完的提示、开着的备份列表。
+// renderDownloads 在每次轮询时更新：侧栏顶部“传输”上的数字、备份结束的提示、开着的传输窗口。
 function renderDownloads() {
-  const list = (S.downloads || []).filter((d) => !d.auto); // 自动备份的不打扰，只在备份列表里看得到
+  const list = (S.downloads || []).filter((d) => !d.auto); // 自动备份的不打扰，只在“传输”里看得到
   const active = list.filter(dlActive).length;
-  // 侧栏顶部的"备份"：备份中的是蓝色数字，没备份成功的是红色数字
-  const failed = list.filter((d) => d.state === 'failed' || d.state === 'partial').length;
+  const waiting = list.filter((d) => d.state === 'waiting').length;
+  const failed = list.filter(dlBad).length;
+  // 正在备份的是蓝色数字，没备份成功的是红色数字
   const badge = $('#btn-downloads .badge');
   badge.hidden = !active && !failed;
   badge.className = `badge ${active ? 'blue' : ''}`;
   badge.textContent = active || failed;
-  $('#btn-downloads').title = active ? `备份中 ${active} 项，点开看进度` : failed ? `${failed} 项没备份成功，点开看看` : '从同事那里拿的文件';
-  // 刚打开网页时已经下完的不再提示
-  if (dlSeen === null) dlSeen = new Set(list.filter((d) => d.doneAt).map((d) => d.id));
-  const done = list.filter((d) => d.doneAt && !dlSeen.has(d.id));
-  if (done.length) {
-    done.forEach((d) => dlSeen.add(d.id));
-    const fresh = done.find((d) => d.state !== 'done') || done[0]; // 有没备份成功的先说它
-    const ok = fresh.state === 'done';
-    const more = done.length > 1 ? `等 ${done.length} 项` : '';
-    $('#dl-done-text').textContent = ok ? `已从 ${fresh.peerName} 拿到「${fresh.name}」${more}` : `从 ${fresh.peerName} 拿「${fresh.name}」${dlStates[fresh.state]}`;
-    $('#dl-done-actions').innerHTML = (ok ? btn('open', '打开所在文件夹', `class="primary" data-dl-act="reveal" data-id="${esc(fresh.id)}" title="打开所在文件夹"`)
-      : btn('search', '查看', `class="primary" data-dl-act="reveal" data-id="${esc(fresh.id)}" title="打开所在文件夹看看"`)) + btn('x', '关闭', 'data-dl-act="hide"');
-    $('#dl-done-bar').hidden = false;
-  }
+  const now = [[active - waiting, '正在备份'], [waiting, '在等'], [failed, '没备份成功']].filter(([n]) => n).map(([n, what]) => `${n} 项${what}`);
+  $('#btn-downloads').title = now.length ? `${now.join('；')}，点开看看` : '看备份的进度和记录';
+  announceDownloads(list);
   if (modalKind === 'downloads') renderDownloadList();
   // 自动备份因为磁盘快满停下时提示一次，腾出空间、下次再停时再提示
   const ab = S.project.autoBackup;
   if (!ab.low) autoLowSeen = '';
   $('#auto-bar').hidden = !ab.low || autoLowSeen === pid;
   if (ab.low) $('#auto-text').textContent = lowText(ab);
+}
+
+// 提示过的按“编号加结束时间”记：没备份成功提示过一次，点“重试”又结束一次，还要再提示
+const dlKey = (d) => `${d.id}:${d.doneAt}`;
+let dlSeen = null;
+let dlBar = null; // 顶部的提示说的是哪一项：{ key, bad }
+
+function hideDlBar() {
+  dlBar = null;
+  $('#dl-done-bar').hidden = true;
+}
+
+// announceDownloads 在备份结束时在顶部提示一条，成功、失败都说。自己取消的没有结束时间，不提示
+function announceDownloads(list) {
+  const ended = list.filter((d) => d.doneAt);
+  if (dlBar && !ended.some((d) => dlKey(d) === dlBar.key)) hideDlBar(); // 已经重试、清除了，提示跟着收起
+  if (dlSeen === null) dlSeen = new Set(ended.map(dlKey)); // 打开网页之前就结束了的不再提示
+  const fresh = ended.filter((d) => !dlSeen.has(dlKey(d)));
+  if (!fresh.length) return;
+  fresh.forEach((d) => dlSeen.add(dlKey(d)));
+  if (modalKind === 'downloads') return; // 正看着呢
+  const bad = fresh.filter(dlBad);
+  if (!bad.length && dlBar?.bad) return; // 没成功的还没看过，不能让后来成功的盖掉
+  const first = bad[0] || fresh[0];
+  const n = (bad.length ? bad : fresh).length;
+  const why = first.err ? `没备份成功：${first.err}` : first.failedN > 0 && first.dir ? `有 ${first.failedN} 个没备份成功` : '没备份成功';
+  const rest = bad.length && fresh.length - bad.length;
+  dlBar = { key: dlKey(first), bad: !!bad.length };
+  $('#dl-done-text').textContent = `「${first.name}」${n > 1 ? `等 ${n} 项` : ''}${!bad.length ? '备份好了' : n > 1 ? '没备份成功' : why.replace(/。$/, '')}${rest ? `。另外 ${rest} 项备份好了` : ''}`;
+  $('#dl-done-actions').innerHTML = (bad.length ? btn('search', '查看', 'class="primary" data-dl-act="view" title="打开“传输”，看看原因"')
+    : btn('open', '打开', `class="primary" data-dl-act="reveal" data-id="${esc(first.id)}" title="${showIn(first)}"`)) + btn('x', '关闭', 'data-dl-act="hide" title="收起这条提示"');
+  $('#dl-done-bar').classList.toggle('bad', !!bad.length);
+  $('#dl-done-bar').hidden = false;
 }
 
 let autoLowSeen = ''; // 关掉过提示的项目
@@ -171,120 +205,192 @@ $('#auto-actions').onclick = (e) => {
   if (act === 'settings') openSetup();
 };
 
-// renderAutoHint 是"设置"里自动备份下面的一行：还有多少没备份、磁盘剩多少（窗口开着时跟着变）
+// renderAutoHint 是“设置”里自动备份下面的一行：正在备份几个、在等谁、还有多少没备份、磁盘剩多少（窗口开着时跟着变）
 function renderAutoHint() {
   const el = $('#su-auto-hint');
   const ab = S.project?.autoBackup;
   if (!el || !ab) return;
   const tasks = (S.downloads || []).filter((d) => d.project === pid && d.auto);
-  const active = tasks.filter(dlActive).length;
-  const failed = tasks.filter((d) => ['failed', 'partial'].includes(d.state)).length;
+  const waiting = tasks.filter((d) => d.state === 'waiting');
+  const active = tasks.filter(dlActive).length - waiting.length;
+  const failed = tasks.filter(dlBad).length;
   const staged = $('#su-auto').checked !== ab.on || Number($('#su-limit').value) !== ab.limitMB;
   const status = [];
-  if (active) status.push(`正在备份或排队 ${active} 项`);
-  if (failed) status.push(`${failed} 项失败，可在“备份”中重试`);
-  if (ab.todo) status.push(`${ab.on ? '待安排' : '开启后可备份'} ${ab.todo} 项，共 ${fmtBytes(ab.bytes)}`);
-  if (S.project.brief) status.push('正在统计待备份文件…');
-  else if (!status.length) status.push('当前没有符合条件的新任务');
-  const text = staged ? '点“保存”后按新条件计算备份任务。'
-    : ab.on && ab.low ? lowText(ab) : status.join('，') + '。' + (ab.free ? `磁盘剩余 ${fmtBytes(ab.free)}，低于 20 GB 时暂停。` : '');
+  if (active) status.push(`正在备份 ${active} 项`);
+  if (waiting.length) {
+    const { name, wait = '在等' } = waiting[0];
+    const who = `「${name}」${waiting.length > 1 ? `等 ${waiting.length} 项` : ''}`;
+    status.push(wait.endsWith('上线') ? `${who}${wait}，其他的照常备份` : `${who}：${wait}`); // 等人上线的不耽误别的
+  }
+  if (failed) status.push(`${failed} 项没备份成功，点左上角“传输”看原因`);
+  if (ab.todo) status.push(`${ab.on ? '还没开始' : '打开后会备份'} ${ab.todo} 项，共 ${fmtBytes(ab.bytes)}`);
+  if (S.project.brief) status.push('正在看还有哪些没备份…');
+  else if (!status.length) status.push('现在没有要备份的文件');
+  const text = staged ? '点“保存”后生效。'
+    : ab.on && ab.low ? lowText(ab) : `${status.join('；')}。${ab.free ? `磁盘还剩 ${fmtBytes(ab.free)}，少于 20 GB 时会先停下。` : ''}`;
   if (el.textContent !== text) el.textContent = text;
   el.classList.toggle('warn', !!(ab.on && ab.low));
 }
 
 function openDownloads() {
-  openModal('downloads', `<h2>备份</h2>
-    <div class="row"><span class="muted">下方列出所有项目的备份，文件按原始来源分类。</span><span class="spacer"></span>${btn('folder', `打开「${esc(S.project.name)}」备份目录`, 'data-dl-act="open-dir" title="打开这个项目的“备份”文件夹"')}</div>
+  hideDlBar(); // 提示说的就在这个窗口里
+  dlDrawn = null;
+  openModal('downloads', `<h2>传输</h2>
+    <div class="row dl-top"><span class="muted">所有项目的备份都列在这里，关掉网页也接着传。文件存在各个项目的“备份”文件夹里。</span>
+      ${btn('folder', '打开', `data-dl-act="open-dir" title="打开「${esc(S.project.name)}」的“备份”文件夹"`)}</div>
     <div id="dl-list" class="dl-list"></div>
-    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清除所有项目的已结束记录', 'data-dl-act="clear" title="只清除已结束的任务记录，保留已备份的文件"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
+    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清空', 'data-dl-act="clear" title="清掉所有项目里已结束的记录，文件保留"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
   $('#dl-close').onclick = closeModal;
   $('#modal-box').onclick = dlAction;
   renderDownloadList();
 }
 
+function dlInfo(d) {
+  if (!d.files) return d.state === 'done' ? '空文件夹' : '';
+  const done = d.state === 'done';
+  const info = [done || !d.got ? fmtBytes(d.size) : `${fmtBytes(d.got)} / ${fmtBytes(d.size)}`];
+  if (d.dir) info.push(done ? `${d.files} 个文件` : `${d.done} / ${d.files} 个文件`);
+  if (done && d.saved < d.files) info.push(d.saved ? `其中 ${d.files - d.saved} 个本机已经有了` : '本机已经有了，没有重复备份');
+  if (d.state === 'running' && d.speed > 0) info.push(`${fmtBytes(Math.round(d.speed))}/秒`, `还要 ${fmtLeft((d.size - d.got) / d.speed)}`);
+  return info.join(' · ');
+}
+
+// dlNotes 是一项下面的说明：在等什么、为什么没成功、接下来怎么办。
+// warn 是不用管、好了会自己接着的，error 要用户看一眼
+function dlNotes(d) {
+  if (d.state === 'waiting') return [['warn', d.wait && `${d.wait}${d.wait.endsWith('上线') ? '，上线后自动接着备份' : ''}`]];
+  if (d.state === 'nospace') return [['warn', '至少要留 20 GB，腾出空间后自动接着备份']];
+  if (d.state === 'retrying') return [['warn', d.err]];
+  if (d.state === 'checking') return [['muted', '正在核对内容，大文件可能要几分钟']];
+  if (d.state === 'removing') return [['muted', `正在核对内容，好了就移到${trashName()}。大文件可能要几分钟`]];
+  if (d.state === 'canceled') return [['muted', dlPart(d) && '没传完的部分还留着，点“重试”接着传，点“清除”才删掉']];
+  if (!dlBad(d)) return [];
+  const failed = d.failed || [];
+  const more = d.err ? 0 : (d.failedN || 0) - failed.length; // 整个停下的，原因就是 err 那一条
+  return [d.err, ...failed].map((text) => ['error', text]).concat([['muted', failed.length && more > 0 && `另外还有 ${more} 个没备份成功`]]);
+}
+
+function dlButtons(d) {
+  const act = (icon, text, name, title, cls = '') => btn(icon, text, `class="${cls}" data-dl-act="${name}" data-id="${esc(d.id)}" title="${title}"`);
+  const trash = trashName();
+  if (d.state === 'removing') return btn('trash', '删除', `class="danger" disabled title="正在移到${trash}"`);
+  const out = [];
+  if (dlActive(d)) out.push(act('x', '取消', 'cancel', d.auto ? '不备份这个文件了，以后也不再自动备份它。把自动备份关掉再打开，才会重新算上' : '停下来。传好的部分先留着，点“重试”能接着传'));
+  if (dlBad(d) || d.state === 'canceled') out.push(act('retry', '重试', 'retry', '没传完的接着传'));
+  if (d.done > 0 || d.state === 'done') out.push(act('open', '打开', 'reveal', showIn(d)));
+  if (dlEnded(d) && d.saved > 0) out.push(act('trash', '删除', 'delete', `把这次备份来的文件移到${trash}，还能找回`, 'danger'));
+  if (dlEnded(d)) out.push(act('clear', '清除', 'drop', dlPart(d) ? '去掉这条记录，没传完的部分也删掉' : '只去掉这条记录，文件保留'));
+  return out.join('');
+}
+
+// 传输列表里的一项分成几块。进度每次轮询都变，只换变了的那一块：整个列表重画的话，正按着的按钮被换掉，
+// 点了没反应，悬停说明也来不及看
+const DL_PARTS = ['dl-head', 'dl-info', 'dl-btns', 'dl-notes'];
+const dlRow = (d) => ({
+  id: d.id,
+  cls: `dl-item ${esc(d.state)}`,
+  pct: (d.state === 'done' ? 100 : d.size ? Math.min(100, (d.got / d.size) * 100) : 0).toFixed(1),
+  'dl-head': `<b class="dl-name" title="${esc(d.location)}">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b>${d.auto ? '<span class="tag auto" title="自动备份的">自动</span>' : ''}<span class="muted dl-from">来自 ${esc(personName(d.peer, d.peerName))}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlState(d)}</span>`,
+  'dl-info': dlInfo(d),
+  'dl-btns': dlButtons(d),
+  'dl-notes': dlNotes(d).filter(([, text]) => text).map(([cls, text]) => `<div class="${cls}">${esc(text)}</div>`).join(''),
+});
+const dlHTML = (r) => `<div class="${r.cls}"><div class="row dl-head">${r['dl-head']}</div>
+  <div class="progress"><div style="width:${r.pct}%"></div></div>
+  <div class="row"><span class="muted dl-info">${r['dl-info']}</span><span class="spacer"></span><span class="row dl-btns">${r['dl-btns']}</span></div>
+  <div class="dl-notes">${r['dl-notes']}</div></div>`;
+
+let dlDrawn = null; // 画出来的是什么样
 function renderDownloadList() {
-  const list = S.downloads || [];
-  $('[data-dl-act="clear"]').disabled = !list.some((d) => !dlActive(d));
-  const html = list.map((d) => {
-    const pct = d.size ? Math.min(100, (d.got / d.size) * 100) : (d.state === 'done' ? 100 : 0);
-    const info = [`${fmtBytes(d.got)} / ${fmtBytes(d.size)}`];
-    if (d.dir) info.push(`${d.done} / ${d.files} 个文件`);
-    if (d.state === 'running' && d.speed > 0) info.push(`${fmtBytes(Math.round(d.speed))}/秒`, `还要 ${fmtLeft((d.size - d.got) / d.speed)}`);
-    const btns = [];
-    const id = `data-id="${esc(d.id)}"`;
-    if (dlActive(d)) btns.push(btn('x', '取消', `data-dl-act="cancel" ${id} title="${d.auto ? '取消此次备份，重新开启自动备份后会再次尝试' : '取消备份'}"`));
-    if (['failed', 'partial', 'canceled'].includes(d.state)) btns.push(btn('retry', '重试', `data-dl-act="retry" ${id}`));
-    if (d.state !== 'canceled') btns.push(btn('open', '打开所在文件夹', `data-dl-act="reveal" ${id} title="打开所在文件夹"`));
-    if (!dlActive(d)) btns.push(btn('trash', d.saved ? (S.os === 'windows' ? '移到回收站' : '移到废纸篓') : '删除记录', `class="danger" data-dl-act="delete" ${id}`));
-    const errs = [d.err, ...(d.failed || [])].filter(Boolean);
-    return `<div class="dl-item ${d.state}">
-      <div class="row"><b class="dl-name" title="${esc(d.location)}">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b>${d.auto ? '<span class="tag auto" title="自动备份的">自动</span>' : ''}<span class="muted">来自 ${esc(d.peerName)}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlStates[d.state] || d.state}</span></div>
-      <div class="progress"><div style="width:${pct.toFixed(1)}%"></div></div>
-      <div class="row"><span class="muted">${info.join(' · ')}</span><span class="spacer"></span>${btns.join('')}</div>
-      ${errs.map((e) => `<div class="error dl-err">${esc(e)}</div>`).join('')}
-    </div>`;
-  }).join('') || '<div class="muted pad">暂无备份。从左侧选择同事的文件，点“备份”，也可以在“成员”中点“浏览文件”批量备份。</div>';
   const box = $('#dl-list');
-  if (box && box.dataset.html !== html) {
-    box.innerHTML = html;
-    box.dataset.html = html;
+  if (!box) return;
+  const list = S.downloads || [];
+  $('[data-dl-act="clear"]').disabled = !list.some(dlEnded);
+  const rows = list.map(dlRow);
+  const old = dlDrawn;
+  dlDrawn = rows;
+  if (!old || rows.map((r) => r.id).join() !== old.map((r) => r.id).join()) {
+    box.innerHTML = rows.map(dlHTML).join('')
+      || '<div class="muted pad">还没有备份过。在左边选中同事的文件，点下面的“备份”；要整个文件夹的话，到“成员”里点他的“文件”来选。</div>';
+    return;
   }
+  rows.forEach((r, i) => {
+    const el = box.children[i];
+    if (r.cls !== old[i].cls) el.className = r.cls;
+    if (r.pct !== old[i].pct) el.querySelector('.progress > div').style.width = `${r.pct}%`;
+    for (const part of DL_PARTS) if (r[part] !== old[i][part]) el.querySelector(`.${part}`).innerHTML = r[part];
+  });
 }
 
 async function dlAction(e) {
-  const btn = e.target.closest('[data-dl-act]');
-  if (!btn) return;
-  const act = btn.dataset.dlAct;
-  if (act === 'hide') { $('#dl-done-bar').hidden = true; return; }
-  if (act === 'delete') { deleteDownload(btn.dataset.id); return; }
+  const b = e.target.closest('[data-dl-act]');
+  if (!b) return;
+  const { dlAct: act, id } = b.dataset;
+  if (act === 'hide') { hideDlBar(); return; }
+  if (act === 'view') { if (S.project) openDownloads(); return; }
+  const errEl = $('#dl-err');
+  if (errEl) errEl.textContent = '';
+  const d = (S.downloads || []).find((x) => x.id === id);
+  if (b.classList.contains('busy')) return;
+  b.classList.add('busy'); // 有的重试要先问一下对方，等结果的时候不能再点。不用 disabled：键盘的焦点会丢
   try {
     if (act === 'open-dir') await post(inP('/open-backup'));
-    else if (act === 'clear') {
-      const ended = (S.downloads || []).filter((d) => !dlActive(d));
-      if (!ended.length) return;
-      const failed = ended.filter((d) => d.state === 'failed' || d.state === 'partial').length;
-      const canceled = ended.filter((d) => d.state === 'canceled').length;
-      const ok = await askConfirm('清除所有项目的已结束记录？',
-        `共 ${ended.length} 条，含 ${failed} 条失败或部分失败、${canceled} 条已取消。已备份的文件会保留。清除后无法从这些记录重试。`,
-        '清除记录', 'clear');
-      if (!modalKind && S.project) openDownloads();
-      if (!ok) return;
-      await post('/api/downloads/clear', { ids: ended.map((d) => d.id) });
-    } else await post(`/api/downloads/${encodeURIComponent(btn.dataset.id)}/${act}`);
-    if (act === 'reveal' && btn.closest('#dl-done-bar')) $('#dl-done-bar').hidden = true;
-    await refresh();
+    else if (act === 'clear') await clearRecords((S.downloads || []).filter(dlEnded));
+    else if (act === 'drop') await dropRecord(d);
+    else if (act === 'delete') await deleteDownload(d);
+    else await post(`/api/downloads/${encodeURIComponent(id)}/${act}`);
+    if (act === 'reveal' && b.closest('#dl-done-bar')) hideDlBar();
   } catch (err) {
-    if ($('#dl-err')) $('#dl-err').textContent = err.message;
-    else alert(err.message);
+    showError(errEl, err);
   }
+  await refresh();
+  b.classList.remove('busy');
 }
 $('#dl-done-actions').onclick = dlAction;
 
-// deleteDownload 把一项备份拿到的东西移到废纸篓（Windows 是回收站），这条备份记录也拿掉。
-// 确认窗口会盖住备份列表，确认或取消后再把备份列表打开。
-async function deleteDownload(id) {
-  const d = (S.downloads || []).find((x) => x.id === id);
+// clearRecords 清空所有项目里已经结束的记录，备份好的文件不动
+async function clearRecords(list) {
+  const n = (state) => list.filter(state).length;
+  const lost = n((d) => d.state !== 'done');
+  const some = [[n(dlBad), '没备份成功'], [n((d) => d.state === 'canceled'), '已取消']].filter(([k]) => k).map(([k, what]) => `${k} 条${what}`);
+  if (!list.length || !await askConfirm('清空所有项目的记录？',
+    `共 ${list.length} 条已结束的记录${some.length ? `，其中 ${some.join('、')}` : ''}。备份好的文件都保留。${lost ? '没传完的部分会删掉，清空以后不能再点“重试”。' : ''}`,
+    '清空', 'clear', '清掉所有项目里已结束的记录')) return;
+  await post('/api/downloads/clear', { ids: list.map((d) => d.id) });
+  toast(`已清空 ${list.length} 条记录，文件保留`);
+}
+
+// dropRecord 只去掉一条记录。有没传完的部分时先问一句：清除以后就要从头传了
+async function dropRecord(d) {
+  if (!d || (dlPart(d) && !await askConfirm(`清除「${d.name}」的记录？`,
+    `没传完的部分会删掉，以后要从头备份。${d.done > 0 ? '已经备份好的文件保留。' : ''}`, '清除', 'clear', '去掉这条记录'))) return;
+  await post('/api/downloads/clear', { ids: [d.id] });
+  toast(d.done > 0 ? '已清除记录，文件保留' : '已清除记录');
+}
+
+// movedText 说清楚删除的结果。在访达里改过名、挪走的文件程序找不到，不能说成已经移走了
+function movedText({ moved, missing, note }) {
+  const out = [];
+  if (moved) out.push(`${moved > 1 ? `${moved} 个文件` : ''}已移到${trashName()}`);
+  if (missing) out.push(moved ? `另外 ${missing} 个不在原来的位置，没有动` : '文件不在原来的位置了，只清除了记录');
+  if (note) out.push(note);
+  return out.join('。') || '已清除记录，文件保留';
+}
+
+// deleteDownload 把一项备份来的文件移到废纸篓（Windows 是回收站），这条记录也拿掉。
+// 程序要先核对这些文件在本机改没改过，大文件可能要几分钟，这期间用户可以去做别的
+async function deleteDownload(d) {
   if (!d) return;
-  const trash = S.os === 'windows' ? '回收站' : '废纸篓';
-  const action = d.saved ? `移到${trash}` : '删除记录';
-  let body = d.saved
-    ? `${d.dir ? `本次备份新增的 ${d.saved} 个文件` : `「${d.name}」`}将移到${trash}，这条记录也会删除。\n\n${d.location}`
-    : '只删除这条记录。已存在的文件和旧版备份会保留。';
-  if (d.fp && d.saved) body += `\n\n移除后，其他成员将无法再从你这里播放这份备份。`;
-  const ok = await askConfirm(d.saved ? '移除本地备份' : '删除备份记录', body, action, 'trash');
-  let err = '';
-  if (ok) {
-    try {
-      await post(`/api/downloads/${encodeURIComponent(id)}/delete`);
-      lastListKey = '';
-      await refresh();
-    } catch (e) {
-      err = e.message;
-    }
-  }
-  openDownloads();
-  if (err) $('#dl-err').textContent = err;
-  else if (ok && d.done) toast(`已移到${trash}`);
+  const trash = trashName();
+  if (!await askConfirm(`删除「${d.name}」？`,
+    `${d.dir ? `这次备份来的 ${d.saved} 个文件` : '这个文件'}会移到${trash}，还能找回，这条记录也会清除。在本机改过的会保留。\n原主人不在线时，同事就不能再从你这里看了。${d.auto ? '以后也不再自动备份它。' : ''}\n\n${d.location}`,
+    '删除', 'trash', `移到${trash}`)) return;
+  const now = (S.downloads || []).find((x) => x.id === d.id);
+  if (now) now.state = 'removing'; // 不等下一次轮询，马上看得出已经开始了
+  if (modalKind === 'downloads') renderDownloadList();
+  const r = await post(`/api/downloads/${encodeURIComponent(d.id)}/delete`);
+  lastListKey = '';
+  toast(movedText(r), r.missing || r.note ? 6000 : 2500);
 }
 
 async function backupVideo() {
@@ -292,11 +398,11 @@ async function backupVideo() {
   try {
     await post(inP('/backup'), { owner: cur.owner, fp: cur.fp });
   } catch (e) {
-    alert(e.message);
+    tell(e.message);
     return;
   }
   lastListKey = '';
   await refresh();
-  toast(`开始备份，点左上角“备份”查看进度和保存位置`);
+  toast('开始备份，点左上角“传输”看进度', 4000);
 }
 $('#btn-downloads').onclick = () => S?.project && openDownloads();

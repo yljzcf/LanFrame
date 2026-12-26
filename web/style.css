@@ -35,7 +35,7 @@ button:hover, .btn:hover { border-color: #4a4e57; }
 /* 小按钮：侧栏分组标题、控制栏的改名和版本、批注卡片里的按钮 */
 button.mini { padding: 1px 7px; font-size: 12px; gap: 4px; }
 button.mini .ico { width: 13px; height: 13px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary, .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--danger); }
 button.danger-solid { background: var(--danger); border-color: var(--danger); color: #fff; }
 .confirm-body { white-space: pre-wrap; word-break: break-word; color: var(--muted); }
@@ -92,7 +92,7 @@ input[type=text], textarea {
 #topbar .tab-acts button:hover, #topbar .tab-acts button.open { color: var(--text); background: rgba(255,255,255,.12); }
 .tab-acts .ico { width: 14px; height: 14px; }
 #tab-menu {
-  position: fixed; z-index: 60; min-width: 120px; padding: 4px; background: var(--panel-2);
+  position: fixed; z-index: 46; min-width: 120px; padding: 4px; background: var(--panel-2);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 4px 16px rgba(0,0,0,.4);
 }
 #tab-menu button { display: flex; justify-content: flex-start; width: 100%; border: 0; background: none; padding: 6px 10px; }
@@ -101,7 +101,7 @@ input[type=text], textarea {
 #main { flex: 1; display: flex; min-height: 0; }
 #sidebar { width: clamp(170px, 20vw, 260px); flex: none; border-right: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
 #video-list { flex: 1; overflow-y: auto; min-height: 0; }
-/* 侧栏顶部常驻的"提醒""备份"，视频列表滚动时不动 */
+/* 侧栏顶部常驻的“提醒”“传输”，视频列表滚动时不动 */
 #side-top { flex: none; display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 #side-top button { flex: 1; justify-content: center; padding: 4px 8px; }
 #comments { width: clamp(240px, 28vw, 380px); flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
@@ -115,7 +115,9 @@ input[type=text], textarea {
   #stage { min-height: 70vh; }
   #comments { min-height: 40vh; }
 }
-#empty-hint { margin: auto; color: var(--muted); }
+#empty-hint { margin: auto; color: var(--muted); text-align: center; max-width: 440px; }
+#empty-hint p { margin: 0 0 10px; }
+#empty-hint .row { justify-content: center; }
 
 .group-head {
   display: flex; align-items: center; gap: 6px; padding: 10px 12px 4px;
@@ -160,6 +162,9 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 a { color: var(--accent); }
+#offline-bar { padding: 10px 14px; background: #7a1f1a; color: #fff; border-bottom: 1px solid var(--line); }
+/* 程序退出以后，谁在线就不知道了 */
+body.offline .dot.on { background: #555; }
 #share-error {
   display: flex; flex-direction: column; gap: 8px; padding: 10px 14px;
   background: #3a2222; color: #ffb4ae; border-bottom: 1px solid var(--line);
@@ -168,6 +173,11 @@ a { color: var(--accent); }
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #3a2222; color: #ffb4ae; border-bottom: 1px solid var(--line);
 }
+#notice-bar {
+  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
+  background: var(--panel-2); border-bottom: 1px solid var(--line);
+}
+#notice-text { white-space: pre-line; } /* 几句一起来时一行一句 */
 /* 权限：一行一项，左边是做什么用的，右边是开没开 */
 .perm { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-bottom: 1px solid var(--line); }
 .perm .p-what { flex: 1; min-width: 0; }
@@ -175,10 +185,6 @@ a { color: var(--accent); }
 .perm .p-state { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .perm .p-state.ok { color: var(--ok); }
 .perm .p-state.denied { color: #ffb4ae; }
-#paused-bar {
-  display: flex; align-items: center; gap: 12px; padding: 8px 14px;
-  background: #3a3220; color: var(--warn); border-bottom: 1px solid var(--line);
-}
 #update-bar {
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #1d2a3a; color: #9ccaff; border-bottom: 1px solid var(--line);
@@ -225,7 +231,13 @@ a { color: var(--accent); }
 .info-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 6px; }
 .info-row .kv { display: inline-flex; align-items: baseline; gap: 8px; margin-right: 16px; }
 .info-row > .row { flex: 1; }
-.empty-group { padding: 4px 26px 8px; font-size: 12px; color: var(--muted); }
+#su-update { flex-wrap: nowrap; }
+.empty-group { padding: 4px 26px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.empty-group button { display: flex; margin-top: 6px; }
+/* 正在检查、正在读取：和文件一样靠前写，旁边有个转着的小圈 */
+.empty-group.busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; vertical-align: -1px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
+.empty-group.skipped { color: #c9a94a; }
+.empty-group.alone { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
 
 #player { flex: 1; display: flex; flex-direction: column; min-height: 0; }
 #video-area { flex: 1; min-height: 120px; display: flex; align-items: center; justify-content: center; }
@@ -242,6 +254,12 @@ a { color: var(--accent); }
 #video-msg {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   text-align: center; padding: 24px; background: rgba(0,0,0,.75); color: var(--text);
+}
+/* 没有画面时，批注当时的截图放在画面的位置，标注画在它上面；下面一行小字说明这是截图 */
+#shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+#shot-note {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); max-width: calc(100% - 16px); pointer-events: none;
+  padding: 3px 10px; border-radius: 6px; background: rgba(0,0,0,.7); color: #d5d8de; font-size: 12px; text-align: center;
 }
 .text-input {
   position: absolute; z-index: 5; width: 220px; padding: 2px 6px;
@@ -283,8 +301,13 @@ a { color: var(--accent); }
 .att { position: relative; }
 .att img { height: 48px; border-radius: 4px; display: block; }
 .att button { position: absolute; top: -6px; right: -6px; padding: 0 5px; font-size: 11px; border-radius: 50%; }
+/* 已经过期、要重新添加的附图 */
+.att.gone img { opacity: .35; outline: 2px solid var(--danger); }
 .ed-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
 .ed-actions .error { flex: 1; }
+/* 有没发布的草稿时，“批注”按钮上有个点 */
+#btn-annotate { position: relative; }
+#btn-annotate.has-draft::after { content: ""; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); }
 
 .comments-head { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); font-weight: 600; }
 .comments-head label { font-weight: normal; font-size: 12px; }
@@ -299,9 +322,13 @@ a { color: var(--accent); }
 /* 音频的批注没有截图，文字占满整行 */
 .card-body.no-thumb { grid-template-columns: 1fr; }
 /* 横屏截图占满左栏宽度；竖屏截图限制高度，和右栏一样高 */
-.thumb { display: flex; justify-content: center; }
+.thumb { position: relative; display: flex; justify-content: center; }
 .thumb canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: 116px; border-radius: 4px; background: #000; }
-.thumb canvas:not([width]) { width: 100%; aspect-ratio: 16 / 9; }
+/* 截图还在路上：先写一句，到了自己换成截图 */
+.thumb .late, .thumb.waiting canvas, .thumb.waiting .zoom { display: none; }
+.thumb.waiting .late { display: flex; }
+.zoom { position: absolute; right: 4px; bottom: 4px; padding: 3px; border: 0; background: rgba(0,0,0,.6); color: #fff; opacity: .55; }
+.card:hover .zoom, .zoom:focus-visible { opacity: 1; }
 .no-shot { width: 100%; aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center; font-size: 11px; color: var(--muted); background: var(--bg); border-radius: 4px; }
 /* 右栏：内容收起时最多三行，时间码和按钮跟在内容后面 */
 .card-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -317,6 +344,8 @@ a { color: var(--accent); }
 .card-main .tc { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; color: var(--accent); }
 .card .atts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; white-space: normal; }
 .card .atts img { height: 64px; border-radius: 4px; display: block; }
+.card .atts .waiting img { display: none; }
+.card .atts .waiting::after { content: "图片还没传到"; display: block; padding: 6px 10px; font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 4px; }
 .card .actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
 .card .actions button { padding: 2px 8px; font-size: 12px; gap: 4px; }
 .card .actions .ico, .reply-box .ico, .video-tools .ico, .dl-item .ico { width: 13px; height: 13px; }
@@ -353,12 +382,27 @@ a { color: var(--accent); }
 .history div { margin-bottom: 4px; white-space: pre-wrap; }
 .deleted-row { padding: 8px 12px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-style: italic; }
 
-#modal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+#modal, #dialog { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+/* 确认和提示叠在窗口上面 */
+#dialog { z-index: 70; }
 .modal-box {
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; padding: 20px;
+  width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); overflow-y: auto; padding: 0 20px;
+  scroll-padding: 56px 0 72px;
 }
+.modal-box:focus { outline: none; }
+#dialog .modal-box { width: min(460px, calc(100vw - 32px)); }
 .modal-box h2 { margin: 0 0 12px; font-size: 18px; }
+/* 内容多的时候只有中间滚动：标题贴在顶上，底部的按钮一直看得见。
+   上下的留白放在标题和按钮上，不放在 .modal-box 上：滚动的盒子有内边距时，各个浏览器贴边的位置不一样 */
+.modal-box > h2 { position: sticky; top: 0; z-index: 2; margin: 0 -20px; padding: 20px 20px 12px; background: var(--panel); }
+.modal-box > h2 + p { margin-top: 2px; }
+.modal-box > .tell { margin: 20px 0 0; color: var(--text); }
+.modal-box > .modal-actions { position: sticky; bottom: 0; z-index: 2; margin: 12px -20px 0; padding: 4px 20px 20px; background: var(--panel); }
+.modal-box > .modal-actions::before {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 12px; pointer-events: none;
+  background: linear-gradient(transparent, var(--panel));
+}
 .modal-box h3 { margin: 16px 0 6px; font-size: 14px; }
 .modal-box ol, .modal-box ul { padding-left: 20px; margin: 6px 0; }
 .modal-box li { margin-bottom: 4px; }
@@ -371,10 +415,15 @@ a { color: var(--accent); }
 .picker .dirs { max-height: 200px; overflow-y: auto; }
 .picker .dir { padding: 4px 10px; cursor: pointer; }
 .picker .dir:hover { background: var(--panel-2); }
+.picker .dir:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; align-items: center; }
 
-/* 从同事电脑拿文件：文件窗口和备份列表 */
+/* 同事的文件（成员窗口里点“文件”打开） */
 .modal-box.wide { width: min(760px, calc(100vw - 32px)); }
+/* 看大图：窗口跟着截图的大小走 */
+.modal-box.full { width: auto; max-width: calc(100vw - 32px); min-width: min(420px, calc(100vw - 32px)); }
+#shot-big { display: block; margin: 0 auto; max-width: 100%; max-height: calc(100vh - 240px); background: #000; }
+.shot-text { margin: 10px 0 0; max-width: 900px; white-space: pre-wrap; word-break: break-word; }
 .crumbs { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 8px; font-size: 13px; }
 .crumb { color: var(--accent); cursor: pointer; }
 .crumb:last-child { color: var(--text); cursor: default; }
@@ -386,20 +435,6 @@ a { color: var(--accent); }
 .file-row.is-dir .fname { color: var(--accent); }
 .file-row .fsize { font-size: 12px; text-align: right; min-width: 64px; }
 .file-row .ftime { font-size: 12px; }
-.dl-list { margin-top: 10px; max-height: 60vh; overflow-y: auto; }
-.dl-item { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
-.dl-item .dl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
-.dl-item .row .muted { font-size: 12px; }
-.dl-item button { padding: 2px 8px; font-size: 12px; }
-.dl-state { font-size: 12px; color: var(--muted); }
-.dl-item.running .dl-state { color: var(--accent); }
-.dl-item.done .dl-state { color: var(--ok); }
-.dl-item.failed .dl-state, .dl-item.partial .dl-state { color: var(--danger); }
-.dl-item.waiting .dl-state, .dl-item.paused .dl-state, .dl-item.retrying .dl-state { color: var(--warn); }
-.dl-err { font-size: 12px; word-break: break-all; }
-.progress { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
-.progress > div { height: 100%; background: var(--accent); }
-.dl-item.done .progress > div { background: var(--ok); }
 @media (max-width: 600px) { .file-row .ftime { display: none; } }
 .modal-actions .error { flex: 1; }
 code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
@@ -416,28 +451,23 @@ code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
 .inbox-item .ib-where { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-item.unread .ib-text { color: var(--text); }
 .inbox-item:not(.unread) .ib-text { color: var(--muted); }
+.inbox-list + .hint { margin-top: 8px; }
 
 /* 成员窗口 */
+.pp-invite { flex-wrap: nowrap; margin-bottom: 12px; }
+.pp-invite .muted { flex: 1; }
+.pp-invite code { user-select: text; }
 .people-list { border-top: 1px solid var(--line); max-height: 46vh; overflow-y: auto; }
 .person { display: flex; align-items: center; gap: 8px; padding: 7px 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .person .p-code { font-size: 12px; }
 .person .p-info { margin-left: auto; font-size: 12px; text-align: right; }
 .tag.lead { color: var(--accent); border-color: var(--accent); }
 #outsiders p { margin: 8px 0 0; font-size: 12px; }
+#outsiders .pk-warn { padding: 6px 10px; }
 .add-peer { display: flex; gap: 8px; align-items: center; }
 .add-peer input { flex: 1; }
 
-/* 添加项目 */
 .field > p.muted { margin: 6px 0 0; font-size: 12px; }
-.ad-hit, .ad-miss { margin: 0 0 14px; padding: 8px 12px; border-radius: 6px; background: #1f3326; color: #a6e3b5; }
-.ad-miss { background: #3a3220; color: var(--warn); }
-.ad-new { margin: 10px 0 2px; }
-.ad-dir { font-size: 12px; word-break: break-all; }
-#ad-existing { margin-top: 10px; padding: 10px 12px; border: 1px solid var(--warn); border-radius: 6px; }
-#ad-existing p { margin: 0 0 8px; }
-#ad-existing-dir { color: var(--warn); }
-#ad-existing .row { flex-wrap: wrap; }
-[data-dl-act="open-dir"] { white-space: normal; overflow-wrap: anywhere; }
 @media (max-width: 520px) {
   .modal-actions { flex-wrap: wrap; }
   .modal-actions .error { min-width: 100%; }
@@ -510,3 +540,112 @@ kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--bg)
 .help-card .ico { grid-row: span 2; width: 20px; height: 20px; color: var(--accent); }
 .help-card span { font-size: 12px; color: var(--muted); }
 @media (max-width: 420px) { .help-grid { grid-template-columns: 1fr; } }
+
+/* ---------- 选项目窗口（pick.js）：选择项目、新建、从邀请链接加入 ---------- */
+/* 从上往下长：附近的项目陆续找到时只往下加，上面的不会跟着挪，免得正要点的时候点错 */
+.modal-box:has(> .pk) {
+  --top: clamp(20px, 9vh, 88px); align-self: flex-start; margin-top: var(--top); max-height: calc(100vh - var(--top) - 20px);
+  width: min(620px, calc(100vw - 32px)); scroll-padding: 60px 0 116px;
+}
+.pk > p { margin: 0 0 14px; }
+.pk-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.pk-state { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; }
+.pk-head .pk-state { margin-left: auto; }
+.pk-state .ico { width: 13px; height: 13px; }
+/* 用 clip 不用 hidden：hidden 会让下面的 .pf-acts 贴着这个框，不贴着窗口 */
+.pk-list { margin-bottom: 16px; border: 1px solid var(--line); border-radius: 8px; overflow: clip; }
+/* 一行一个项目，整行是一个按钮：名称、谁在线、新提醒，右边写点了会怎样 */
+.pk-row {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 44px; margin-top: -1px;
+  padding: 7px 10px 7px 14px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; text-align: left;
+}
+.pk-row:hover { border-color: var(--line); background: var(--panel-2); }
+.pk-row.sel { background: #2b3a52; }
+.pk-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 7px; }
+.pk-name { flex: 0 1 38%; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
+.pk-who { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 13px; }
+.pk-who.on { color: #a6e3b5; }
+.pk-who.on::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; background: var(--ok); }
+.pk-who.warn { color: var(--warn); }
+.pk-row .badge { flex: none; }
+.pk-go { flex: none; display: inline-flex; align-items: center; gap: 5px; padding: 3px 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.pk-row:hover .pk-go { border-color: #4a4e57; }
+.pk-row.sel .pk-go { border-color: var(--accent); background: var(--accent); color: #fff; }
+/* 展开的那一行和下面的表单连成一块 */
+.pk-row.open { background: var(--panel-2); }
+.pk-row.open .pk-go { visibility: hidden; }
+#pk-form { padding: 6px 14px 0; background: var(--panel-2); }
+#pk-form + div:not(:empty) { border-top: 1px solid var(--line); }
+.pk-notes { font-size: 13px; color: var(--muted); }
+.pk-notes p { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; white-space: pre-line; }
+.pk-notes button { flex: none; margin-left: auto; }
+.pk-warn { padding: 8px 12px; border-radius: 6px; background: #3a3220; color: #f0d78a; }
+.pk-ip { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pk-ip input { flex: 1; min-width: 90px; }
+.pk-tip { margin: 0; color: var(--muted); font-size: 12px; }
+.pk-tip:empty { display: none; }
+.pk-ip + .pk-tip { margin-top: 6px; }
+.pk-tip.error { color: var(--danger); }
+.modal-box > .modal-actions .spacer + .error:empty { display: none; }
+/* 填的几项：左边名字，右边内容，说明写在内容下面 */
+.pf-line { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; margin-bottom: 14px; }
+.pf-line > label, .pf-label { color: var(--muted); }
+.pf-line > input { grid-column: 2 / -1; }
+.pf-line > p { grid-column: 2 / -1; margin: 0; }
+.pf-line > .error { font-size: 12px; }
+.pf-line > .error:empty { display: none; }
+/* 路径太长时省掉前面，后面才是要看的 */
+.pf-dir { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+#pf-folder { margin: 0 0 14px 86px; }
+#pf-folder .picker { background: var(--panel); }
+#pf-folder .picker .dirs { max-height: 164px; }
+#pf-folder .toggle { margin: 10px 0 0; }
+.pf-box { margin: 0 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); }
+.pf-box p { margin: 0 0 8px; }
+#pk-form .pf-box { background: var(--panel); }
+.pf-path { font-size: 12px; word-break: break-all; color: var(--muted); }
+/* 窗口矮、上面内容多的时候，“加入”也一直看得见：贴在窗口底部的按钮上面 */
+.pf-acts { position: sticky; bottom: 57px; z-index: 1; display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 0 -14px; padding: 4px 14px 12px; background: var(--panel-2); }
+.pf-acts .error { flex: 1; }
+.iv-who { font-size: 16px; }
+#iv-ip { margin-bottom: 16px; }
+@media (max-width: 560px) {
+  .pk-name { flex-basis: 45%; }
+  .pk-ip { flex-wrap: wrap; }
+  .pf-line { grid-template-columns: minmax(0, 1fr) auto; }
+  .pf-line > label, .pf-line > .pf-label, .pf-line > input, .pf-line > p { grid-column: 1 / -1; }
+  #pf-folder { margin-left: 0; }
+}
+
+/* 传输窗口（backups.js）：左上角的“传输”，和备份结束时顶部的提示 */
+#dl-done-bar.bad { background: #3a2222; color: #ffb4ae; }
+#dl-done-actions, #update-actions, #auto-actions { flex: none; margin-left: auto; }
+.dl-top { flex-wrap: nowrap; }
+.dl-top .muted { flex: 1; }
+.dl-list { margin-top: 10px; max-height: 60vh; overflow-y: auto; }
+.dl-item { padding: 10px 6px 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.dl-head { flex-wrap: nowrap; }
+.dl-name, .dl-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dl-name { flex: 0 1 auto; }
+.dl-from { flex: none; max-width: 45%; font-size: 12px; }
+.dl-info { font-size: 12px; }
+.dl-state { flex: none; font-size: 12px; color: var(--muted); }
+.dl-item.running .dl-state, .dl-item.checking .dl-state { color: var(--accent); }
+.dl-item.done .dl-state { color: var(--ok); }
+.dl-item.failed .dl-state, .dl-item.partial .dl-state { color: var(--danger); }
+.dl-item.waiting .dl-state, .dl-item.nospace .dl-state, .dl-item.retrying .dl-state { color: var(--warn); }
+.dl-btns { gap: 6px; }
+.dl-item button { padding: 2px 8px; font-size: 12px; }
+.dl-notes:empty { display: none; }
+.dl-notes > div { font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.dl-notes .warn { color: var(--warn); }
+.progress { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.progress > div { height: 100%; background: var(--accent); transition: width .4s; }
+.dl-item.done .progress > div { background: var(--ok); }
+.dl-item.canceled .progress > div, .dl-item.failed .progress > div, .dl-item.partial .progress > div { background: #6b7079; }
+/* 核对内容时进度已经满了，让它动一动，看得出没有卡住 */
+.dl-item.checking .progress > div, .dl-item.removing .progress > div { animation: breathe 1.6s ease-in-out infinite; }
+@keyframes breathe { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .progress > div { animation: none !important; } }
+/* 点了以后在等程序回应 */
+button.busy { opacity: .5; pointer-events: none; }

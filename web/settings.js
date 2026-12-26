@@ -5,14 +5,14 @@
 
 const PERMS = {
   folder: { name: '共享文件夹', why: '读取放在桌面等位置的共享文件夹', path: '隐私与安全性 → 文件与文件夹 → 局域网审片', off: '打不开共享文件夹' },
-  firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你的视频', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
-  network: { name: '本地网络', why: '找到同事，拿他们的视频和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的视频和新批注' },
+  firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你分享的文件', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
+  network: { name: '本地网络', why: '找到同事，看他们的文件和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的文件和新批注' },
 };
 const permPath = (id) => (S.os === 'windows' ? '控制面板 → Windows 防火墙 → 允许应用通过防火墙，专用和公用两项都勾上' : `系统设置 → ${PERMS[id].path}`);
 let permsAsked = false; // 引导页上点过"允许"了
 
 function renderPermBar() {
-  const off = S.paused ? [] : S.perms.items.filter((p) => p.state === 'denied');
+  const off = S.perms.items.filter((p) => p.state === 'denied');
   $('#perm-bar').hidden = !off.length;
   const text = off.length ? `“${off.map((p) => PERMS[p.id].name).join('”“')}”权限没开：${off.map((p) => PERMS[p.id].off).join('；')}。` : '';
   if ($('#perm-text').textContent !== text) $('#perm-text').textContent = text;
@@ -26,11 +26,12 @@ function openPerms() {
   openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用局域网审片'}</h2>
     <p class="muted" id="pm-lead"></p>
     <div id="pm-list"></div>
-    <div class="modal-actions"><span class="error" id="pm-err"></span><span id="pm-actions" class="row"></span></div>`);
+    <div class="modal-actions"><span class="error" id="pm-err"></span><span id="pm-actions" class="row"></span></div>`, { required: !S.me.name });
+  const errEl = $('#pm-err');
   $('#modal-box').onclick = async (e) => {
     const act = e.target.closest('[data-pm]')?.dataset;
     if (!act) return;
-    $('#pm-err').textContent = '';
+    errEl.textContent = '';
     try {
       if (act.pm === 'next') {
         closeModal();
@@ -41,7 +42,7 @@ function openPerms() {
       S.perms = await post(`/api/perms/${act.pm}`, { id: act.id });
       renderPerms();
     } catch (err) {
-      $('#pm-err').textContent = err.message;
+      showError(errEl, err);
     }
   };
   pollPerms();
@@ -79,10 +80,14 @@ function renderPerms() {
       : S.me.name ? btn('x', '关闭', 'data-pm="next"') : btn('start', '继续', 'class="primary" data-pm="next" title="填用户名，加入项目"'));
 }
 
-// openSetup 是"设置"：上面是正在看的项目，下面是这台电脑的。
-// 表单改动点“保存”才提交。打开目录和检查更新是独立操作。
+// 程序的图标在哪，两个系统的叫法不一样
+const trayPlace = () => (S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏');
+
+// openSetup 是“设置”：上面是正在看的项目，下面是这台电脑的。
+// 改过的点“保存”才生效。打开“分享”文件夹、检查更新是点了就做的。
 function openSetup(folder) {
   const pj = S.project;
+  if (!pj) return; // 刚换了标签页，程序这时没有回应
   const info = pj.info || {};
   const ab = pj.autoBackup;
   const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
@@ -92,26 +97,26 @@ function openSetup(folder) {
     <h2>设置</h2>
     <div class="project-summary">${field('项目名', pj.name)}${field('负责人', lead)}${field('验证码', pj.code)}</div>
     <div class="info-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(pj.shareDir)}</span>
-      ${btn('folder', '打开分享目录', 'class="mini" id="su-open" title="打开本项目的“分享”子文件夹"')}
-      ${btn('swap', '更换', 'class="mini" id="su-change" title="更换共享文件夹，原文件夹保留"')}</div>
-    <p class="hint">同项目成员可浏览和备份共享目录里的文件。请勿放入私人文件。</p>
+      ${btn('folder', '打开', 'class="mini" id="su-open" title="打开“分享”文件夹，要给同事看的放进去"')}
+      ${btn('swap', '更换', 'class="mini" id="su-change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')}</div>
+    <p class="hint">同项目的人能看到并备份整个共享文件夹，不只是“分享”里的。别放私人文件。</p>
     <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
-    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动拿一份存到你的“备份”里：对方不在线时也能看，播放更流畅。只备份最新的版本">自动备份同事的最新视频、图片和音频</label>，单个文件不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
-      <div class="hint">每组只自动备份最新版。其他文件可在“成员”中点“浏览文件”手动备份。</div>
+    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅">自动备份同事的最新视频、图片和音频</label>，单个文件不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
+      <div class="hint">同一个片子有几个版本时，只备份最新的一版。别的文件到“成员”里点“文件”，自己选着备份。</div>
       <div class="hint" id="su-auto-hint"></div></span></div>
     <div class="section">
       <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
       <div class="field-row"><label class="inline-field">用户名<input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label></div>
       <div class="toggle-row">
         <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
-        <label class="toggle" title="开机启动时不打开浏览器，只在托盘里待命"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
-        <label class="toggle" title="关掉后所有项目都不分享、不同步，同事那边显示你离线"><input type="checkbox" data-toggle="running" ${S.paused ? '' : 'checked'}>启动服务</label>
+        <label class="toggle" title="开机启动时不打开浏览器，图标在${trayPlace()}"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
       </div>
-      <div class="info-row"><span class="kv"><span class="muted">设备码</span><b>${esc(S.me.code)}</b></span>
+      <div class="info-row"><span class="kv"><span class="muted">设备码</span><b>${esc(S.me.code)}</b><span class="hint">重名时用来区分</span></span>
         <span class="kv"><span class="muted">本机 IP</span><span>${ips}</span></span></div>
       <div class="info-row"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
     </div>
-    <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`);
+    <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`,
+  { dirty: () => !saving && (formDirty() || (!!picker?.path && picker.path !== pj.shareDir)) });
   const err = $('#su-err');
   const save = $('#su-ok');
   let saving = false;
@@ -125,7 +130,7 @@ function openSetup(folder) {
   };
   $('#su-change').onclick = change;
   if (folder) change();
-  $('#su-open').onclick = () => post(inP('/open-share', pj.id)).catch((e) => { err.textContent = e.message; });
+  $('#su-open').onclick = () => post(inP('/open-share', pj.id)).catch((e) => showError(err, e));
   $('#su-cancel').onclick = closeModal;
   $('#su-update').addEventListener('click', updateAction);
   renderUpdateSettings();
@@ -145,7 +150,9 @@ function openSetup(folder) {
     const move = picker?.path && picker.path !== pj.shareDir;
     if (!nickname) { err.textContent = '请输入用户名'; return; }
     if (!Number.isInteger(limitMB) || limitMB < 1 || limitMB > 1048576) { err.textContent = '请填写 1 至 1048576 之间的整数，单位为 MB'; return; }
-    if (move && !checkFolder(picker)) return;
+    if (move && !await checkFolder(picker, pj.shareError ? '原来的文件夹现在打不开，里面的批注可能带不过去，同事那里有的以后会同步回来。'
+      : '批注和版本记录会一起带过去，原来的文件夹留着不动。里面的文件不会搬，要接着分享的，请自己放进新文件夹的“分享”里。')) return;
+    if (saving || !save.isConnected) return; // 确认的时候窗口已经关了
     const changes = controls.filter((box) => box.checked !== box.defaultChecked)
       .map((box) => ({ name: box.dataset.toggle, on: box.checked }));
     saving = save.disabled = true;
@@ -164,7 +171,7 @@ function openSetup(folder) {
       if (save.isConnected) closeModal();
       lastListKey = '';
       await refresh();
-      if (r.note) alert(r.note);
+      if (r.note) tell(r.note);
     } catch (e) {
       saving = false;
       save.disabled = !!picker && !picker.path;

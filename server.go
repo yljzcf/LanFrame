@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,11 +29,12 @@ func (a *App) routes() http.Handler {
 	mux := http.NewServeMux()
 
 	// 给局域网里其他电脑用的接口。除了基本信息、握手和安装包，都要带着项目的通行证（见 auth.go），
-	// 只能拿到这个项目共享文件夹里扫描到的视频和批注
+	// 只能拿到这个项目的批注和共享文件夹里的文件
 	peer := http.NewServeMux()
 	peer.HandleFunc("GET /peer/info", a.peerInfo)
 	peer.HandleFunc("POST /peer/hello", a.peerHello)
 	peer.HandleFunc("GET /peer/project", a.forPeer((*Project).peerProject))
+	peer.HandleFunc("POST /peer/poke", a.forPeer((*Project).peerPoke))
 	peer.HandleFunc("GET /peer/videos", a.forPeer((*Project).peerVideos))
 	peer.HandleFunc("GET /peer/video/{fp}", a.forPeer((*Project).peerVideo))
 	peer.HandleFunc("GET /peer/records", a.forPeer((*Project).peerRecords))
@@ -48,7 +52,7 @@ func (a *App) routes() http.Handler {
 	// 新版本的安装包本来就是公开的，靠签名防伪，不需要验证码
 	peer.HandleFunc("GET /peer/update", a.peerUpdate)
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
-	mux.Handle("/peer/", notFromBrowser(peer))
+	mux.Handle("/peer/", onlyPrograms(peer))
 	mux.HandleFunc("GET /download/{name}", a.download)
 	mux.HandleFunc("GET /guide/status", a.guideStatus)
 
@@ -59,6 +63,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
+	api.HandleFunc("POST /api/notice/ok", a.apiNoticeOK)   // 提示看过了，见 notice.go
 	api.HandleFunc("POST /api/perms/{action}", a.apiPerms) // 系统权限，见 perms.go
 	api.HandleFunc("POST /api/update/check", a.apiUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", a.apiUpdateApply)
@@ -67,6 +72,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("POST /api/downloads/{id}/{action}", a.apiDownloadAction)
 	api.HandleFunc("POST /api/downloads/clear", a.apiClearDownloads)
 	// 项目，见 project.go
+	api.HandleFunc("GET /api/nearby", a.apiNearby) // 附近的人在用哪些项目，见 discovery.go
 	api.HandleFunc("POST /api/projects/find", a.apiFindProject)
 	api.HandleFunc("POST /api/projects", a.apiAddProject)
 	api.HandleFunc("POST /api/projects/{id}/remove", func(w http.ResponseWriter, r *http.Request) { reply(w, a.removeProject(r.PathValue("id"))) })
@@ -85,8 +91,8 @@ func (a *App) routes() http.Handler {
 	inProject("POST", "/info", (*Project).apiEditInfo)
 	inProject("POST", "/folder", (*Project).apiChangeFolder)
 	inProject("POST", "/autobackup", (*Project).apiAutoBackup)
-	inProject("POST", "/people/remove", (*Project).apiRemovePerson)
 	inProject("POST", "/rescan", (*Project).apiRescan)
+	inProject("POST", "/notice/ok", (*Project).apiNoticeOK)
 	inProject("GET", "/stream/{fp}", (*Project).apiStream)
 	inProject("GET", "/annotations", (*Project).apiAnnotations)
 	inProject("POST", "/annotations", (*Project).apiCreate)
@@ -104,25 +110,56 @@ func (a *App) routes() http.Handler {
 	inProject("POST", "/backup", (*Project).apiBackupVideo)
 	inProject("POST", "/open-share", (*Project).apiOpenShare)
 	inProject("POST", "/open-backup", (*Project).apiOpenBackup)
-	// 只看来源地址挡不住跨站请求：用户浏览的任何网页都能让浏览器往 localhost 发 POST，
-	// 所以再拒绝其他网站发来的修改请求
-	mux.Handle("/api/", localOnly(http.NewCrossOriginProtection().Handler(api)))
+	mux.Handle("/api/", localOnly(ownPageOnly(api)))
 
 	web, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web)))
+	mux.Handle("GET /static/", safePage(http.StripPrefix("/static/", http.FileServerFS(web))))
 	mux.HandleFunc("GET /favicon.png", favicon)
-	mux.HandleFunc("GET /{$}", a.index)
-	return a.noteInbound(a.pausedGate(mux))
+	mux.Handle("GET /{$}", safePage(http.HandlerFunc(a.index)))
+	return a.noteInbound(mux)
 }
 
-// notFromBrowser：/peer/ 只给其他电脑上的审片程序用。浏览器发的请求都带 Sec-Fetch-Site，程序之间的请求不带，
-// 这样恶意网页即使用 DNS 重绑定把自己的域名指向这台电脑，也读不到视频和批注。
-func notFromBrowser(next http.Handler) http.Handler {
+// onlyPrograms：/peer/ 只给其他电脑上的审片程序用，不给网页用。防的是恶意网站把自己的域名指到这台电脑
+// （DNS 重绑定），让浏览器替它来读：这时 Host 是它的域名，而程序之间都按 IP 访问，所以只认 IP、localhost 和 .local。
+// 浏览器在 localhost 上还会带 Sec-Fetch-Site，程序之间的请求不带，一起挡掉。
+func onlyPrograms(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Sec-Fetch-Site") != "" {
+		if !directHost(r.Host) || r.Header.Get("Sec-Fetch-Site") != "" {
 			http.Error(w, "只给审片程序之间使用", http.StatusForbidden)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// ownPageOnly：本机接口只给程序自己的网页用。只看来源地址挡不住跨站请求：用户浏览的任何网站，
+// 都能让浏览器往 localhost 发请求，回应它虽然读不到，动作已经做了（读文件夹、开始更新、删批注）。
+//
+//   - 浏览器在 localhost 上一定会带 Sec-Fetch-Site，说是别的网站发来的一律拒绝，读取的也算；
+//   - 修改的请求还必须带 X-LanFrame，网页的 api() 会带。别的网站加不上这个头，程序自己也不会带着它去访问
+//     （所以就算被人骗着访问了本机，也按不动自己的按钮）。
+func ownPageOnly(next http.Handler) http.Handler {
+	next = http.NewCrossOriginProtection().Handler(next) // 不带 Sec-Fetch-Site 的老浏览器，看 Origin
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		site := r.Header.Get("Sec-Fetch-Site")
+		if (site != "" && site != "same-origin" && site != "none") || (r.Method != http.MethodGet && r.Header.Get("X-LanFrame") != "1") {
+			http.Error(w, "只接受本机的审片网页发来的请求", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// safePage 给网页加上安全响应头：只运行程序自带的脚本，就算哪里漏了转义，插进来的脚本也跑不起来；
+// 也不许别的网站把页面嵌进去骗人点。
+func safePage(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "+
+			"media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "same-origin")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -133,17 +170,6 @@ func favicon(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "max-age=86400")
 	w.Write(faviconPNG())
-}
-
-// pausedGate：暂停服务时只给本机网页用，局域网里的请求一律拒绝，同事那边看到的就是离线。
-func (a *App) pausedGate(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if a.paused() && !isLocal(r) {
-			http.Error(w, "服务已暂停", http.StatusServiceUnavailable)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // isLocal 判断请求是否来自本机浏览器。同时检查 Host，防止其他网站借道访问本机接口。
@@ -179,8 +205,9 @@ func readJSON(r *http.Request, v any) error {
 	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(v)
 }
 
+// httpErr 回应一个错误。系统返回的英文错误换成中文，见 errors.go。
 func httpErr(w http.ResponseWriter, err error, code int) {
-	http.Error(w, err.Error(), code)
+	http.Error(w, logged(err).Error(), code)
 }
 
 // reply 是没有别的内容要返回的接口的回应。
@@ -195,18 +222,35 @@ func reply(w http.ResponseWriter, err error) {
 // ---- 局域网接口 ----
 
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, peerInfo{
+	info := peerInfo{
 		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
-		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(),
-	})
+		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol,
+	}
+	for _, pj := range a.active() {
+		if len(info.Projects) < maxInfoProjects {
+			info.Projects = append(info.Projects, infoProject{pj.linkRef(), pj.config().Name})
+		}
+	}
+	writeJSON(w, info)
 }
 
 func (pj *Project) peerVideos(w http.ResponseWriter, r *http.Request) {
-	list := pj.listing()
-	for _, v := range list {
-		v.Suggest = ""
+	data, _ := pj.catalogNow(catalogAge)
+	writeList(w, r, data)
+}
+
+// writeList 回应一份清单。清单都是重复的字段名，压缩以后只有几分之一，WiFi 上差别不小。
+func writeList(w http.ResponseWriter, r *http.Request, data []byte) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	if len(data) < 4<<10 || !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Write(data)
+		return
 	}
-	writeJSON(w, list)
+	w.Header().Set("Content-Encoding", "gzip")
+	z, _ := gzip.NewWriterLevel(w, gzip.BestSpeed)
+	z.Write(data)
+	z.Close()
 }
 
 func (pj *Project) peerVideo(w http.ResponseWriter, r *http.Request) {
@@ -238,31 +282,49 @@ func serveVideoFile(w http.ResponseWriter, r *http.Request, v *media.VideoInfo) 
 	http.ServeContent(w, r, v.Name, time.UnixMilli(v.ModTime), f)
 }
 
+// peerRecords 是批注记录的清单。带着 boot 和 since 来问的，只给那之后新增的；boot 对不上（这边重新打开过）就给全部。
 func (pj *Project) peerRecords(w http.ResponseWriter, r *http.Request) {
-	st := pj.getStore()
-	if st == nil {
-		writeJSON(w, []store.RecordStub{})
+	out := recordList{List: []store.RecordStub{}}
+	if st := pj.getStore(); st != nil {
+		q := r.URL.Query()
+		since, err := strconv.ParseInt(q.Get("since"), 10, 64)
+		if err != nil || q.Get("boot") != st.Boot() || since < 0 || since > st.Version() {
+			since = 0
+		}
+		out.Boot = st.Boot()
+		out.List, out.Ver = st.Since(since)
+	}
+	data, err := json.Marshal(out)
+	if err != nil {
+		httpErr(w, err, http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, st.List())
+	writeList(w, r, data)
 }
 
 func (pj *Project) peerRecord(w http.ResponseWriter, r *http.Request) {
-	st, id := pj.getStore(), r.PathValue("id")
-	if st == nil || !store.ValidRecordID(id) || !st.Has(id) {
+	st := pj.getStore()
+	if st == nil {
+		httpErr(w, pj.closed(), http.StatusServiceUnavailable)
+		return
+	}
+	rec := st.Get(r.PathValue("id"))
+	if rec == nil {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	http.ServeFile(w, r, st.RecordPath(id))
+	writeJSON(w, rec)
 }
 
+// peerImage 给一张图片，同事和本机网页都用它。给之前先核对内容，坏的不给，见 store.CheckImage。
 func (pj *Project) peerImage(w http.ResponseWriter, r *http.Request) {
 	st, name := pj.getStore(), r.PathValue("name")
-	if st == nil || !store.ValidImageName(name) {
+	if st == nil || st.CheckImage(name) != nil {
 		http.NotFound(w, r)
 		return
 	}
+	w.Header().Set("Content-Type", media.ContentType(name))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "max-age=31536000, immutable")
 	http.ServeFile(w, r, st.ImagePath(name))
 }
@@ -271,7 +333,7 @@ func (pj *Project) peerImage(w http.ResponseWriter, r *http.Request) {
 func (pj *Project) peerAddRecord(w http.ResponseWriter, r *http.Request) {
 	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("共享文件夹打不开"), http.StatusServiceUnavailable)
+		httpErr(w, pj.closed(), http.StatusServiceUnavailable)
 		return
 	}
 	var rec store.Record
@@ -299,18 +361,33 @@ func (pj *Project) peerMissingImages(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, names)
 }
 
-// peerAddImage 收下同事送来的一张图片。只收批注里用到、还缺着的，别的不收。
+// peerAddImage 收下同事送来的一张图片。只收批注里用到、还缺着的，别的不收；正在从别人那里拿的也不收。
 func (pj *Project) peerAddImage(w http.ResponseWriter, r *http.Request) {
 	st, name := pj.getStore(), r.PathValue("name")
-	if st == nil || !slices.Contains(st.MissingImages(), name) {
+	if st == nil || !st.NeedsImage(name) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
-	if err == nil {
-		err = st.AddImage(name, data)
+	done, _ := pj.flights.begin(name)
+	if done == nil {
+		http.NotFound(w, r)
+		return
 	}
-	reply(w, err)
+	defer done()
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bigReply))
+	if err != nil {
+		httpErr(w, err, http.StatusBadRequest)
+		return
+	}
+	switch err := st.AddImage(name, data); {
+	case err == nil:
+		reply(w, nil)
+	case errors.Is(err, store.ErrBadImage):
+		httpErr(w, err, http.StatusBadRequest)
+	default: // 写不进硬盘，别的图片也一样，同事看到这个就先不送了
+		pj.cannotSave("图片", err)
+		httpErr(w, err, http.StatusInternalServerError)
+	}
 }
 
 // ---- 本机接口 ----
@@ -322,19 +399,21 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		a.upd.pageVisible()
 	}
 	type brief struct {
-		ID           string `json:"id"`
-		Name         string `json:"name"`
-		ShareDir     string `json:"shareDir"`
-		InboxVersion int64  `json:"inboxVersion"`
-		Unread       int    `json:"unread"`
-		Newest       string `json:"newest,omitempty"` // 最新一条提醒，变了说明有新的
-		Error        bool   `json:"error,omitempty"`  // 共享文件夹打不开
+		ID           string   `json:"id"`
+		Name         string   `json:"name"`
+		ShareDir     string   `json:"shareDir"`
+		InboxVersion int64    `json:"inboxVersion"`
+		Unread       int      `json:"unread"`
+		Newest       string   `json:"newest,omitempty"`  // 最新一条提醒，变了说明有新的
+		Opening      bool     `json:"opening,omitempty"` // 程序刚打开，共享文件夹还没打开完
+		Error        bool     `json:"error,omitempty"`   // 共享文件夹打不开
+		Online       []string `json:"online"`            // 在线的同事
 	}
 	projects := []brief{}
 	var cur *Project
 	for _, pj := range active {
 		pc := pj.config()
-		b := brief{ID: pj.id, Name: pc.Name, ShareDir: pc.ShareDir, Error: pj.shareError() != ""}
+		b := brief{ID: pj.id, Name: pc.Name, ShareDir: pc.ShareDir, Opening: pj.opening(), Error: pj.shareError() != "", Online: pj.onlineNames()}
 		b.Unread, b.Newest = pj.inboxSummary()
 		if st := pj.getStore(); st != nil {
 			b.InboxVersion = st.Version()
@@ -346,7 +425,6 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := map[string]any{
 		"me":      map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
-		"paused":  c.Paused,
 		"formats": media.Formats(),
 		"toggles": map[string]bool{
 			"autostart":          platform.AutostartEnabled(),
@@ -361,8 +439,15 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		"perms":     a.permsView(),
 		"downloads": a.downloadsView(),
 		"projects":  projects,
+		"mismatch":  a.mismatch(), // 在线但版本不能互通的电脑
+	}
+	if s := a.notice.text(); s != "" {
+		resp["notice"] = s
 	}
 	if cur != nil {
+		a.mu.Lock()
+		a.viewing = cur.id
+		a.mu.Unlock()
 		q := r.URL.Query()
 		folded := make(map[string]int)
 		if q.Get("p") == cur.id {
@@ -393,6 +478,12 @@ func (pj *Project) state(folded map[string]int, keep string, brief bool) map[str
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
 		"outsiders":  pj.outsiders(peers),
 	}
+	if pj.opening() {
+		resp["opening"] = true
+	}
+	if s := pj.notice.text(); s != "" {
+		resp["notice"] = s
+	}
 	if brief {
 		resp["autoBackup"] = pj.autoSummary()
 		resp["brief"] = true
@@ -400,6 +491,13 @@ func (pj *Project) state(folded map[string]int, keep string, brief bool) map[str
 		resp["autoBackup"] = pj.autoView()
 	}
 	if st := pj.getStore(); st != nil {
+		p := pj.videos.Now()
+		if !p.Complete() || !pj.scannedOnce() {
+			resp["scan"] = p // 正在检查自己的文件，查到哪了。第一片还没出来时是 0 / 0
+		}
+		if p.Skipped != (media.Skipped{}) {
+			resp["skipped"] = p.Skipped // 没有列出来的，为什么
+		}
 		resp["annVersion"] = st.Version()
 		counts := st.AnnCounts()
 		if len(folded) > 0 {
@@ -442,6 +540,11 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 		p = home
 	}
 	p = filepath.Clean(p)
+	if isWindows && strings.HasPrefix(p, `\\`) {
+		// 一读 \\某台电脑\共享 这样的网络路径，系统就会带着当前用户的登录信息去连那台电脑
+		httpErr(w, errors.New("请选这台电脑上的文件夹，网络位置不能用"), http.StatusBadRequest)
+		return
+	}
 	entries, err := os.ReadDir(p)
 	if err != nil {
 		httpErr(w, errors.New("打不开这个文件夹"), http.StatusBadRequest)
@@ -463,21 +566,16 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 	if parent == p {
 		parent = ""
 	}
-	roots := []item{{Label: "个人文件夹", Path: home}, {Label: "桌面", Path: filepath.Join(home, "Desktop")}}
-	if runtime.GOOS == "windows" {
-		for c := 'C'; c <= 'Z'; c++ {
-			d := string(c) + `:\`
-			if _, err := os.Stat(d); err == nil {
-				roots = append(roots, item{Label: string(c) + " 盘", Path: d})
-			}
-		}
-	} else if vols, err := os.ReadDir("/Volumes"); err == nil {
-		for _, v := range vols {
-			roots = append(roots, item{Label: v.Name(), Path: filepath.Join("/Volumes", v.Name())})
-		}
+	roots := []item{{Label: "个人文件夹", Path: home}, {Label: "桌面", Path: store.DesktopDir()}}
+	for _, v := range platform.Volumes() {
+		roots = append(roots, item{Label: v.Name, Path: v.Path})
 	}
-	// movable：选它做共享文件夹时，有多少项会挪进"分享"，网页上先让用户确认
-	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": store.MovableCount(p), "system": store.SystemFolder(realPath(p))})
+	// system：桌面这类系统文件夹不能用；movable：选它做共享文件夹时，有多少项会挪进"分享"，网页上先让用户确认
+	system, movable := systemFolder(p), 0
+	if system == "" {
+		movable = store.MovableCount(p)
+	}
+	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": movable, "system": system})
 }
 
 func (a *App) apiAddPeer(w http.ResponseWriter, r *http.Request) {
@@ -494,29 +592,13 @@ func (a *App) apiAddPeer(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, info)
 }
 
-// apiRemovePerson 把离线的人从成员列表里移除（成员窗口里的"移除"）。
-func (pj *Project) apiRemovePerson(w http.ResponseWriter, r *http.Request) {
-	var body struct{ ID string }
-	if err := readJSON(r, &body); err != nil {
-		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
-		return
-	}
-	if err := pj.removePerson(body.ID); err != nil {
-		httpErr(w, err, http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
-}
-
 func (pj *Project) apiRescan(w http.ResponseWriter, r *http.Request) {
-	// 共享文件夹没打开时先重新打开（用户点"重试"会走这里，macOS 也会在这时弹出访问询问）
-	if pj.getStore() == nil {
-		if _, err := pj.openShare(pj.config().ShareDir, false, nil); err != nil {
-			httpErr(w, errors.New(pj.shareError()), http.StatusBadRequest)
-			return
-		}
+	// 共享文件夹没打开时先重新打开（用户点“重试”会走这里，macOS 也会在这时弹出访问询问）
+	if pj.getStore() == nil && pj.tryOpen() != nil {
+		httpErr(w, errors.New(pj.shareError()), http.StatusBadRequest)
+		return
 	}
-	pj.rescan()
+	pj.rescanNow()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -525,29 +607,39 @@ func (pj *Project) apiVersionAnswer(w http.ResponseWriter, r *http.Request) {
 		FP  string
 		Yes bool
 	}
-	vs := pj.getVersions()
-	if err := readJSON(r, &body); err != nil || vs == nil {
+	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
+		return
+	}
+	vs := pj.getVersions()
+	if vs == nil {
+		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
 	if err := vs.Answer(body.FP, body.Yes); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
+	pj.noteListing()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (pj *Project) apiVersionMove(w http.ResponseWriter, r *http.Request) {
 	var body struct{ FP, Group string }
-	vs := pj.getVersions()
-	if err := readJSON(r, &body); err != nil || vs == nil {
+	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
+		return
+	}
+	vs := pj.getVersions()
+	if vs == nil {
+		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
 	if err := vs.Move(body.FP, body.Group); err != nil {
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
+	pj.noteListing()
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -583,7 +675,7 @@ func (pj *Project) apiVersionFixName(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]string{"name": name})
 }
 
-// apiToggle 改托盘里也有的三个开关：开机启动、静默运行、启动服务。
+// apiToggle 改托盘里也有的两个开关：开机启动、静默运行。
 func (a *App) apiToggle(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Name string
@@ -595,8 +687,6 @@ func (a *App) apiToggle(w http.ResponseWriter, r *http.Request) {
 	}
 	var err error
 	switch body.Name {
-	case "running":
-		err = a.setPaused(!body.On)
 	case "autostart":
 		err = a.setAutostart(body.On)
 	case "silentStart":
@@ -619,48 +709,50 @@ func (pj *Project) apiStream(w http.ResponseWriter, r *http.Request) {
 		serveVideoFile(w, r, v)
 		return
 	}
-	if pj.app.paused() {
-		http.Error(w, "服务已暂停", http.StatusServiceUnavailable)
-		return
-	}
 	owner := r.URL.Query().Get("owner")
-	var candidates []Peer
+	type source struct {
+		peer Peer
+		name string // 对方列表里的文件名
+	}
+	var sources []source
 	for _, p := range pj.peers() {
 		if !p.Online {
 			continue
 		}
 		for _, v := range p.Videos {
 			if v.FP == fp && !v.Missing {
-				if p.ID == owner {
-					candidates = append([]Peer{p}, candidates...)
+				if x := (source{p, v.Name}); p.ID == owner {
+					sources = append([]source{x}, sources...)
 				} else {
-					candidates = append(candidates, p)
+					sources = append(sources, x)
 				}
 				break
 			}
 		}
 	}
-	for _, p := range candidates {
-		header := http.Header{}
-		for _, h := range []string{"Range", "If-Range"} {
-			if v := r.Header.Get(h); v != "" {
-				header.Set(h, v)
-			}
+	header := http.Header{}
+	for _, h := range []string{"Range", "If-Range"} {
+		if v := r.Header.Get(h); v != "" {
+			header.Set(h, v)
 		}
-		resp, err := pj.peerDo(r.Context(), pj.app.stream, p.ID, p.Addr, "/peer/video/"+fp, header)
+	}
+	for _, x := range sources {
+		resp, err := pj.peerDo(r.Context(), pj.app.stream, x.peer.ID, x.peer.Addr, "/peer/video/"+fp, header)
 		if err != nil {
 			continue
 		}
-		if resp.StatusCode >= 400 {
-			resp.Body.Close()
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+			resp.Body.Close() // 包括跳转：同事之间用不到，见 peerClient
 			continue
 		}
 		defer resp.Body.Close()
-		for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "Etag"} {
+		for _, h := range []string{"Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "Etag"} {
 			if v := resp.Header.Get(h); v != "" {
 				w.Header().Set(h, v)
 			}
 		}
+		// 类型按文件名给，不听对方的：对方说是网页的话，浏览器会照办，这个地址在 localhost 下，等于能调用本机接口
+		w.Header().Set("Content-Type", cmp.Or(media.ContentType(x.name), "application/octet-stream"))
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(resp.StatusCode)
 		io.Copy(w, resp.Body)
@@ -672,7 +764,7 @@ func (pj *Project) apiStream(w http.ResponseWriter, r *http.Request) {
 func (pj *Project) apiAnnotations(w http.ResponseWriter, r *http.Request) {
 	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
+		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
 	items, deleted := st.Annotations(r.URL.Query().Get("fp"), pj.app.me().ID)
@@ -682,7 +774,7 @@ func (pj *Project) apiAnnotations(w http.ResponseWriter, r *http.Request) {
 // checkContent 检查网页发来的批注内容。@ 的人去掉重复的和自己。
 func checkContent(st *store.Store, c *store.Content, me string) error {
 	if c.Frame < 0 || utf8.RuneCountInString(c.Text) > 5000 || len(c.Strokes) > 500 || len(c.Attachments) > 20 || len(c.Mentions) > 20 {
-		return errors.New("批注内容不合法")
+		return errors.New("一条批注最多 5000 字、画 500 笔、20 张图片、@ 20 个人，请删减一些")
 	}
 	var mentions []string
 	for _, id := range c.Mentions {
@@ -705,7 +797,7 @@ func checkContent(st *store.Store, c *store.Content, me string) error {
 			return errors.New("图片名不对")
 		}
 		if _, err := os.Stat(st.ImagePath(name)); err != nil {
-			return errors.New("图片还没上传")
+			return errors.New("这张图片已经过期，请移除后重新添加")
 		}
 	}
 	return nil
@@ -727,13 +819,14 @@ func (pj *Project) commit(w http.ResponseWriter, st *store.Store, me *store.Iden
 		httpErr(w, err, http.StatusBadRequest)
 		return
 	}
+	pj.news()
 	writeJSON(w, map[string]string{"id": rec.ID})
 }
 
 func (pj *Project) apiCreate(w http.ResponseWriter, r *http.Request) {
 	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
+		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
 	var body struct {
@@ -838,7 +931,7 @@ var imageTypes = map[string]string{"image/png": "png", "image/jpeg": "jpg", "ima
 func (pj *Project) apiUploadImage(w http.ResponseWriter, r *http.Request) {
 	st := pj.getStore()
 	if st == nil {
-		httpErr(w, errors.New("共享文件夹打不开"), http.StatusBadRequest)
+		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(r.Body, 30<<20+1))

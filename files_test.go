@@ -28,7 +28,7 @@ func writeShareFile(t *testing.T, a *App, rel, content string) string {
 
 // peerGet 模拟局域网里同一个项目的程序来要东西（带着通行证）。
 func peerGet(a *App, target string, header map[string]string) *httptest.ResponseRecorder {
-	a.sessions.add("通行证", a.pj().id)
+	a.sessions.add("通行证", a.pj().id, "")
 	return peerGetWith(a, "通行证", target, header)
 }
 
@@ -79,22 +79,22 @@ func TestPeerFilesListing(t *testing.T) {
 		t.Fatalf("根目录应该是三个文件夹（素材、分享、备份）和 a.mp4，文件夹在前：%v", names)
 	}
 
-	w = peerGet(a, filesQuery("素材", true), nil)
-	list = nil
-	json.Unmarshal(w.Body.Bytes(), &list)
+	tree := func(rel string) []fileEntry {
+		var out fileTree
+		if err := json.Unmarshal(peerGet(a, filesQuery(rel, true), nil).Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out.Files
+	}
+	list = tree("素材")
 	if len(list) != 2 || list[0].Path != "素材/子/说明.txt" || list[1].Path != "素材/镜头1.mov" {
 		t.Fatalf("展开 素材 应该是两个文件：%+v", list)
 	}
-	w = peerGet(a, filesQuery("a.mp4", true), nil)
-	list = nil
-	json.Unmarshal(w.Body.Bytes(), &list)
+	list = tree("a.mp4")
 	if len(list) != 1 || list[0].Path != "a.mp4" {
 		t.Fatalf("展开一个文件就是它自己：%+v", list)
 	}
-	w = peerGet(a, filesQuery("", true), nil)
-	list = nil
-	json.Unmarshal(w.Body.Bytes(), &list)
-	for _, f := range list {
+	for _, f := range tree("") {
 		if f.Path == store.SyncDirName || filepath.Dir(filepath.FromSlash(f.Path)) == store.SyncDirName {
 			t.Fatalf("批注同步文件夹不应该给同事下载：%+v", f)
 		}
@@ -133,7 +133,7 @@ func TestPeerFilesRejects(t *testing.T) {
 			t.Errorf("%q 不应该能下载：%d %q", p, w.Code, w.Body.String())
 		}
 		w = peerGet(a, filesQuery(p, true), nil)
-		if w.Code == http.StatusOK && w.Body.String() != "[]\n" {
+		if w.Code == http.StatusOK {
 			t.Errorf("%q 不应该能列出来：%q", p, w.Body.String())
 		}
 	}
@@ -160,12 +160,9 @@ func TestPeerFilesRejects(t *testing.T) {
 		t.Errorf("带了正确的通行证应该能下载：%d", w.Code)
 	}
 
-	if w := localPost(t, a, "/fileshare", `{"on":false}`); w.Code != http.StatusNotFound {
-		t.Fatal("旧开关接口不应继续可写")
-	}
 	var v projectView
 	json.Unmarshal(peerGet(a, "/peer/project", nil).Body.Bytes(), &v)
-	if !v.Files || v.NoAuto || v.Name != "测试项目" {
+	if !v.Files || v.Name != "测试项目" {
 		t.Errorf("正常项目应开放文件且允许自动备份：%+v", v)
 	}
 }

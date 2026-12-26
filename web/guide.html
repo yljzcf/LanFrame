@@ -17,7 +17,7 @@
   <p id="context">在同一局域网看原片、写批注、备份文件。</p>
   <span id="sender" hidden>{{.Name}}</span>
 
-  <section id="install" aria-label="下载应用">
+  <section id="install" aria-label="下载程序">
     <div id="mac" class="package">
       <div class="choice">
         <a class="install-link" {{if .Mac.Name}}href="/download/{{.Mac.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
@@ -26,7 +26,7 @@
         </a>
         <span>{{if .Mac.Version}}v{{.Mac.Version}} · {{end}}macOS 13 及以上<br>Apple 芯片和 Intel 通用</span>
       </div>
-      <p>{{if not .Mac.Name}}在发布页选择以 <b>mac.zip</b> 结尾的文件。{{end}}解压后将“局域网审片”拖入“应用程序”，双击打开。</p>
+      <p>{{if not .Mac.Name}}在发布页选择以 <b>mac.zip</b> 结尾的文件。{{end}}解压后把“局域网审片”拖进“应用程序”文件夹，双击打开。</p>
     </div>
     <div id="windows" class="package">
       <div class="choice">
@@ -36,14 +36,16 @@
         </a>
         <span>{{if .Windows.Version}}v{{.Windows.Version}} · {{end}}Windows x64</span>
       </div>
-      <p>{{if not .Windows.Name}}在发布页选择以 <b>windows.exe</b> 结尾的文件。{{end}}将程序存到常用文件夹，双击运行，无需安装。</p>
+      <p>{{if not .Windows.Name}}在发布页选择以 <b>windows.exe</b> 结尾的文件。{{end}}把程序存到常用的文件夹，双击运行，不用安装。</p>
     </div>
     <button id="switch-os" type="button" hidden></button>
-    <details>
-      <summary>首次打开遇到系统提示</summary>
-      <p id="mac-help">如果 Mac 提示无法验证开发者，请先核实来源，再到“系统设置 → 隐私与安全性”查看打开选项。</p>
-      <p id="windows-help">如果 Windows 提示电脑受到保护，请先核实来源，再点“更多信息”查看运行选项。</p>
-      <p>首次启动时，按提示确认本地网络、防火墙和文件夹权限。请为项目选择独立文件夹，成员可以浏览和备份其中的文件。</p>
+    <!-- 程序还没有正式签名，第一次打开都会被拦，所以默认展开 -->
+    <details open>
+      <summary>第一次打开时系统会拦一下</summary>
+      <p id="mac-help">提示无法验证开发者时，先把提示关掉，<b>不要点“移到废纸篓”</b>。再打开“系统设置 → 隐私与安全性”，拉到最下面，点“局域网审片”旁边的“<b>仍要打开</b>”。</p>
+      <p id="windows-help">弹出“Windows 已保护你的电脑”时，点“更多信息”，再点“<b>仍要运行</b>”。</p>
+      <p>这是因为程序还没有正式签名。只对从同事或 GitHub 发布页拿到的安装包这样做。</p>
+      <p>打开以后，网页上会列出要用的系统权限，点“允许”，系统再问的也都点“允许”。</p>
     </details>
   </section>
 
@@ -54,7 +56,7 @@
 
   <section class="agent" aria-labelledby="ai-title">
     <h2 id="ai-title">让 AI 助手安装</h2>
-    <p>复制后粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自行确认，安装完成后回到本页。</p>
+    <p>复制后粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自己确认，装好以后回到这个网页。</p>
     <div class="copy-row">
       <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开局域网审片 LanFrame。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
       <button id="copy" type="button">复制提示词</button>
@@ -64,8 +66,8 @@
   </section>
 
   <footer id="resume">
-    <div><strong>已经安装？</strong><p id="next">先启动程序，再打开审片界面。</p></div>
-    <a id="open-app" class="btn" rel="noreferrer" href="http://localhost:{{.Port}}/">打开应用</a>
+    <div><strong>已经装好了？</strong><p id="next">先打开程序，再点右边的按钮。</p></div>
+    <a id="open-app" class="btn" rel="noreferrer" href="http://localhost:{{.Port}}/">打开界面</a>
   </footer>
 </main>
 </body>

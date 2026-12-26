@@ -5,23 +5,13 @@ import (
 	"syscall"
 )
 
-var awakeCh = make(chan bool)
-
-// SetThreadExecutionState 只对调用它的线程有效，所以固定在一个一直不退出的线程上调用。
-func init() {
+// KeepAwake 在程序运行期间阻止 Windows 空闲睡眠，同事才能一直看得到这边的文件。
+// SetThreadExecutionState 只对调用它的线程有效，线程没了就不算数了，所以占住一个线程一直不放。
+func KeepAwake() {
 	go func() {
 		runtime.LockOSThread()
-		proc := syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState")
 		const esContinuous, esSystemRequired = 0x80000000, 0x00000001
-		for on := range awakeCh {
-			if on {
-				proc.Call(uintptr(esContinuous | esSystemRequired))
-			} else {
-				proc.Call(uintptr(esContinuous))
-			}
-		}
+		syscall.NewLazyDLL("kernel32.dll").NewProc("SetThreadExecutionState").Call(uintptr(esContinuous | esSystemRequired))
+		select {}
 	}()
 }
-
-// SetKeepAwake 运行服务期间阻止 Windows 空闲睡眠，暂停服务时取消。
-func SetKeepAwake(on bool) { awakeCh <- on }

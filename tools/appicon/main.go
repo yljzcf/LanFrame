@@ -1,9 +1,9 @@
-// appicon 生成打包要用的程序图标，由 build.sh 调用：
+// appicon 生成打包要用的程序图标，和 Windows 版的版本信息，由 build.sh 调用：
 //
-//	go run ./tools/appicon -iconset dist/icon/AppIcon.iconset -syso rsrc_windows_amd64.syso
+//	go run ./tools/appicon -version 0.8.0 -iconset dist/icon/AppIcon.iconset -syso rsrc_windows_amd64.syso
 //
 // -iconset 是 Mac 版的图标文件夹，build.sh 再用 iconutil 转成 .icns；
-// -syso 是 Windows 版的图标资源，放在 main 包的目录里，编译 Windows 版时 Go 会自动把它链接进 .exe。
+// -syso 是 Windows 版的图标和版本信息，放在 main 包的目录里，编译 Windows 版时 Go 会自动把它链接进 .exe。
 // 图标本身在 internal/platform/icon.go 里画，和托盘图标、网页的 favicon 是同一套图形。
 package main
 
@@ -19,7 +19,8 @@ import (
 
 func main() {
 	iconset := flag.String("iconset", "", "Mac 版的图标文件夹（.iconset）")
-	syso := flag.String("syso", "", "Windows 版的图标资源（.syso）")
+	syso := flag.String("syso", "", "Windows 版的图标和版本信息（.syso）")
+	version := flag.String("version", "", "版本号，写进 Windows 版的版本信息，比如 0.8.0")
 	flag.Parse()
 	if *iconset == "" && *syso == "" {
 		flag.Usage()
@@ -31,7 +32,11 @@ func main() {
 		}
 	}
 	if *syso != "" {
-		if err := os.WriteFile(*syso, windowsIconSyso(), 0o644); err != nil {
+		data, err := windowsSyso(*version)
+		if err == nil {
+			err = os.WriteFile(*syso, data, 0o644)
+		}
+		if err != nil {
 			log.Fatal(err)
 		}
 	}

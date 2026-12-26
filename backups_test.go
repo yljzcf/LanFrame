@@ -24,6 +24,7 @@ func localDo(a *App, method, target, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, "http://localhost:28380"+target, strings.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:50000"
 	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	r.Header.Set("X-LanFrame", "1")
 	w := httptest.NewRecorder()
 	a.routes().ServeHTTP(w, r)
 	return w
@@ -63,9 +64,7 @@ func TestBackupPlaysWithoutOwner(t *testing.T) {
 	defer srvA.Close()
 	b.peers.seen(a.me().ID, "A", strings.TrimPrefix(srvA.URL, "http://"))
 	syncFrom(b, a)
-	if err := b.pj().startDownloads(a.me().ID, []string{store.OutDirName + "/LAX43_EP03.mp4"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, store.OutDirName+"/LAX43_EP03.mp4")
 	waitDownloads(t, b)
 	local := filepath.Join(b.pj().config().ShareDir, store.BackupDirName, "A", "LAX43_EP03.mp4")
 	if got := readFile(t, local); got != content {
@@ -82,7 +81,7 @@ func TestBackupPlaysWithoutOwner(t *testing.T) {
 	if e := findEntry(peers[0].Videos, fp); peers[0].ID != a.me().ID || e == nil || len(e.Holders) != 1 || e.Holders[0] != "本机" || !e.Local || e.Backup {
 		t.Fatalf("B 的网页上，备份应该归在 A 名下、显示 A 的原版、标着本机有备份：%+v", e)
 	}
-	if vs := b.pj().getVersions(); len(vs.Listing(b.pj().videos.List(), nil)) != 0 {
+	if vs := b.pj().getVersions(); len(vs.Listing(b.pj().videos.List(), nil, true)) != 0 {
 		t.Fatal("备份不应该进 B 自己的版本组")
 	}
 
@@ -197,18 +196,27 @@ func TestBackupVersionWhenOwnerDeleted(t *testing.T) {
 	}
 }
 
+// 对方“分享”里的存进他的文件夹，去掉“分享”这一层；他“备份”里转手的存进原主人的文件夹，对方没说是谁的就沿用他的文件夹名。
 func TestBackupPath(t *testing.T) {
+	pj := newTestApp(t, "B").pj()
+	xiaoA, xiaoC := mustIdentity(t).ID, mustIdentity(t).ID
+	if _, err := pj.getSources().folder(xiaoC, "小C改名以前"); err != nil {
+		t.Fatal(err)
+	}
 	root := filepath.Join("共享", store.BackupDirName)
+	owners := map[string]string{"小C": xiaoC}
 	for rel, want := range map[string]string{
 		store.OutDirName + "/素材/a.mov":     filepath.Join(root, "小A", "素材", "a.mov"),
 		store.OutDirName:                   filepath.Join(root, "小A"),
-		"旧版本放在根目录的.mov":                    filepath.Join(root, "小A", "旧版本放在根目录的.mov"),
-		store.BackupDirName + "/小C/b?.mov": filepath.Join(root, "小C", "b_.mov"),
-		store.BackupDirName + "/小C":        filepath.Join(root, "小C"),
+		"放在根目录的.mov":                       filepath.Join(root, "小A", "放在根目录的.mov"),
+		store.BackupDirName + "/小C/b?.mov": filepath.Join(root, "小C改名以前", "b_.mov"),
+		store.BackupDirName + "/小C":        filepath.Join(root, "小C改名以前"),
+		store.BackupDirName + "/小D/b.mov":  filepath.Join(root, "小D", "b.mov"),
 		store.BackupDirName:                root,
 	} {
-		if got := backupPath(root, "小A", rel); got != want {
-			t.Errorf("backupPath(%q) = %q，应该是 %q", rel, got, want)
+		got, origin, err := pj.placeFor(root, Peer{ID: xiaoA, Name: "小A"}, owners, rel)
+		if err != nil || got != want || (origin == xiaoC) != strings.HasPrefix(rel, store.BackupDirName+"/小C") {
+			t.Errorf("placeFor(%q) = %q %q %v，应该是 %q", rel, got, origin, err, want)
 		}
 	}
 }

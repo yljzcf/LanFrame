@@ -31,16 +31,18 @@ function versionedName(v) {
   return v.fileVer === v.version ? base : withVersion(base, v.version);
 }
 
-// 最新版本是主行，旧版本缩进列在下面。原主人那边已经没有这个文件、显示的是备份时，名字下面标"备份版"
+// 最新版本是主行，旧版本缩进列在下面。原主人那边现在看不到、显示的是同事存着的备份时，名字下面标“备份版”；
+// 他后来用同名文件又导出过，这是更早那一次的备份时，标“旧导出”和导出时间，不然几条一模一样的分不清新旧
 function videoRow(v, ownerId, sub, counts, unread) {
   const n = counts[v.fp] || 0;
   const fresh = unread.get(v.fp) || 0;
   const active = cur && cur.fp === v.fp && cur.owner === ownerId;
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
-  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${v.fp}">
+  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}">
     <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
-      ${v.backup ? `<span class="sub-note" title="原主人那边已经没有这个文件，这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
+      ${v.old ? `<span class="sub-note" title="原主人后来用同名文件换掉了它，这是更早那次导出的备份${esc(holders)}">旧导出 · ${fmtTime(v.modTime)}</span>`
+    : v.backup ? `<span class="sub-note" title="原主人那边现在看不到这个文件，可能删了，也可能他的电脑还没连上。这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtBytes(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
     ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
@@ -56,13 +58,13 @@ function tooBig(v, ownerId) {
   return !!ab?.on && ownerId !== S.me.id && !v.missing && !v.local && v.size > ab.limitMB * (1 << 20);
 }
 
-// backupButton 是同事的视频下面的"备份"：拿一份存到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
+// backupButton 是同事的视频下面的"备份"：存一份到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
 // 自己的视频没有这个按钮；已经备份过（对勾）、正在备份（转圈）时按钮变灰。
 function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
-  if (v.local) return `<button disabled title="已经备份在你共享文件夹的“备份”里">${ico('check')}<span>备份</span></button>`;
-  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“备份”查看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
-  return btn('backup', '备份', `data-vtool="backup" title="备份${noun(v)}：拿一份原文件存到你共享文件夹的“备份”里，原主人不在时同事也能从你这里看，批注是同一套"`);
+  if (v.local) return `<button disabled title="已经备份在你的“备份”文件夹里">${ico('check')}<span>备份</span></button>`;
+  if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“传输”看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
+  return btn('backup', '备份', `data-vtool="backup" title="把这个${noun(v)}存一份到你的“备份”文件夹。原主人不在线时，大家也能从你这里看，批注是同一套"`);
 }
 
 // 每个项目分别记住收起的成员。选中项不依赖列表节点，收起后播放和批注继续。
@@ -124,24 +126,80 @@ searchBox.addEventListener('input', async () => {
   renderVideos();
   $('#video-list').scrollTop = 0;
 });
-searchBox.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !e.isComposing) {
-    e.preventDefault();
-    resetSearch();
-    renderVideos();
-  }
-});
-
 function catalogList(project, owner) {
   return (owner === S.me.id ? project?.mine : project?.peers?.find((p) => p.id === owner)?.videos) || [];
 }
 
+// ---------- 列表上的说明 ----------
+// 打开项目是一步一步来的：先看到成员，再看到他们的文件；自己的文件边查边列。没到齐之前说清楚到哪一步了，
+// 不能写“没有”。busy 是正在做什么，写在这个人的文件上面；empty 是确实没有时写的话，自己的还带着该做什么
+
+const stillLooking = (ms) => Date.now() - enteredAt < ms;
+const sideBtn = {
+  open: () => btn('folder', '打开', 'class="mini" data-side="open" title="打开“分享”文件夹，要给同事看的放进去"'),
+  invite: () => btn('users', '邀请', 'class="mini" data-side="invite" title="复制邀请链接（含验证码），只发给要加入的人"'),
+};
+
+function mineNote() {
+  const { opening, scan } = S.project;
+  if (S.shareError) return { empty: '共享文件夹打不开，先按页面顶部的提示处理' };
+  const busy = opening ? '正在打开共享文件夹…' : !scan ? '' : scan.total ? `正在检查文件 ${scan.done} / ${scan.total}` : '正在检查文件…';
+  return { busy, empty: `把 MP4、MOV、图片或音频放进“分享”文件夹，十几秒后会出现在这里。${sideBtn.open()}` };
+}
+
+function peerNote(p) {
+  if (!p.online) return { empty: p.videos ? '他还没有放文件' : '不在线，还没看到过他的文件' };
+  return { busy: p.scanning ? '正在整理文件，稍等…' : p.videos ? '' : '正在读取文件…', empty: '他还没有放文件' };
+}
+
+// skipNotes 说明自己的哪些文件没列出来、该怎么办，不然只会觉得文件不见了
+function skipNotes() {
+  const { seq, unsupported, folders } = S.project?.skipped || {};
+  const some = ({ n, names }) => `${names.join('、')}${n > names.length ? '等' : ''}`;
+  return [
+    unsupported && `还有 ${unsupported.n} 个视频这里放不了（${some(unsupported)}），请导出成 H.264 的 MP4。`,
+    seq && `有 ${seq} 张连号的图片是序列帧，没有列出来。要审的话，请导出成视频。`,
+    folders && `${folders.n} 个文件夹没有读取权限，里面的文件没有列出来：${some(folders)}。`,
+  ].filter(Boolean);
+}
+
+// aloneNote 是一个同事都没看到时，列表最下面写的
+function aloneNote() {
+  if (stillLooking(6000)) return '正在找这个项目里的同事…';
+  if (S.people.length) return `同事都不在线。他们打开程序以后，会出现在这里。${sideBtn.invite()}`;
+  return `还没有同事加入。把邀请链接发给他们，加入以后会出现在这里。${sideBtn.invite()}`;
+}
+
+// renderHint 是没打开文件时，中间写的话：有文件就请他选一个，没有就说现在到哪一步了、接下来能做什么
+function renderHint() {
+  const el = $('#empty-hint');
+  const p = S?.project;
+  const files = [S?.mine, ...(S?.peers || []).map((x) => x.videos)].some((l) => l?.length) || Object.values(p?.folded || {}).some((n) => n > 0);
+  const waiting = p && (mineNote().busy || (S.peers.some((x) => peerNote(x).busy) && '正在读取同事的文件…') || (!S.peers.length && stillLooking(6000) && '正在找这个项目里的同事…'));
+  const html = files ? '从左边选一个视频、图片或音频开始审片' : !p ? '' : S.shareError ? '共享文件夹打不开，先按页面顶部的提示处理' : waiting
+    || `<p>还没有可以看的文件。把片子放进“分享”文件夹，或者请同事加入。</p>${skipNotes().map((t) => `<p>${esc(t)}</p>`).join('')}
+      <div class="row">${sideBtn.open()}${sideBtn.invite()}</div>`;
+  if (el.dataset.html === html) return;
+  el.innerHTML = html;
+  el.dataset.html = html;
+}
+
+function onSideClick(e) {
+  const act = e.target.closest('[data-side]')?.dataset.side;
+  if (act === 'open') post(inP('/open-share')).catch((err) => tell(err.message));
+  if (act === 'invite') shareProject(pid);
+  return !!act;
+}
+$('#empty-hint').addEventListener('click', onSideClick);
+
 function renderVideos() {
-  if (!S.project) {
+  renderHint();
+  if (!S?.project) {
     lastListKey = '';
     $('#video-list').innerHTML = '';
     return;
   }
+  if (heldIn('#video-list')) return; // 松开以后下一次轮询再画
   const query = searchTerm();
   const groups = [];
   const fresh = inboxItems().filter((it) => !it.read);
@@ -149,7 +207,7 @@ function renderVideos() {
   for (const { video } of fresh) unreadCounts.set(video.fp, (unreadCounts.get(video.fp) || 0) + 1);
   const counts = query && searchCatalog?.counts ? { ...searchCatalog.counts, ...S.counts } : S.counts;
   let matches = 0;
-  function addGroup(id, name, online, data, mine = false) {
+  function addGroup(id, name, online, data, note, mine = false) {
     const folded = (query ? searchFolded : collapsedFor(pid)).has(id);
     const total = S.project.folded?.[id] ?? data.length;
     const isCurrent = cur?.owner === id;
@@ -167,30 +225,32 @@ function renderVideos() {
     if (folded) videos = [];
     const unread = folded && fresh.some((it) => it.video.owner === id);
     const loading = !folded && !query && S.project.folded?.[id] != null;
-    groups.push({ id, name, online, mine, folded, current, videos, unread, total, matched, loading });
+    const skipped = mine && !folded && !query ? skipNotes() : [];
+    groups.push({ id, name, online, folded, current, videos, unread, total, matched, loading, skipped, note: folded ? {} : note });
   }
-  addGroup(S.me.id, '我的分享', true, S.mine || [], true);
-  for (const p of S.peers || []) addGroup(p.id, personName(p.id, p.name), p.online, p.videos || []);
+  addGroup(S.me.id, '我的分享', true, S.mine || [], mineNote(), true);
+  for (const p of S.peers || []) addGroup(p.id, personName(p.id, p.name), p.online, p.videos || [], peerNote(p));
+  const alone = !query && !(S.peers || []).length ? aloneNote() : '';
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp);
-  const key = JSON.stringify([groups, counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading,
+  const key = JSON.stringify([groups, counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading, alone,
     cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
+  const say = (html, cls = '') => `<div class="empty-group${cls}">${html}</div>`;
   let html = groups.map((g) => {
-    const { folded, unread } = g;
+    const { folded, unread, note } = g;
     let items = g.current ? videoRow(g.current, g.id, false, counts, unreadCounts) : '';
     if (!folded) items += groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0, counts, unreadCounts)).join('')).join('');
-    if (g.loading) items += '<div class="empty-group">正在更新文件…</div>';
-    if (!folded && !items) {
-      const why = g.mine ? '“分享”里还没有视频、图片或音频' : '没有分享视频、图片或音频';
-      items = `<div class="empty-group">${why}</div>`;
-    }
+    if (g.loading) items += say('正在更新文件…');
+    if (note.busy) items = say(note.busy, ' busy') + items;
+    else if (!folded && !items && note.empty) items = say(note.empty);
+    items += g.skipped.map((t) => say(esc(t), ' skipped')).join('');
     const label = esc(g.name + (g.online ? '' : '（离线）'));
     return `<button type="button" class="group-head member-toggle" data-group-owner="${esc(g.id)}"
       aria-expanded="${!folded}" title="${folded ? '展开' : '收起'}${label}的文件">
       <span aria-hidden="true" class="fold-arrow"></span><span class="dot ${g.online ? 'on' : ''}"></span>
       <span class="group-name">${label}</span>${unread ? '<span class="new-dot" aria-label="有未读提醒"></span>' : ''}
-      <span class="group-total">${query ? g.matched + ' / ' : ''}${g.total}</span></button>${items}`;
+      <span class="group-total">${query ? g.matched + ' / ' : ''}${g.total || !note.busy ? g.total : ''}</span></button>${items}`;
   }).join('');
   if (query) {
     const message = searchCatalog?.loading ? '正在搜索…' : !matches ? '没有匹配的文件或成员' : '';
@@ -198,13 +258,14 @@ function renderVideos() {
   }
   if (tourDemo) { // 讲"说明"时的示例，见 tour.js
     if (!cur || !html.includes('data-vtool="backup"')) html += demoListHTML();
-  } else if (!query && !(S.peers || []).length) {
-    html += '<div class="empty-group">这个项目里还没有同事。点项目菜单里的“邀请成员”，把邀请链接发给他们，加入后会自动出现在这里；没出现的话，点右上角"成员"看看。</div>';
+  } else if (alone) {
+    html += say(alone, ' alone');
   }
   $('#video-list').innerHTML = html;
 }
 
 $('#video-list').addEventListener('click', (e) => {
+  if (onSideClick(e)) return;
   const head = e.target.closest('[data-group-owner]');
   if (head) {
     const owner = head.dataset.groupOwner;
@@ -246,6 +307,7 @@ function findVideo(ownerId, fp) {
 async function openListedVideo(owner, fp, ref) {
   const project = pid, before = cur;
   let source = S.project;
+  if (!source) return false; // 刚换了标签页，程序这时没有回应
   if (Object.keys(source.folded || {}).length && !findVideo(owner, fp).v) {
     source = await readCatalog(fp);
     if (project !== pid || cur !== before || !source) return false;

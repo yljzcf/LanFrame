@@ -8,5 +8,5 @@ func ValidRecordID(s string) bool { return reRecordID.MatchString(s) }
 // ValidImageName 判断是不是合法的图片文件名（内容哈希 + 扩展名）。
 func ValidImageName(s string) bool { return reImageName.MatchString(s) }
 
-// Dir 是"批注"文件夹的路径（还没改名的话是旧的"批注同步(别删)"）。
+// Dir 是"批注"文件夹的路径。
 func (s *Store) Dir() string { return s.dir }

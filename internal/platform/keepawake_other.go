@@ -2,4 +2,4 @@
 
 package platform
 
-func SetKeepAwake(on bool) {}
+func KeepAwake() {}

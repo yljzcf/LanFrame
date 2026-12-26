@@ -82,7 +82,7 @@ func TestAutoBackup(t *testing.T) {
 
 	// 用户在访达里删掉了一个：不再下回来
 	os.Remove(filepath.Join(b.pj().config().ShareDir, store.BackupDirName, "A", "海报.png"))
-	b.clearDownloads()
+	clearAll(t, b)
 	if got := runAuto(t, a, b); got != "X_v02.mp4" || n != 2 || len(b.downloadsView()) != 0 {
 		t.Errorf("自己删掉的不应该再自动下：%s，之前 %d 条记录", got, n)
 	}
@@ -128,17 +128,11 @@ func TestAutoBackupRespectsOwner(t *testing.T) {
 		t.Errorf("没开自动备份，不应该下：%s", got)
 	}
 
-	// 仍须尊重旧版本成员发来的限制，新版本不再提供限制开关。
 	syncFrom(b, a)
 	p := b.pj().peers()[0]
-	p.NoAuto = true
-	if len(b.pj().autoTodo([]Peer{p})) != 0 {
-		t.Error("不应自动备份拒绝自动备份的旧版成员文件")
-	}
-	p.NoAuto = false
 	p.Files = false
 	if len(b.pj().autoTodo([]Peer{p})) != 0 {
-		t.Error("不应自动备份关闭分享的旧版成员文件")
+		t.Error("不应自动备份关闭分享的成员文件")
 	}
 	if err := b.pj().startVideoBackup(a.me().ID, a.pj().videos.List()[0].FP, false); err != nil {
 		t.Errorf("自己点备份应该照常能用：%v", err)
@@ -178,7 +172,7 @@ func TestAutoBackupStops(t *testing.T) {
 	if err := b.cancelDownload(views[0].ID); err != nil {
 		t.Fatal(err)
 	}
-	b.clearDownloads()
+	clearAll(t, b)
 	b.pj().auto = loadAuto(b.pj().auto.path) // 重启后也记得
 	if got := runAuto(t, a, b); got != "" {
 		t.Errorf("取消过的不应该再自动下：%s", got)
@@ -205,9 +199,7 @@ func TestAutoBackupYields(t *testing.T) {
 	addMedia(t, a.pj(), "x.mp4", "x")
 	writeShareFile(t, a, "素材/a.txt", "a")
 	syncFrom(b, a)
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材")
 	b.pj().autoBackup()
 	if v := b.downloadsView(); len(v) != 1 || v[0].Auto {
 		t.Fatalf("自己点的还没下完，自动的先等着：%+v", v)

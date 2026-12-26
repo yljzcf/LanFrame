@@ -46,7 +46,7 @@ func TestImageSequences(t *testing.T) {
 	add("渲染", "shot020_%04d.png", 1, 60, 1)      // 另一串
 	add("海报", "海报_EP%02d.png", 1, 24, 1)         // 24 张，不到 30 张，照常列出
 	add("精选", "IMG_%04d.JPG", 100, 3000, 70)     // 挑出来的照片，编号不连续
-	add("缺帧", "f_%d.jpg", 1, 120, 1)             // 编号不补零也算
+	add("缺帧", "f_%d.jpg", 1, 240, 1)             // 编号不补零的，张数多也算
 	paths = append(paths, filepath.Join("渲染", "参考图.png"))
 	// 中间缺了几帧也还算序列
 	add("缺几帧", "x.%05d.png", 1, 40, 1)
@@ -71,7 +71,7 @@ func TestImageSequences(t *testing.T) {
 	if got := count("精选"); got != 0 {
 		t.Errorf("编号不连续的照片不该当成序列帧：%d", got)
 	}
-	if got := count("缺帧"); got != 120 {
+	if got := count("缺帧"); got != 240 {
 		t.Errorf("不补零的序列也要跳过：%d", got)
 	}
 	if got := count("缺几帧"); got != 40 {
@@ -97,8 +97,8 @@ func TestScanKinds(t *testing.T) {
 	for i := 1; i <= 40; i++ {
 		write(fmt.Sprintf("渲染/frame_%04d.png", i), fmt.Sprint("frame", i))
 	}
-	l := NewVideoLib()
-	l.Scan(dir)
+	l := NewVideoLib("")
+	scanAll(t, l, dir)
 	got := map[string]string{}
 	for _, v := range l.List() {
 		got[v.Name] = v.Kind
@@ -116,14 +116,14 @@ func TestScanKinds(t *testing.T) {
 
 // 名字一样的视频和图片（片子和它的海报）不提示"是不是新版本"，也不能手动归到一起。
 func TestVersionsKeepKindsApart(t *testing.T) {
-	vs := LoadVersions(filepath.Join(t.TempDir(), "versions.json"))
+	vs := openVersions(t, filepath.Join(t.TempDir(), "versions.json"))
 	video := &VideoInfo{FP: "v", Name: "EP03.mp4", ModTime: 1}
-	vs.Update([]*VideoInfo{video}, nil)
+	vs.Update([]*VideoInfo{video}, nil, true)
 	poster := &VideoInfo{FP: "p", Name: "EP03.png", ModTime: 2}
 	poster2 := &VideoInfo{FP: "p2", Name: "EP03_v2.png", ModTime: 3}
-	vs.Update([]*VideoInfo{video, poster}, nil)
-	vs.Update([]*VideoInfo{video, poster, poster2}, nil)
-	list := vs.Listing([]*VideoInfo{video, poster, poster2}, nil)
+	vs.Update([]*VideoInfo{video, poster}, nil, true)
+	vs.Update([]*VideoInfo{video, poster, poster2}, nil, true)
+	list := vs.Listing([]*VideoInfo{video, poster, poster2}, nil, true)
 	sug := map[string]string{}
 	for _, e := range list {
 		sug[e.FP] = e.Suggest

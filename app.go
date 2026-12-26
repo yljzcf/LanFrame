@@ -9,11 +9,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -28,21 +31,26 @@ type Config struct {
 	Projects    []ProjectConfig `json:"projects,omitempty"` // 参加的项目，见 project.go
 	ManualPeers []string        `json:"manualPeers,omitempty"`
 	SilentStart bool            `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
-	Paused      bool            `json:"paused,omitempty"`      // 程序留在后台，但不分享、不同步
 	PermsAsked  bool            `json:"permsAsked,omitempty"`  // 第一次打开时的系统权限已经问过，见 perms.go
 }
 
-// loadConfig 读配置，还没有时是空的。
-func loadConfig(dataDir string) (Config, error) {
-	var c Config
-	data, err := os.ReadFile(filepath.Join(dataDir, "config.json"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return c, nil
+// loadConfig 读配置，还没有时是空的。坏了就用上一份，上一份也不行就从头开始，notice 是要告诉用户的话。
+func loadConfig(dataDir string) (c Config, notice string, err error) {
+	restored, err := store.LoadKept(filepath.Join(dataDir, "config.json"), func(data []byte) error {
+		c = Config{}
+		return json.Unmarshal(data, &c)
+	})
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return Config{}, "", nil
+	case errors.Is(err, store.ErrDamaged):
+		return Config{}, "设置的记录坏了，只能从头设置：用原来的验证码和共享文件夹重新加入项目就行，批注和文件都在共享文件夹里，没有丢。", nil
+	case err != nil:
+		return Config{}, "", err
+	case restored:
+		notice = "设置的记录坏了，已经换成上一次保存的。最近加入、退出的项目和改过的设置，请看一眼对不对。"
 	}
-	if err == nil {
-		err = json.Unmarshal(data, &c)
-	}
-	return c, err
+	return c, notice, nil
 }
 
 type App struct {
@@ -51,15 +59,22 @@ type App struct {
 	peers    *Peers
 	sessions *sessions    // 发给同事的通行证，见 auth.go
 	client   *http.Client // 访问其他电脑的小请求
-	stream   *http.Client // 转发视频，不设总超时
+	stream   *http.Client // 转发视频、传图片，不设总超时
+	radio    *radio       // 组播，见 discovery.go
+	nets     netCache     // 本机的网卡
+	look     lookout      // 有人在"选择项目"窗口里找附近的项目
+	live     atomic.Bool  // 后台的循环开始跑了。测试里不跑，由测试一步步调用
 	upd      *updater
-	dl       *downloads // 从同事那里拿的文件，见 downloads.go
-	perms    *perms     // 系统权限，见 perms.go
+	dl       *downloads    // 从同事那里拿的文件，见 downloads.go
+	perms    *perms        // 系统权限，见 perms.go
+	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
+	reading  chan struct{} // 正在读硬盘查文件的项目占着，见 turn
 
 	mu       sync.Mutex
+	viewing  string // 网页正在看的项目
 	id       *store.Identity
 	cfg      Config
-	projects []*Project // 正在用的项目，旧版未启用的项目仅保留在配置里
+	projects []*Project // 正在用的项目
 	revision string     // 项目版本号，见 rev()
 	unread   int        // 上次告诉托盘的未读数
 	onChange func()     // 设置变了时通知托盘刷新，有托盘时才有
@@ -68,72 +83,63 @@ type App struct {
 	projMu sync.Mutex // 添加、切换目录、移除项目一次一个
 }
 
-// directTransport 是默认的连接设置，但不走环境变量里设的代理：同事都在局域网里，代理连不到他们。
+// directTransport 是访问同事用的连接设置：不走环境变量里设的代理，同事都在局域网里，代理连不到他们；3 秒连不上就算了。
 func directTransport() *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
 	t.Proxy = nil
+	t.DialContext = (&net.Dialer{Timeout: dialTimeout}).DialContext
 	return t
 }
 
+// peerClient 是访问同事用的客户端，所有访问 /peer/ 的都要用它建。不跟随跳转：同事之间本来就用不到，
+// 跟着走的话，陌生电脑回一句"请改去 localhost"，就能让程序去按自己本机的按钮。跳转的回应原样返回，调用的地方当失败处理。
+// timeout 是整个请求最多多久，0 是不限。
+func peerClient(t http.RoundTripper, timeout time.Duration) *http.Client {
+	return &http.Client{
+		Transport: t, Timeout: timeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+}
+
+// newApp 读好身份和配置。只读配置文件夹里的几个小文件，很快；共享文件夹在 start 以后由后台打开。
 func newApp(dataDir string, port int) (*App, error) {
-	id, err := store.LoadIdentity(dataDir)
+	id, renewed, err := store.LoadIdentity(dataDir)
 	if err != nil {
 		return nil, err
 	}
+	cfg, restored, err := loadConfig(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	long := directTransport()
+	long.ResponseHeaderTimeout = 10 * time.Second
 	a := &App{
 		dataDir:  dataDir,
 		port:     port,
 		id:       id,
+		cfg:      cfg,
 		revision: store.RandomHex(8),
+		reading:  make(chan struct{}, 1),
 		peers:    newPeers(),
 		sessions: newSessions(),
 		upd:      newUpdater(dataDir),
-		client:   &http.Client{Timeout: 30 * time.Second, Transport: directTransport()},
-		stream: &http.Client{Transport: &http.Transport{
-			DialContext:           (&net.Dialer{Timeout: 3 * time.Second}).DialContext,
-			ResponseHeaderTimeout: 10 * time.Second,
-		}},
+		client:   peerClient(directTransport(), 30*time.Second),
+		stream:   peerClient(long, 0),
+		radio:    newRadio(),
 	}
-	if a.cfg, err = loadConfig(dataDir); err != nil {
-		return nil, err
-	}
+	a.notice.add(renewed)
+	a.notice.add(restored)
 	a.perms = newPerms(a)
 	a.dl = loadDownloads(dataDir, a.cfg.Projects)
 	for _, c := range a.config().Projects {
-		if c.LegacyOffline {
-			continue
-		}
 		pj, err := a.load(c)
 		if err != nil {
 			log.Printf("项目「%s」加载失败：%v", c.Name, err)
 			continue
 		}
-		if _, err := pj.openShare(c.ShareDir, false, nil); err != nil {
-			log.Printf("打开共享文件夹失败：%v", err)
-		}
 		a.attach(pj)
 	}
 	return a, nil
-}
-
-// rescan 重新扫描共享文件夹，并把新出现的文件归入版本组。
-func (pj *Project) rescan() {
-	pj.shareMu.Lock()
-	defer pj.shareMu.Unlock()
-	pj.scanShare()
-}
-
-func (pj *Project) scanShare() {
-	dir := pj.config().ShareDir
-	if dir == "" || pj.getStore() == nil {
-		return
-	}
-	pj.videos.Scan(dir)
-	if vs, st := pj.getVersions(), pj.getStore(); vs != nil && st != nil {
-		// 备份是同事的视频，不进自己的版本组
-		own, _ := pj.getBackups().Split(pj.videos.List())
-		vs.Update(own, st.AnnotatedFPs())
-	}
 }
 
 // me 是这台电脑的身份。
@@ -141,6 +147,14 @@ func (a *App) me() *store.Identity {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.id
+}
+
+// viewed 是用户正在网页上看的项目，没有打开网页时是 nil。
+func (a *App) viewed() *Project {
+	a.mu.Lock()
+	id := a.viewing
+	a.mu.Unlock()
+	return a.project(id)
 }
 
 func (a *App) config() Config {
@@ -156,11 +170,7 @@ func (a *App) editConfig(f func(c *Config)) error {
 	c := a.config()
 	c.Projects = slices.Clone(c.Projects) // 别处可能正拿着旧的在读
 	f(&c)
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := store.WriteFileAtomic(filepath.Join(a.dataDir, "config.json"), data); err != nil {
+	if err := store.SaveJSON(filepath.Join(a.dataDir, "config.json"), c); err != nil {
 		return err
 	}
 	a.mu.Lock()
@@ -183,24 +193,6 @@ func (a *App) changed() {
 	if f != nil {
 		go f()
 	}
-}
-
-func (a *App) paused() bool { return a.config().Paused }
-
-// setPaused 暂停或恢复服务。暂停时程序留在后台：不广播、不同步、不扫描，同事看到的是离线。
-func (a *App) setPaused(on bool) error {
-	if err := a.editConfig(func(c *Config) { c.Paused = on }); err != nil {
-		return err
-	}
-	platform.SetKeepAwake(!on)
-	if !on {
-		for _, pj := range a.active() {
-			go pj.rescan()
-		}
-		a.upd.kick(updateKick{github: true}) // 暂停期间没有检查更新，恢复时查一次
-	}
-	log.Printf("服务%s", map[bool]string{true: "已暂停", false: "已恢复"}[on])
-	return nil
 }
 
 func (a *App) setSilentStart(on bool) error {
@@ -227,18 +219,29 @@ func (a *App) hasTray() bool {
 
 // quit 退出程序：有托盘时让托盘收尾，否则直接退出。
 func (a *App) quit() {
-	a.upd.closeAsk()
 	if a.hasTray() {
-		systray.Quit()
+		a.upd.closeAsk()
+		systray.Quit() // 退出前会调用 beforeExit，见 runTray
 		return
 	}
+	a.beforeExit()
 	os.Exit(0)
 }
 
+// beforeExit 是退出程序之前要收尾的事，不管从哪里退出都会走到。
+func (a *App) beforeExit() {
+	a.flush() // 备份记录隔两秒才写一次，还没写的先写下
+	a.upd.closeAsk()
+	a.goodbye()
+	for _, pj := range a.active() {
+		pj.members.save() // 平时一分钟存一次。刚见到的人和他的地址也要留下，重启以后靠它找回来
+	}
+}
+
 func (a *App) setNickname(name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" || len([]rune(name)) > 20 {
-		return errors.New("用户名不能为空，最多 20 个字")
+	name = store.CleanName(name, 200) // 从别处粘贴来的可能带着换行，同事那边也会去掉
+	if name == "" || utf8.RuneCountInString(name) > store.MaxPersonName {
+		return fmt.Errorf("用户名不能为空，最多 %d 个字", store.MaxPersonName)
 	}
 	return a.editConfig(func(c *Config) { c.Nickname = name })
 }
@@ -250,20 +253,29 @@ var reBadFileChars = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
 // 指纹只看文件内容，改名后批注照样对得上。返回改名失败的文件说明。
 func (pj *Project) renameVideo(group, name string, renameFiles bool) ([]string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 100 || reBadFileChars.MatchString(name) || strings.HasSuffix(name, ".") {
-		return nil, errors.New(`名称不能为空，不超过 100 个字，不能包含 \ / : * ? " < > |，也不能以句点结尾`)
+	// 句点开头的文件在 Mac 上是隐藏的，扫描时也会跳过，改完就从列表里消失了
+	if name == "" || utf8.RuneCountInString(name) > 100 || reBadFileChars.MatchString(name) || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
+		return nil, errors.New(`名称不能为空，不超过 100 个字，不能包含 \ / : * ? " < > |，也不能以句点开头或结尾`)
 	}
 	vs := pj.getVersions()
 	if vs == nil {
-		return nil, errors.New("共享文件夹打不开")
+		return nil, pj.closed()
+	}
+	if renameFiles && (pj.scanning() || !pj.videos.Now().Complete()) {
+		return nil, errStillScan // 还没查到的版本不知道文件在哪，会漏改
 	}
 	members, err := vs.Members(group)
 	if err != nil {
 		return nil, err
 	}
+	// 先存名称，没存成的话文件也不动
+	if err := vs.SetName(group, name); err != nil {
+		return nil, err
+	}
 	var failed []string
 	if renameFiles {
-		for _, m := range members {
+		// 从新到旧：程序编的号只会比文件名里的大，新的先改，旧的要用的名字就空出来了
+		for _, m := range slices.Backward(members) {
 			v := pj.videos.Get(m.FP)
 			if v == nil {
 				continue // 这个版本的文件已经不在了
@@ -282,13 +294,12 @@ func (pj *Project) renameVideo(group, name string, renameFiles bool) ([]string, 
 			if err := os.Rename(v.Path(), target); err != nil {
 				failed = append(failed, fmt.Sprintf("%s：改名失败，文件可能正在被使用（比如同事正在播放），稍后再试", v.Name))
 				log.Printf("改名失败 %s -> %s：%v", v.Path(), target, err)
+				continue
 			}
+			pj.videos.Written(target) // 刚导出就改名的，不用再等它“写完”，免得从列表里消失一阵
 		}
 	}
-	if err := vs.SetName(group, name); err != nil {
-		return nil, err
-	}
-	pj.rescan()
+	pj.rescanNow()
 	return failed, nil
 }
 
@@ -297,14 +308,17 @@ func (pj *Project) renameVideo(group, name string, renameFiles bool) ([]string, 
 func (pj *Project) fixVersionName(fp string) (string, error) {
 	vs := pj.getVersions()
 	if vs == nil {
-		return "", errors.New("共享文件夹打不开")
+		return "", pj.closed()
 	}
 	ver, err := vs.VersionOf(fp)
 	if err != nil {
 		return "", err
 	}
 	v := pj.videos.Get(fp)
-	if v == nil {
+	if v == nil && pj.scanning() {
+		return "", errStillScan
+	}
+	if v == nil || ver == 0 {
 		return "", errors.New("这个版本的文件已经不在了")
 	}
 	ext := filepath.Ext(v.Path())
@@ -314,68 +328,43 @@ func (pj *Project) fixVersionName(fp string) (string, error) {
 		return name, nil
 	}
 	if _, err := os.Stat(target); err == nil {
-		return "", fmt.Errorf("同一个文件夹里已经有 %s", name)
+		return "", fmt.Errorf("同一个文件夹里已经有 %s，先给它改名再试", name)
 	}
 	if err := os.Rename(v.Path(), target); err != nil {
 		log.Printf("改名失败 %s -> %s：%v", v.Path(), target, err)
 		return "", errors.New("改名失败，文件可能正在被使用（比如同事正在播放），稍后再试")
 	}
-	pj.rescan()
+	pj.videos.Written(target)
+	pj.rescanNow()
 	return name, nil
 }
 
 func (a *App) start() {
+	a.live.Store(true)
 	go func() {
 		<-a.perms.asked // 一碰局域网系统就会询问，等用户在引导页上点了"允许"再开始
 		go a.discoveryLoop()
-		go a.manualLoop()
+		go a.knownLoop()
 		go a.subnetScanLoop()
 		go a.permLoop()
 	}()
 	go a.syncLoop()
+	go func() { // 关机、注销时系统叫程序退出，也要好好收尾
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		<-stop
+		a.quit()
+	}()
 	go a.updateLoop()
 	go a.downloadLoop()
 	go func() {
 		for i := 0; ; i++ {
+			for _, pj := range a.active() {
+				pj.tick(i) // 第一次就是打开共享文件夹
+			}
 			time.Sleep(5 * time.Second)
 			a.checkInbox() // 未读数变了就刷新托盘
 			a.remindUpdate()
-			for _, pj := range a.active() {
-				pj.tick(i, a.paused())
-			}
 		}
 	}()
-}
-
-// tick 是每个项目每 5 秒做一次的事，i 是第几次。
-func (pj *Project) tick(i int, paused bool) {
-	// 共享文件夹打不开时（比如还没允许访问桌面）每 15 秒重试，允许后不用重启就能恢复
-	if dir := pj.config().ShareDir; dir != "" && pj.getStore() == nil && i%3 == 0 {
-		if _, err := pj.openShare(dir, false, nil); err == nil {
-			log.Printf("共享文件夹已恢复：%s", dir)
-		}
-	}
-	if i%12 == 0 {
-		pj.members.save()
-	}
-	if paused {
-		return
-	}
-	pj.rescan()
-	pj.autoBackup()
-	// 清理被删批注的图片要把图片文件夹整个读一遍，一分钟一次就够了
-	if st := pj.getStore(); st != nil && i%12 == 0 {
-		st.GC()
-	}
-}
-
-// lanAddrs 是本机在局域网里的地址，告诉同事用。
-func (a *App) lanAddrs() []string {
-	var out []string
-	for _, ifi := range lanInterfaces() {
-		for _, ip := range lanIPv4(ifi) {
-			out = append(out, ip.String())
-		}
-	}
-	return out
 }

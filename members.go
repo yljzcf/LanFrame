@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"log"
-	"os"
+	"maps"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,32 +25,67 @@ type Peer struct {
 	Name     string              `json:"name"`
 	Code     string              `json:"code"`
 	Addr     string              `json:"addr"`
-	Online   bool                `json:"online"` // 程序开着，并且还在这个项目里
+	Online   bool                `json:"online"`             // 程序开着，并且还在这个项目里
+	Scanning bool                `json:"scanning,omitempty"` // 对方还在整理自己的文件，列表先不取
 	LastSeen int64               `json:"lastSeen"`
 	Version  string              `json:"version,omitempty"`
-	Files    bool                `json:"files"`            // 对方开放了共享文件夹里的文件给同事下载
-	NoAuto   bool                `json:"noAuto,omitempty"` // 对方不让自动备份他分享的文件
-	Videos   []*media.VideoEntry `json:"videos"`
+	Files    bool                `json:"files"`  // 对方开放了共享文件夹里的文件给同事下载
+	Videos   []*media.VideoEntry `json:"videos"` // nil 表示还没取到列表，网页显示"正在读取文件…"
 	compact  func() peerCatalog  // 仅本机折叠视图使用，随这份快照一起替换
 }
 
 // member 是这次运行见过的成员。
 type member struct {
 	active   bool // 最近一次握手时还在这个项目里
+	scanning bool // 对方还在整理自己的文件
 	lastSeen int64
 	files    bool
-	noAuto   bool
 	videos   []*media.VideoEntry
 	compact  func() peerCatalog
+	at       progress
+}
+
+// progress 是和一个成员同步到哪了，只记在内存里，程序重启后从头对一遍。
+// 一台电脑同时只有一轮同步在跑（见 syncNow），只有那一轮会用到它，不用加锁。
+type progress struct {
+	videos string // 文件列表取到了哪一版
+
+	mine string             // 本机批注库的 Boot，变了（换过共享文件夹）下面的就不算数了
+	boot string             // 对方批注库的 Boot
+	ver  int64              // 对方的批注记录取到了第几版
+	todo []store.RecordStub // 清单上有、还没拿到的，见 pullRecords
+	busy <-chan struct{}    // 这一轮里跳过了正在从别人那里拿的东西，他拿完时关上
+
+	lacks   map[string]bool // 本机缺、对方也没有的图片
+	lacksIn string          // 记 lacks 时对方的情况，变了就重新问
+
+	sentTo  string // 送给对方哪一次打开的批注库，见 pushTo
+	sentVer int64  // 本机的记录送到了第几版
+	asOf    time.Time
+}
+
+// reset 在每一轮开始时调用。本机的批注库重新打开过的话，从头对一遍。
+func (at *progress) reset(mine string) {
+	at.busy = nil
+	if at.mine != mine {
+		*at = progress{videos: at.videos, mine: mine}
+	}
+}
+
+// checkLacks：对方也没有的图片先不问。他的批注或者缺的张数变了，或者过了 10 分钟，就重新问一遍。
+func (at *progress) checkLacks(v projectView) {
+	in := fmt.Sprintf("%s %d %d", v.Boot, v.RecVer, v.Missing)
+	if at.lacks == nil || at.lacksIn != in || time.Since(at.asOf) > rejectRetry {
+		at.lacks, at.lacksIn, at.asOf = map[string]bool{}, in, time.Now()
+	}
 }
 
 // knownPeer 是见过的成员，存在 people.json 里，重启以后离线的人也还在成员列表里。
-// 用户移除的人记成 Removed，批注里出现过也不再列出；他再上线时自动回到列表里。
 type knownPeer struct {
 	Name     string `json:"name"`
 	LastSeen int64  `json:"lastSeen,omitempty"`
 	Version  string `json:"version,omitempty"`
-	Removed  bool   `json:"removed,omitempty"`
+	Addr     string `json:"addr,omitempty"` // 上次的地址。组播到不了时，重启后靠它找回来，见 knownLoop
 }
 
 type members struct {
@@ -57,43 +94,59 @@ type members struct {
 	mu       sync.Mutex
 	m        map[string]*member
 	known    map[string]knownPeer
+	ready    bool                 // people.json 读出来了（或者还没有），可以往回写
 	saved    []byte               // 上次写进 people.json 的内容，没变就不写
 	rejected map[string]time.Time // "电脑 ID/记录 ID" -> 拒绝的时间。按电脑分开记，一台电脑上的副本坏了，还能从别的电脑拿到好的
 }
 
 func loadMembers(path string) *members {
 	ms := &members{path: path, m: map[string]*member{}, known: map[string]knownPeer{}, rejected: map[string]time.Time{}}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return ms
+	if err := ms.readLocked(); err != nil {
+		log.Printf("成员目录 %s 暂时读不出来：%v", path, err)
 	}
-	if err := json.Unmarshal(data, &ms.known); err != nil {
-		log.Printf("成员目录 %s 坏了，从头记：%v", path, err)
-	}
-	if ms.known == nil {
-		ms.known = map[string]knownPeer{}
-	}
-	ms.saved = data
 	return ms
+}
+
+// readLocked 把 people.json 里的人加进来。读不出来（没有权限、正被占用）时返回错误，之后保存前再试，
+// 不能当成没有，更不能拿现在的盖掉它。
+func (ms *members) readLocked() error {
+	known := map[string]knownPeer{}
+	err := store.LoadJSON(ms.path, &known)
+	if errors.Is(err, store.ErrDamaged) {
+		known = nil // 解析到一半的不要
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for id, k := range known {
+		if ms.known[id].LastSeen <= k.LastSeen {
+			ms.known[id] = k
+		}
+	}
+	ms.saved, _ = json.Marshal(known)
+	ms.ready = true
+	return nil
 }
 
 // save 把成员目录写进 people.json，定时调用。
 func (ms *members) save() {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
-	data, _ := json.MarshalIndent(ms.known, "", "  ")
+	if !ms.ready && ms.readLocked() != nil {
+		return
+	}
+	data, _ := json.Marshal(ms.known)
 	if bytes.Equal(data, ms.saved) {
 		return
 	}
-	if err := store.WriteFileAtomic(ms.path, data); err != nil {
+	if err := store.SaveJSON(ms.path, ms.known); err != nil {
 		log.Printf("保存成员目录失败：%v", err)
 		return
 	}
 	ms.saved = data
 }
 
-// seen 记下一个成员在线。
-func (ms *members) seen(d Device, v projectView) {
+// seen 记下一个成员在线，返回和他同步到哪了。first 表示他刚刚还不在：这次运行第一次见到，或者退出后又加入了。
+func (ms *members) seen(d Device, v projectView) (at *progress, first bool) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	p := ms.m[d.ID]
@@ -101,23 +154,49 @@ func (ms *members) seen(d Device, v projectView) {
 		p = &member{}
 		ms.m[d.ID] = p
 	}
-	p.active, p.lastSeen, p.files, p.noAuto = true, time.Now().UnixMilli(), v.Files, v.NoAuto
-	ms.known[d.ID] = knownPeer{Name: d.Name, LastSeen: p.lastSeen, Version: d.Version}
+	first = !p.active
+	p.active, p.scanning, p.lastSeen, p.files = true, v.Scanning, time.Now().UnixMilli(), v.Files
+	ms.known[d.ID] = knownPeer{Name: d.Name, LastSeen: p.lastSeen, Version: d.Version, Addr: d.Addr}
+	return &p.at, first
 }
 
-// left 记下这台电脑不在这个项目里了（退出了项目），之后显示成离线。
+// left 记下这台电脑不在这个项目里了（退出了项目，或者版本不能互通了），之后显示成离线。
 func (ms *members) left(id string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if p := ms.m[id]; p != nil {
-		p.active = false
+		p.active, p.scanning = false, false
 	}
+}
+
+// addrs 是最近一个月见过的成员上次的地址。
+func (ms *members) addrs() []string {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	var out []string
+	for _, k := range ms.known {
+		if k.Addr != "" && time.Since(time.UnixMilli(k.LastSeen)) < 30*24*time.Hour {
+			out = append(out, k.Addr)
+		}
+	}
+	return out
 }
 
 // 列表按快照替换。仅在有网页收起该成员时建索引，后续轮询无需逐项读取原片。
 type peerCatalog struct {
 	own    map[string]*media.VideoEntry
 	copies []*media.VideoEntry
+}
+
+// noVideos：对方的共享文件夹打不开。以前取到过的列表留着，从没取到过的算空的，免得网页一直写着"正在读取"。
+func (ms *members) noVideos(id string) {
+	ms.mu.Lock()
+	p := ms.m[id]
+	never := p != nil && p.videos == nil
+	ms.mu.Unlock()
+	if never {
+		ms.setVideos(id, []*media.VideoEntry{})
+	}
 }
 
 func (ms *members) setVideos(id string, videos []*media.VideoEntry) {
@@ -142,6 +221,9 @@ func (ms *members) setVideos(id string, videos []*media.VideoEntry) {
 func (ms *members) reject(peer, rec string) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
+	if len(ms.rejected) > 1000 { // 到时间的清掉，不会越记越多
+		maps.DeleteFunc(ms.rejected, func(_ string, t time.Time) bool { return time.Since(t) >= rejectRetry })
+	}
 	ms.rejected[peer+"/"+rec] = time.Now()
 }
 
@@ -152,7 +234,7 @@ func (ms *members) rejectedRecently(peer, rec string) bool {
 	return ok && time.Since(t) < rejectRetry
 }
 
-// peers 是这次运行见过的成员，按在线、昵称排序。
+// peers 是这次运行见过的成员，按在线、用户名排序。
 func (pj *Project) peers() []Peer {
 	devices := map[string]Device{}
 	for _, d := range pj.app.peers.Snapshot() {
@@ -163,10 +245,10 @@ func (pj *Project) peers() []Peer {
 	defer ms.mu.Unlock()
 	out := make([]Peer, 0, len(ms.m))
 	for id, m := range ms.m {
-		d := devices[id]
+		d := devices[id] // 退出项目、离线很久的可能已经不记着了，见 roomLocked
 		out = append(out, Peer{
-			ID: id, Name: d.Name, Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online,
-			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, NoAuto: m.noAuto, Videos: m.videos, compact: m.compact,
+			ID: id, Name: cmp.Or(d.Name, ms.known[id].Name), Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online, Scanning: m.scanning,
+			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos, compact: m.compact,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -178,6 +260,17 @@ func (pj *Project) peers() []Peer {
 		}
 		return out[i].ID < out[j].ID
 	})
+	return out
+}
+
+// onlineNames 是在线的同事，不含自己。
+func (pj *Project) onlineNames() []string {
+	out := []string{}
+	for _, p := range pj.peers() {
+		if p.Online {
+			out = append(out, p.Name)
+		}
+	}
 	return out
 }
 
@@ -193,7 +286,7 @@ type Person struct {
 }
 
 // people 是成员列表：这次运行见过的同事（peers，videoView 给的，包括按备份记录补的离线同事）、
-// 以前见过的同事、批注记录里出现过的人。昵称取最新的：直接见到的和批注里的，哪个时间新用哪个。
+// 以前见过的同事、批注记录里出现过的人。用户名取最新的：直接见到的和批注里的，哪个时间新用哪个。
 func (pj *Project) people(peers []Peer) []Person {
 	me := pj.app.me().ID
 	byID := map[string]*Person{}
@@ -205,21 +298,13 @@ func (pj *Project) people(peers []Peer) []Person {
 		}
 		return p
 	}
-	removed := map[string]bool{}
 	pj.members.mu.Lock()
 	for id, k := range pj.members.known {
-		if k.Removed {
-			removed[id] = true
-			continue
-		}
 		p := get(id)
 		p.Name, p.LastSeen, p.Version = k.Name, k.LastSeen, k.Version
 	}
 	pj.members.mu.Unlock()
 	for _, x := range peers {
-		if removed[x.ID] && !x.Online {
-			continue
-		}
 		p := get(x.ID)
 		p.Name, p.Online = x.Name, x.Online
 		if x.LastSeen > 0 {
@@ -231,11 +316,8 @@ func (pj *Project) people(peers []Peer) []Person {
 	}
 	if st := pj.getStore(); st != nil {
 		for id, r := range st.People() {
-			if removed[id] {
-				continue
-			}
 			if p := byID[id]; p == nil || p.Name == "" || (!p.Online && r.Time > p.LastSeen) {
-				get(id).Name = r.Name
+				get(id).Name = store.CleanName(r.Name, store.MaxPersonName)
 			}
 		}
 	}
@@ -270,33 +352,4 @@ func (pj *Project) outsiders(peers []Peer) []Device {
 		}
 	}
 	return out
-}
-
-// removePerson 把一个离线的人从成员列表里移除（比如离职的同事、不再用的电脑）。
-// 写过的批注不受影响；他再上线时自动回到列表里。
-func (pj *Project) removePerson(id string) error {
-	if id == pj.app.me().ID {
-		return errors.New("不能移除自己")
-	}
-	name := ""
-	for _, p := range pj.peers() {
-		if p.ID == id {
-			if p.Online {
-				return errors.New("对方在线，不能移除")
-			}
-			name = p.Name
-		}
-	}
-	ms := pj.members
-	ms.mu.Lock()
-	k := ms.known[id]
-	if strings.TrimSpace(k.Name) == "" {
-		k.Name = name
-	}
-	k.Removed = true
-	ms.known[id] = k
-	delete(ms.m, id)
-	ms.mu.Unlock()
-	ms.save()
-	return nil
 }

@@ -66,11 +66,17 @@ func (c *Cache) Put(raw []byte, m *Manifest) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	tmp := filepath.Join(dir, "update.json.tmp")
-	if err := os.WriteFile(tmp, raw, 0o644); err != nil {
+	dst := filepath.Join(dir, "update.json")
+	f, err := os.Create(dst + ".tmp")
+	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, "update.json")); err != nil {
+	if _, err := f.Write(raw); err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return err
+	}
+	if err := commit(f, dst); err != nil {
 		return err
 	}
 	c.mu.Lock()
@@ -111,9 +117,27 @@ func (c *Cache) Complete() string {
 	return m.Version
 }
 
+// downloaded 判断安装包下载好了没有。经常要问，所以只比较大小，内容见 Check。
 func downloaded(path string, f File) bool {
 	st, err := os.Stat(path)
 	return err == nil && st.Mode().IsRegular() && st.Size() == f.Size
+}
+
+// Check 把下载好的安装包逐个核对一遍内容，坏了的删掉，这样会重新下载。返回删掉的文件名。
+func (c *Cache) Check() []string {
+	_, m := c.Manifest()
+	if m == nil {
+		return nil
+	}
+	var bad []string
+	for goos := range m.Files {
+		path, f, ok := c.Path(goos)
+		if ok && errors.Is(VerifyFile(path, f), ErrDamaged) {
+			os.Remove(path)
+			bad = append(bad, f.Name)
+		}
+	}
+	return bad
 }
 
 // Files 返回已经下载好的安装包：文件名 -> 路径。
@@ -139,6 +163,9 @@ func (c *Cache) Download(ctx context.Context, client *http.Client, url, goos str
 	}
 	if f.Name == "" {
 		return errors.New("更新清单里没有这个系统的安装包")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil { // 缓存文件夹可能被用户清掉了
+		return err
 	}
 	return Download(ctx, client, url, f, path)
 }

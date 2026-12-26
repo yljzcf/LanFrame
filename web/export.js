@@ -50,11 +50,12 @@ async function exportAnnotations() {
     toast('这个版本还没有批注');
     return;
   }
-  // 在等待任何截图前固定项目、帧率和署名。切换标签页不会影响本次导出。
+  // 在等待任何截图前固定项目、帧率和署名，切换标签页不影响这次导出。
+  // 导出的网页是给别人看的，自己的名字后面不带“（我）”
   const snapshot = {
     project: pid, media: { ...cur }, rate: fps(), me: S.me.name,
     byID: new Map(anns.items.map((a) => [a.id, {
-      author: nameOf(a.author, a.authorName), to: a.replyTo ? repliedTo(a) : null,
+      author: personName(a.author, a.authorName), to: a.replyTo ? repliedTo(a, personName) : null,
     }])),
   };
   const { media, project } = snapshot;
@@ -124,7 +125,7 @@ async function exportAnnotations() {
     setTimeout(() => URL.revokeObjectURL(url), 10000);
     toast(`已导出：${filename}`);
   } catch (err) {
-    alert(`导出失败：${err.message}`);
+    tell(`没有导出成功：${err.message}`);
   } finally {
     exporting = false;
   }

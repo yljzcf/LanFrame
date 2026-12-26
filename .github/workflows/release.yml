@@ -31,6 +31,11 @@ jobs:
           test "$(plutil -extract CFBundleShortVersionString raw packaging/Info.plist)" = "$version"
           test "$(plutil -extract CFBundleVersion raw packaging/Info.plist)" = "$version"
           grep -Fx "## $version 更新" packaging/release-notes.md
+          # 每次更新都要告诉用户新旧版本还能不能互通
+          grep '^\*\*兼容旧版\*\*' packaging/release-notes.md || {
+            echo "::error file=packaging/release-notes.md::更新说明里要有一行以“**兼容旧版**”开头，写明是否兼容旧版"
+            exit 1
+          }
           node --test tests/web.test.cjs
           go vet ./...
           go test ./...
@@ -78,7 +83,7 @@ jobs:
       - name: 发布
         env:
           GH_TOKEN: ${{ github.token }}
-        # 附件名要和下载页一致：server.go 的 downloadFiles 按 lan-video-review 开头、.exe/.zip 结尾找安装包；
+        # 附件名要和下载页一致：guide.go 的 downloadFiles 按 lan-video-review 开头、.exe/.zip 结尾找安装包；
         # 程序检查更新时找的是 update.json（internal/update/fetch.go）
         run: >
           gh release create "$GITHUB_REF_NAME"

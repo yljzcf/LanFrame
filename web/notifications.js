@@ -36,7 +36,7 @@ async function checkInbox() {
   badge.textContent = here.unread > 99 ? '99+' : here.unread;
   $('#btn-inbox').title = here.unread ? `${here.unread} 条新提醒：我分享的文件收到的批注、@ 我的、回复我的` : '我分享的文件收到的批注、@ 我的、回复我的';
   await Promise.all(activeProjects().map(loadInbox));
-  if (pendingInbox && !modalKind) {
+  if (pendingInbox && !covered()) {
     pendingInbox = false;
     // 从托盘来的：这个项目没有新提醒的话，换到有新提醒的那个
     const to = here.unread ? pid : activeProjects().find((p) => p.unread)?.id || pid;
@@ -88,9 +88,10 @@ function openInbox() {
   openModal('inbox', `<h2>提醒</h2>
     <div class="row"><span class="muted">我分享的文件收到的批注、@ 我的、回复我的</span><span class="spacer"></span><span id="ib-actions" class="row"></span></div>
     <div id="inbox-list" class="inbox-list"></div>
-    <div class="hint">只显示最近 100 条。“全部标为已读”会处理本项目的所有提醒。</div>
+    <div class="hint">只显示最近 100 条。点“已读”，这个项目的提醒全部标为已读，没列出来的也算。</div>
     <div class="modal-actions"><span class="error" id="ib-err"></span>${btn('x', '关闭', 'id="ib-close"')}</div>`);
   $('#ib-close').onclick = closeModal;
+  const errEl = $('#ib-err');
   $('#modal-box').onclick = async (e) => {
     const act = e.target.closest('[data-ib]')?.dataset.ib;
     const item = e.target.closest('.inbox-item');
@@ -106,7 +107,7 @@ function openInbox() {
         if (it) openInboxItem(it);
       }
     } catch (err) {
-      $('#ib-err').textContent = err.message;
+      showError(errEl, err);
     }
   };
   renderInboxList();
@@ -118,7 +119,7 @@ function renderInboxList() {
   const unread = S.projects.find((p) => p.id === pid)?.unread || 0;
   const canAsk = 'Notification' in window && Notification.permission === 'default';
   const actions = (canAsk ? btn('bell', '通知', 'data-ib="notify" title="开启桌面通知：网页开着、在后台时，新提醒弹出系统通知"') : '')
-    + btn('check-all', '全部标为已读', `data-ib="all" title="全部标为已读" ${unread ? '' : 'disabled'}`);
+    + btn('check-all', '已读', `data-ib="all" title="把这个项目的提醒全部标为已读" ${unread ? '' : 'disabled'}`);
   if ($('#ib-actions').innerHTML !== actions) $('#ib-actions').innerHTML = actions;
   const html = inboxItems().map((it) => `<div class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
       <div class="ib-head"><b>${esc(personName(it.author, it.authorName))}</b><span>${kindText(it)}</span><span class="muted" title="${fmtTime(it.time)}">${fmtAgo(it.time)}</span></div>

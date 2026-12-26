@@ -1,7 +1,7 @@
 // Package update 是自动更新：验证更新清单的签名、下载安装包、替换正在运行的程序。
 // 新版本可能来自 GitHub，也可能来自局域网里的同事，所以一律靠签名判断真假：
 // 发布时 CI 用私钥给更新清单签名，程序里只放公钥（见 key.go）。
-// 每个系统一份的部分（替换程序、启动新程序）按 _darwin、_windows、_other 分开。
+// 每个系统一份的部分（替换程序）按 _darwin、_windows、_other 分开。
 package update
 
 import (

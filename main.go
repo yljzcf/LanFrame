@@ -2,20 +2,18 @@ package main
 
 import (
 	"embed"
-	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
-	"io"
+	"io/fs"
 	"log"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"time"
 
 	"lanreview/internal/platform"
+	"lanreview/internal/store"
 )
 
 //go:embed web
@@ -42,58 +40,46 @@ func main() {
 	if defaultData {
 		base, err := os.UserConfigDir()
 		if err != nil {
-			log.Fatal(err)
+			fatal(startupText("", err), err)
 		}
 		*dataDir = filepath.Join(base, appName)
 	}
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
-		log.Fatal(err)
+		fatal(startupText(*dataDir, err), err)
 	}
-	setupLog(*dataDir)
+	logs := openLog(*dataDir)
 	if !*child && platform.DetachFromApp() {
 		return
 	}
 
+	// 先占住端口，再动配置文件夹里的东西：程序可能已经在运行，这只是又双击了一次
+	var cfg Config
+	store.PeekJSON(filepath.Join(*dataDir, "config.json"), &cfg) // 读不出来的话，下面 newApp 会说
 	url := fmt.Sprintf("http://localhost:%d/", *port)
-	cfg, err := loadConfig(*dataDir)
+	ln, err := claimPort(launch{addr: listenAddr(cfg, *port), port: *port, restart: *restart, quiet: *noBrowser || *autostart, open: func() { openBrowser(url) }})
 	if err != nil {
-		fatal("局域网审片无法启动。", err)
+		fatal(err.Error(), err)
 	}
-	var ln net.Listener
-	for try := 0; ; try++ {
-		if ln, err = net.Listen("tcp", listenAddr(cfg, *port)); err == nil {
-			break
-		}
-		// 自动更新后重启：旧版本还没退出，等它让出端口。等不到就算了，旧版本还在运行，不弹框
-		if *restart {
-			if try == 40 {
-				log.Printf("等了 20 秒旧版本还没让出端口，新版本不启动：%v", err)
-				return
-			}
-			time.Sleep(500 * time.Millisecond)
-			continue
-		}
-		// 程序已经在运行时，再次双击只打开界面
-		if alreadyRunning(*port) {
-			if *noBrowser || *autostart {
-				log.Printf("程序已经在运行")
-			} else {
-				log.Printf("程序已经在运行，直接打开界面：%s", url)
-				openBrowser(url)
-			}
-			return
-		}
-		// 端口可能只是被别的连接临时占着，等几秒再试
-		if try == 4 {
-			fatal(fmt.Sprintf("端口 %d 被其他程序占用，局域网审片无法启动。\n请关闭占用这个端口的程序后再试，或者重启电脑。", *port), err)
-		}
-		time.Sleep(time.Second)
+	if ln == nil {
+		return
 	}
+	logs.own()
 
 	app, err := newApp(*dataDir, *port)
 	if err != nil {
-		fatal("局域网审片无法启动。", err)
+		fatal(startupText(*dataDir, err), err)
 	}
+	// 页面先出来，共享文件夹在后台打开、检查，再多的文件也不用等
+	go app.serve(ln)
+	app.start()
+	log.Printf("已启动 %s：%s（开机启动：%v，自动更新后重启：%v）", version, url, *autostart, *restart)
+	switch {
+	case *autostart && app.config().SilentStart:
+		log.Printf("开机后静默运行，不打开浏览器")
+	case !*noBrowser:
+		openBrowser(url)
+	}
+	platform.KeepAwake()
 	// 开机启动项里记着程序路径，程序被挪过位置的话这里顺便更新。
 	// 只在双击打开（用默认配置目录）时更新：用 -data 另开的开发测试实例不能把启动项改成指向自己；
 	// 开机启动本身带着 -data，路径一定是对的，也不用更新
@@ -101,17 +87,6 @@ func main() {
 		if err := platform.SetAutostart(true, app.autostartArgs()); err != nil {
 			log.Printf("更新开机启动项失败：%v", err)
 		}
-	}
-	app.start()
-	platform.SetKeepAwake(!app.paused())
-	go app.serve(ln)
-
-	log.Printf("已启动 %s：%s（开机启动：%v，自动更新后重启：%v，服务暂停：%v）", version, url, *autostart, *restart, app.paused())
-	switch {
-	case *autostart && app.config().SilentStart:
-		log.Printf("开机后静默运行，不打开浏览器")
-	case !*noBrowser:
-		openBrowser(url)
 	}
 	if *noTray {
 		select {}
@@ -126,30 +101,19 @@ func fatal(msg string, err error) {
 	os.Exit(1)
 }
 
-// setupLog 把日志写到配置目录的 log.txt。程序没有命令行窗口时，出问题靠它排查。
-func setupLog(dir string) {
-	path := filepath.Join(dir, "log.txt")
-	if st, err := os.Stat(path); err == nil && st.Size() > 5<<20 {
-		os.Rename(path, filepath.Join(dir, "log.old.txt"))
+// startupText 说明启动不了的原因和怎么办，写在弹框里。
+func startupText(dataDir string, err error) string {
+	why := "读写设置时出错，请重启电脑再试。"
+	switch {
+	case diskFull(err):
+		why = "磁盘满了，腾出空间后再打开。"
+	case errors.Is(err, fs.ErrPermission):
+		why = "没有权限读写放设置的文件夹。请在系统里放开它的权限，或者重启电脑再试。"
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return
+	if dataDir == "" {
+		return "局域网审片无法启动：" + why
 	}
-	// 文件放在前面：没有命令行窗口时写 stderr 会失败，但不影响写文件
-	log.SetOutput(io.MultiWriter(f, os.Stderr))
-}
-
-// alreadyRunning 判断端口上是不是已经有一个审片程序在运行（而不是别的程序占着这个端口）。
-func alreadyRunning(port int) bool {
-	c := http.Client{Timeout: time.Second}
-	resp, err := c.Get(fmt.Sprintf("http://127.0.0.1:%d/peer/info", port))
-	if err != nil {
-		return false
-	}
-	defer resp.Body.Close()
-	var info peerInfo
-	return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&info) == nil && info.App == appName
+	return fmt.Sprintf("局域网审片无法启动：%s\n\n设置放在：%s\n具体原因记在里面的 log.txt 里。", why, dataDir)
 }
 
 func openBrowser(url string) {

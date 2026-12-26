@@ -18,10 +18,10 @@ LDFLAGS="-s -w -X main.version=$VERSION"
 rm -rf dist
 mkdir -p dist
 
-# 程序图标（见 tools/appicon）：Mac 版的 iconset，和 Windows 版的图标资源。
-# 图标资源放在根目录，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
+# 程序图标（见 tools/appicon）：Mac 版的 iconset，和 Windows 版的资源（图标，以及显示名称和版本号，
+# 防火墙的列表里靠它显示“局域网审片”）。资源放在根目录，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
 trap 'rm -f rsrc_windows_amd64.syso' EXIT
-go run ./tools/appicon -iconset dist/AppIcon.iconset -syso rsrc_windows_amd64.syso
+go run ./tools/appicon -version "$VERSION" -iconset dist/AppIcon.iconset -syso rsrc_windows_amd64.syso
 
 GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H=windowsgui" -o "dist/$PACKAGE-windows.exe" .
 

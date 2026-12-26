@@ -54,19 +54,20 @@ function showGuide() {
   const project = (p.get('n') || '').slice(0, 40);
   const sender = get('sender').textContent || '同事';
   const { appPort, port } = get('guide').dataset;
-  const fragment = invite ? { c: invite, n: project } : shared
+  // h 是邀请人的地址，也就是现在打开的这个：自动发现不灵时，对方的程序靠它连过来。u 是邀请人的名字
+  const fragment = invite ? { c: invite, n: project, h: location.host, u: get('sender').textContent } : shared
     ? { v: shared, o: p.get('o') || '', n: project, p: p.get('p') || '' } : null;
   const localURL = (number) => `http://localhost:${number}/${fragment ? '#' + new URLSearchParams(fragment) : ''}`;
   const open = get('open-app');
   open.href = localURL(Number(appPort) || port);
   if (invite) {
     get('headline').textContent = `${sender} 邀请你加入${project ? '「' + project + '」' : '审片项目'}`;
-    get('context').textContent = '打开应用后会自动填入验证码。核对项目和本机共享文件夹后再加入。';
+    get('context').textContent = '验证码会自动填好，在程序里确认一下就能加入。';
     open.textContent = '加入项目';
   } else if (shared) {
     const kind = p.get('k') === 'image' ? '一张图片' : p.get('k') === 'audio' ? '一段音频' : '一个视频';
     get('headline').textContent = `${sender} 分享了${kind}`;
-    get('context').textContent = `${project ? '来自项目「' + project + '」。' : ''}还没加入项目时，请向分享者索取邀请链接。`;
+    get('context').textContent = `${project ? '来自项目「' + project + '」。' : ''}还没加入项目的话，请他发一个邀请链接给你。`;
     open.textContent = '打开文件';
   }
   showSystem(os);
@@ -75,20 +76,21 @@ function showGuide() {
   get('prompt').onclick = (e) => e.target.select();
   if (!fragment || os === 'mobile') return;
 
-  // 原页面保留邀请，首次启动应用并允许本地网络后转回相同的项目或文件。
+  // 原页面保留邀请，第一次打开程序、允许系统权限后转回相同的项目或文件。
   if (Number(appPort)) {
     location.replace(open.href);
     return;
   }
   const next = get('next');
-  next.textContent = '启动应用后回到本页。10 分钟内检测到应用会自动跳转，也可以手动打开。';
+  // 能不能自动跳，要看邀请人的电脑连不连得到这台的程序：防火墙没放行、不在一个网段时就跳不了，所以话不能说满
+  next.textContent = `打开程序、允许系统权限以后，回到这个网页，一般会自动跳过去。没跳的话，点“${open.textContent}”。`;
   const deadline = Date.now() + 10 * 60 * 1000;
   let busy = false;
   const check = async () => {
     if (busy) return;
     if (Date.now() >= deadline) {
       stop();
-      next.textContent = `自动检测已结束。请先启动应用，再点“${open.textContent}”。`;
+      next.textContent = `等了 10 分钟，不再自动跳转了。打开程序以后，点“${open.textContent}”。`;
       return;
     }
     if (document.hidden) return;

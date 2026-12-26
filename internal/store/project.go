@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,8 +41,8 @@ func (e *OtherProjectError) Error() string {
 
 // CheckProjectName 检查项目名称。
 func CheckProjectName(name string) error {
-	if name == "" || name != strings.TrimSpace(name) || utf8.RuneCountInString(name) > 40 || strings.ContainsFunc(name, unicode.IsControl) {
-		return errors.New("项目名称不能为空，最多 40 个字")
+	if name == "" || name != strings.TrimSpace(name) || utf8.RuneCountInString(name) > MaxProjectName || strings.ContainsFunc(name, unicode.IsControl) {
+		return fmt.Errorf("项目名称不能为空，最多 %d 个字", MaxProjectName)
 	}
 	return nil
 }
@@ -62,7 +61,8 @@ func (p *ProjectInfo) check(project string) error {
 	switch {
 	case p.Project != project:
 		return errors.New("不是这个项目的信息")
-	case p.Clock < 1 || p.Clock > 1<<40 || (p.Lead != "" && !ValidDeviceID(p.Lead)):
+	case p.Clock < 1 || p.Clock > 1<<40 || (p.Lead != "" && !ValidDeviceID(p.Lead)),
+		len(p.LeadName) > 1000, len(p.ByName) > 1000: // 每一轮同步都带着它，不能让谁塞进一大段
 		return errors.New("项目信息不对")
 	case !verifyJSON(p.By, p.Sig, &c):
 		return errors.New("项目信息的签名无效")
@@ -95,22 +95,51 @@ func PickInfo(project string, infos []*ProjectInfo) *ProjectInfo {
 	return best
 }
 
-// ReadProjectInfo 读共享文件夹里的项目信息，还没有项目用过这个文件夹时返回 nil。
+// infoParser 解析 project.json。没有项目标记的认不出是哪个项目的，也算坏了。
+func infoParser(p *ProjectInfo) func([]byte) error {
+	return func(data []byte) error {
+		*p = ProjectInfo{}
+		err := json.Unmarshal(data, p)
+		if err == nil && p.Project == "" {
+			err = errors.New("没有项目标记")
+		}
+		return err
+	}
+}
+
+// ReadProjectInfo 看一个文件夹是哪个项目的，还没有项目用过时返回 nil。
+// 只看不动：选文件夹时会挨个问上级文件夹，可能是别的项目的，也可能正在用。坏了就看上一份，都坏了返回 ErrDamaged。
 func ReadProjectInfo(shareDir string) (*ProjectInfo, error) {
-	path := filepath.Join(syncDirOf(shareDir), projectFileName)
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
 	var p ProjectInfo
-	if json.Unmarshal(data, &p) != nil || p.Project == "" {
-		// 不能当成没人用过：里面的批注会被当成旧的收起来
-		return nil, fmt.Errorf("%s 坏了，认不出这个文件夹是哪个项目的", path)
+	path := filepath.Join(syncDirOf(shareDir), projectFileName)
+	_, _, err := pick(path, infoParser(&p))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, nil
+	case errors.Is(err, ErrDamaged):
+		return nil, err
+	case err != nil:
+		return nil, Unreadable("项目信息", path, err)
 	}
 	return &p, nil
+}
+
+// openInfo 打开项目时读项目信息，坏了就修好。notice 是修过以后要告诉用户的话。
+// 都坏了的当成没有，由调用的地方按现在的名称重新写一份；同事那里的更早，见到以后会换回他们的。
+func openInfo(dir string) (info *ProjectInfo, notice string, err error) {
+	var p ProjectInfo
+	restored, err := LoadKept(filepath.Join(dir, projectFileName), infoParser(&p))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, "", nil
+	case errors.Is(err, ErrDamaged):
+		return nil, "项目信息的记录坏了，已经按现在的名称重新建好。文件和批注都还在，不用处理。", nil
+	case err != nil:
+		return nil, "", err
+	case restored:
+		notice = "项目信息的记录坏了，已经换成上一次保存的。项目名称不对的话，请再改一次。"
+	}
+	return &p, notice, nil
 }
 
 // Info 是现在的项目信息，还没有时返回 nil。
@@ -130,46 +159,37 @@ func (s *Store) SetInfo(p *ProjectInfo) (bool, error) {
 	if !p.newerThan(s.info) {
 		return false, nil
 	}
-	c := *p
-	data, err := json.MarshalIndent(&c, "", "  ")
-	if err != nil {
-		return false, err
+	if s.frozen {
+		return false, ErrFrozen
 	}
-	if err := WriteFileAtomic(filepath.Join(s.dir, projectFileName), data); err != nil {
+	c := *p
+	if err := SaveJSON(filepath.Join(s.dir, projectFileName), &c); err != nil {
 		return false, err
 	}
 	s.info = &c
 	return true, nil
 }
 
-// shelveOldRecords 把没有项目标记的旧批注（有项目以前写的）收进"批注/旧批注"：签名里没有项目，
-// 没法归到任何项目，也不能留在原处，不然清理没人用的图片时会把它们的截图删掉。
-// 只在文件夹里没有 project.json 时调用；记录带着项目标记的，说明只是 project.json 被删了，不算旧批注。
-func shelveOldRecords(dir, project string) error {
-	entries, err := os.ReadDir(filepath.Join(dir, "records"))
-	if err != nil || len(entries) == 0 {
-		return nil
-	}
+// CheckRecords 在 project.json 没了或者坏了时，看里面的批注记录是不是这个项目的，免得把别的项目的文件夹当成自己的。
+// 混着别的项目的记录（有人手动拷进来过）时，看哪个项目的多。没有记录的不算别人的。
+func CheckRecords(shareDir, project string) error {
+	dir := filepath.Join(syncDirOf(shareDir), "records")
+	entries, _ := os.ReadDir(dir)
+	mine, others := 0, 0
 	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, "records", e.Name()))
-		var r Record
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		var r struct{ Project string }
 		if err != nil || json.Unmarshal(data, &r) != nil || r.Project == "" {
 			continue
 		}
-		if r.Project != project {
-			return &OtherProjectError{"（名称不详）"}
-		}
-		return nil
-	}
-	old := freeName(dir, "旧批注", true)
-	if err := os.MkdirAll(old, 0o755); err != nil {
-		return err
-	}
-	for _, sub := range []string{"images", "records"} { // records 最后挪，中途失败的话下次还会再来
-		if err := os.Rename(filepath.Join(dir, sub), filepath.Join(old, sub)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+		if r.Project == project {
+			mine++
+		} else {
+			others++
 		}
 	}
-	log.Printf("共享文件夹里有项目以前写的 %d 条旧批注记录，收进了 %s", len(entries), old)
+	if others > mine {
+		return &OtherProjectError{"（名称不详）"}
+	}
 	return nil
 }

@@ -10,13 +10,14 @@ import (
 	"lanreview/internal/platform"
 )
 
-// Windows 的 .exe 图标是编进程序里的"资源"。这里直接写出一个只含图标资源的 COFF 目标文件（.syso），
+// Windows 的 .exe 图标、版本信息是编进程序里的"资源"。这里直接写出一个只含资源的 COFF 目标文件（.syso），
 // 不用额外的工具。格式见 PE/COFF 规范的".rsrc 段"一节：三层目录（类型 → 编号 → 语言），
 // 最底层的条目指向数据；数据的地址要等链接时才知道，所以每个数据条目带一个重定位。
 
 const (
 	rtIcon      = 3
 	rtGroupIcon = 14
+	rtVersion   = 16
 	langEnUS    = 0x0409
 )
 
@@ -28,8 +29,13 @@ type resource struct {
 	data    []byte
 }
 
-func windowsIconSyso() []byte {
-	var res []resource
+// windowsSyso 是 Windows 版的全部资源：图标和版本信息。
+func windowsSyso(version string) ([]byte, error) {
+	info, err := versionInfo(version)
+	if err != nil {
+		return nil, err
+	}
+	res := []resource{{rtVersion, 1, info}}
 	var group bytes.Buffer // 图标组：列出每张图的尺寸和编号
 	writeLE(&group, uint16(0), uint16(1), uint16(len(windowsIconSizes)))
 	for i, s := range windowsIconSizes {
@@ -40,7 +46,7 @@ func windowsIconSyso() []byte {
 		res = append(res, resource{rtIcon, uint32(id), data})
 	}
 	res = append(res, resource{rtGroupIcon, 1, group.Bytes()})
-	return coffObject(resourceSection(res))
+	return coffObject(resourceSection(res)), nil
 }
 
 // iconImage 是图标资源里的一张图：256 的用 PNG，小尺寸用传统的位图格式，兼容性最好。

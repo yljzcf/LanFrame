@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"os"
 	"sync"
-	"time"
 
 	"lanreview/internal/store"
 )
@@ -14,11 +13,18 @@ import (
 // 提醒：和我有关的批注、回复、@，从批注记录算出来（internal/store/inbox.go）。
 // 每个项目各算各的，已读状态只记在本机配置目录的 projects/项目标记/inbox.json 里，不同步给别的电脑。
 
-const inboxLimit = 100 // 提醒列表最多给网页这么多条
+const (
+	inboxLimit = 100 // 提醒列表最多给网页这么多条
+	// 看过的记录里，不在列表里的最多留这么多。共享文件夹打不开、换了文件夹还没同步完时，
+	// 有些提醒只是暂时不在，马上忘掉的话，它们回来以后又全变成没看过的
+	readSpare = 5000
+)
 
+// inboxState 记的是看过哪些提醒，一条条记，不按时间算：批注上的时间是写的人那台电脑的，可能偏快偏慢，
+// 离线时写的也可能过很久才到，按时间算就会把没看过的当成看过。
 type inboxState struct {
-	ReadBefore int64           `json:"readBefore,omitempty"` // 点过"全部已读"：这个时间以前的都算已读
-	Read       map[string]bool `json:"read,omitempty"`       // 单独看过的提醒（记录 ID）
+	Read       map[string]bool `json:"read,omitempty"`       // 看过的提醒（记录 ID）
+	ReadBefore int64           `json:"readBefore,omitempty"` // 0.7.6 的"全部已读"记的是时间，读到时换成 Read，见 convertLocked
 }
 
 type inbox struct {
@@ -52,12 +58,41 @@ func (in *inbox) itemsLocked(st *store.Store, me string) []store.InboxItem {
 	if v := st.Version(); st != in.store || v != in.cached {
 		in.cache, in.store, in.cached = st.Inbox(me), st, v
 	}
+	in.convertLocked()
 	out := make([]store.InboxItem, len(in.cache))
 	for i, it := range in.cache {
-		it.Read = it.Time <= in.st.ReadBefore || in.st.Read[it.ID]
+		it.Read = in.st.Read[it.ID]
 		out[i] = it
 	}
 	return out
+}
+
+// convertLocked 把原来按时间记的"全部已读"换成一条条记。只换这一次，以后来的都按没看过算。
+func (in *inbox) convertLocked() {
+	if in.st.ReadBefore == 0 {
+		return
+	}
+	for _, it := range in.cache {
+		if it.Time <= in.st.ReadBefore {
+			in.st.Read[it.ID] = true
+		}
+	}
+	in.st.ReadBefore = 0
+	in.saveLocked()
+}
+
+// trimLocked 忘掉不在列表里的（批注删了），免得文件越记越大。
+func (in *inbox) trimLocked() {
+	if len(in.st.Read) <= len(in.cache)+readSpare {
+		return
+	}
+	live := map[string]bool{}
+	for _, it := range in.cache {
+		if in.st.Read[it.ID] {
+			live[it.ID] = true
+		}
+	}
+	in.st.Read = live
 }
 
 func (in *inbox) saveLocked() {
@@ -117,7 +152,7 @@ func (pj *Project) apiInbox(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"items": items})
 }
 
-// apiInboxRead 记已读：ids 是点过的提醒，fp 是打开过的视频（这个视频的提醒都算看过），all 是"全部已读"。
+// apiInboxRead 记已读：ids 是点过的提醒，fp 是打开过的视频（这个视频的提醒都算看过），all 是"全部已读"（这时列表里的每一条）。
 func (pj *Project) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs []string
@@ -136,29 +171,14 @@ func (pj *Project) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 		ids[id] = true
 	}
 	changed := false
-	if body.All {
-		// 提醒的时间是写批注那台电脑的时钟，可能比本机快，取两者里大的
-		in.st.ReadBefore = time.Now().UnixMilli()
-		if len(items) > 0 && items[0].Time > in.st.ReadBefore {
-			in.st.ReadBefore = items[0].Time
-		}
-		changed = true
-	}
 	for _, it := range items {
-		if !it.Read && !body.All && (ids[it.ID] || (body.FP != "" && it.Video.FP == body.FP)) {
+		if !it.Read && (body.All || ids[it.ID] || (body.FP != "" && it.Video.FP == body.FP)) {
 			in.st.Read[it.ID] = true
 			changed = true
 		}
 	}
 	if changed {
-		// 只留还在列表里、又没被"全部已读"盖住的，文件不会越记越大
-		live := map[string]bool{}
-		for _, it := range items {
-			if in.st.Read[it.ID] && it.Time > in.st.ReadBefore {
-				live[it.ID] = true
-			}
-		}
-		in.st.Read = live
+		in.trimLocked()
 		in.saveLocked()
 	}
 	in.mu.Unlock()

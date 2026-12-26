@@ -35,11 +35,13 @@ func TestNormalizeCode(t *testing.T) {
 	}
 }
 
+// stranger 是一个没有在场的人。测试里的批注写在他的视频上：那个文件并不存在，写成自己的话，列表里会多一项“文件已不在”。
+var stranger = strings.Repeat("A", 43)
+
 // writeNote 在一个项目里写一条批注，返回批注 ID。
 func writeNote(t *testing.T, pj *Project, text string) string {
 	t.Helper()
-	me := pj.app.me()
-	body := `{"video":{"fp":"0123456789abcdef0123456789abcdef","name":"x.mp4","owner":"` + me.ID + `","fps":25},"content":{"frame":1,"seconds":0.04,"text":"` + text + `"}}`
+	body := `{"video":{"fp":"0123456789abcdef0123456789abcdef","name":"x.mp4","owner":"` + stranger + `","fps":25},"content":{"frame":1,"seconds":0.04,"text":"` + text + `"}}`
 	w := localDo(pj.app, "POST", "/api/p/"+pj.id+"/annotations", body)
 	var created struct{ ID string }
 	if json.Unmarshal(w.Body.Bytes(), &created); w.Code != http.StatusOK || created.ID == "" {
@@ -158,17 +160,25 @@ func TestStrangerLearnsNothing(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	body := `{"id":"` + stranger.me().ID + `","nonce":"` + store.RandomHex(16) + `"}`
+	body := `{"id":"` + stranger.me().ID + `","nonce":"` + store.RandomHex(16) + `","proto":1}`
 	a.peerHello(w, httptest.NewRequest("POST", "/peer/hello", strings.NewReader(body)))
 	var resp helloResp
 	json.Unmarshal(w.Body.Bytes(), &resp)
 	if len(resp.Proofs) != proofBlock {
 		t.Errorf("证明的个数应该补成 %d，看不出有几个项目：%d", proofBlock, len(resp.Proofs))
 	}
+	// 基本信息谁都能看：只有项目的名称和对外的标记，选项目时要用；验证码、密钥、内部的项目标记都没有
 	info := peerGetWith(a, "", "/peer/info", nil).Body.String()
-	for _, c := range a.config().Projects {
-		if strings.Contains(info, c.ID) || strings.Contains(info, c.Name) {
-			t.Errorf("/peer/info 里不应该有项目的信息：%s", info)
+	for _, pj := range a.active() {
+		c := pj.config()
+		if !strings.Contains(info, `{"ref":"`+pj.linkRef()+`","name":"`+c.Name+`"}`) {
+			t.Errorf("/peer/info 里应该有项目「%s」：%s", c.Name, info)
+		}
+		n, _ := normalizeCode(c.Code)
+		for _, secret := range []string{c.ID, c.Key, c.Code, n} {
+			if strings.Contains(info, secret) {
+				t.Errorf("/peer/info 里不应该有 %s：%s", secret, info)
+			}
 		}
 	}
 }
@@ -225,7 +235,7 @@ func TestJoinAndEditInfo(t *testing.T) {
 	}
 
 	syncFrom(b, a)
-	if err := pj.editInfo("改过的名字", a.me().ID); err != nil {
+	if err := pj.editInfo("改过的名字"); err != nil {
 		t.Fatal(err)
 	}
 	serve(t, b, a)
@@ -234,13 +244,10 @@ func TestJoinAndEditInfo(t *testing.T) {
 	if a.pj().config().Name != "改过的名字" || info.Lead != a.me().ID || info.LeadName != "A" || info.ByName != "B" {
 		t.Fatalf("B 改的项目信息应该同步给 A：%+v", info)
 	}
-	if err := pj.editInfo("改过的名字", b.peers.Snapshot()[0].ID+"x"); err == nil {
-		t.Fatal("重命名不能更改负责人")
-	}
 }
 
-// 旧配置只在用户确认后重新加入，退出后文件保持原样。
-func TestLegacyOfflineAndLeave(t *testing.T) {
+// 退出后文件保持原样。
+func TestLeave(t *testing.T) {
 	a, b := newTestApp(t, "A"), newTestApp(t, "B")
 	id := writeNote(t, a.pj(), "留着")
 	serve(t, a, b)
@@ -249,20 +256,6 @@ func TestLegacyOfflineAndLeave(t *testing.T) {
 	dir := a.pj().config().ShareDir
 	if !peerNamed(b.pj(), "A").Online {
 		t.Fatal("A 应该在线")
-	}
-	if err := a.pj().editConfig(func(c *ProjectConfig) { c.LegacyOffline = true }); err != nil {
-		t.Fatal(err)
-	}
-	legacy, err := newApp(a.dataDir, 0)
-	if err != nil || len(legacy.active()) != 0 {
-		t.Fatalf("旧版未启用项目应保持离线 %v", err)
-	}
-	if _, _, err := legacy.addProject(context.Background(), newProject{Code: testCode, Dir: dir}); err == nil {
-		t.Fatal("不能未经确认就分享旧目录")
-	}
-	p, _, err := legacy.addProject(context.Background(), newProject{Code: testCode, Dir: dir, Join: true})
-	if err != nil || !p.getStore().Has(id) || p.config().LegacyOffline {
-		t.Fatalf("主动重新加入失败 %v", err)
 	}
 	if err := a.removeProject(pid); err != nil {
 		t.Fatal(err)
@@ -277,9 +270,8 @@ func TestLegacyOfflineAndLeave(t *testing.T) {
 	if err != nil || !pj.getStore().Has(id) || pj.config().Name != "测试项目" {
 		t.Fatalf("用同一个码、同一个文件夹应该能加回来：%v", err)
 	}
-	a3, err := newApp(a.dataDir, 0)
-	if err != nil || len(a3.active()) != 1 || !a3.pj().getStore().Has(id) {
-		t.Fatalf("重启后项目应该还在：%v", err)
+	if a3 := restart(t, a); len(a3.active()) != 1 || !a3.pj().getStore().Has(id) {
+		t.Fatal("重启后项目应该还在")
 	}
 }
 
@@ -325,10 +317,10 @@ func TestDownloadsFollowProject(t *testing.T) {
 	addMedia(t, a2, "二.mp4", "二")
 	serve(t, a, b)
 	syncFrom(b, a)
-	if err := b2.startDownloads(a.me().ID, []string{store.OutDirName + "/二.mp4"}); err != nil {
+	if _, err := b2.startDownloads(a.me().ID, []string{store.OutDirName + "/二.mp4"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.pj().startDownloads(a.me().ID, []string{store.OutDirName + "/二.mp4"}); err == nil {
+	if _, err := b.pj().startDownloads(a.me().ID, []string{store.OutDirName + "/二.mp4"}); err == nil {
 		t.Error("第一个项目里没有 二.mp4，不应该拿得到")
 	}
 	if v := waitDownloads(t, b); v[0].State != "done" {
@@ -342,25 +334,5 @@ func TestDownloadsFollowProject(t *testing.T) {
 	}
 	if v := b.downloadsView(); len(v) != 0 {
 		t.Errorf("移除项目后，它的下载应该从列表里拿掉：%+v", v)
-	}
-}
-
-// 分享链接在哪个项目里：原主人名下的优先，同一个人在两个项目里都放了时看项目名称。
-func TestFindVideoProject(t *testing.T) {
-	a := newTestApp(t, "A")
-	second := addTestProject(t, a, "第二个项目 2", "二")
-	addMedia(t, a.pj(), "x.mp4", "同一个文件")
-	addMedia(t, second, "y.mp4", "同一个文件")
-	fp := second.videos.List()[0].FP
-	find := func(name string) string {
-		var r struct{ Project string }
-		json.Unmarshal(localDo(a, "GET", "/api/find?v="+fp+"&o="+a.me().ID+"&n="+name, "").Body.Bytes(), &r)
-		return r.Project
-	}
-	if find("二") != second.id || find("测试项目") != a.pj().id {
-		t.Error("应该按项目名称分清楚")
-	}
-	if localDo(a, "GET", "/api/find?v=ffffffffffffffffffffffffffffffff&o=x&n=二", "").Body.String() != "{\"project\":\"\"}\n" {
-		t.Error("没有的文件应该返回空的")
 	}
 }

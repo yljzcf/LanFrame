@@ -33,7 +33,29 @@ func downloadPair(t *testing.T, handler func(a *App) http.Handler) (a, b *App, d
 	return a, b, dest
 }
 
-// waitDownloads 不停地安排下载，直到所有下载都结束，返回下载列表。
+// startBackup 从 peer 那里备份选中的文件和文件夹，返回要告诉用户的话。
+func startBackup(t *testing.T, a *App, peer string, paths ...string) string {
+	t.Helper()
+	note, err := a.pj().startDownloads(peer, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return note
+}
+
+// clearAll 清掉所有已经结束的备份记录。
+func clearAll(t *testing.T, a *App) {
+	t.Helper()
+	ids := []string{}
+	for _, v := range a.downloadsView() {
+		ids = append(ids, v.ID)
+	}
+	if err := a.clearDownloads(ids); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitDownloads 不停地安排传输，直到所有备份都结束、收尾也做完，返回备份列表。
 func waitDownloads(t *testing.T, a *App) []dlView {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -42,17 +64,18 @@ func waitDownloads(t *testing.T, a *App) []dlView {
 		a.dl.mu.Lock()
 		all := true
 		for _, j := range a.dl.jobs {
-			if !j.finished() || hasActive(j) {
+			if !j.finished() || j.active > 0 {
 				all = false
 			}
 		}
 		a.dl.mu.Unlock()
 		if all {
+			a.dl.bg.Wait()
 			return a.downloadsView()
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("10 秒内没下载完：%+v", a.downloadsView())
+	t.Fatalf("10 秒内没备份完：%+v", a.downloadsView())
 	return nil
 }
 
@@ -77,9 +100,7 @@ func TestDownloadFolder(t *testing.T) {
 	writeShareFile(t, a, "素材/.DS_Store", "x")
 	writeShareFile(t, a, "单个.txt", "one")
 
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材", "单个.txt")
 	views := waitDownloads(t, b)
 	if len(views) != 2 || views[0].State != "done" || views[1].State != "done" || views[1].Files != 3 {
 		t.Fatalf("两项都应该下载完，文件夹里 3 个文件：%+v", views)
@@ -112,9 +133,7 @@ func TestDownloadFolder(t *testing.T) {
 	os.WriteFile(one, []byte("改过的"), 0o644)
 	later := time.Now().Add(time.Hour)
 	os.Chtimes(one, later, later)
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材", "单个.txt"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材", "单个.txt")
 	if v := b.downloadsView(); v[1].State != "done" || v[1].Name != "素材" {
 		t.Errorf("素材已经备份过了，应该直接算下完：%+v", v[1])
 	}
@@ -164,9 +183,7 @@ func TestDownloadResume(t *testing.T) {
 		})
 	})
 	a := b.peers.Snapshot()[0]
-	if err := b.pj().startDownloads(a.ID, []string{"大文件.mp4"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.ID, "大文件.mp4")
 	views := waitDownloads(t, b)
 	if views[0].State != "done" {
 		t.Fatalf("应该下载完：%+v", views[0])
@@ -185,9 +202,7 @@ func TestDownloadResume(t *testing.T) {
 func TestDownloadSourceChanged(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	src := writeShareFile(t, a, "a.txt", "旧的内容，很长很长很长")
-	if err := b.pj().startDownloads(a.me().ID, []string{"a.txt"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "a.txt")
 	regressionCheck(t, os.MkdirAll(dest, 0755))
 	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte("旧的"), 0o644))
 	os.WriteFile(src, []byte("新内容"), 0o644)
@@ -210,9 +225,7 @@ func TestDownloadAfterRestart(t *testing.T) {
 	var ranges []string
 	a, b, dest := downloadPair(t, nil)
 	writeShareFile(t, a, "素材/x.mov", content)
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材")
 	os.MkdirAll(filepath.Join(dest, "素材"), 0o755)
 	regressionCheck(t, os.WriteFile(b.dl.jobs[0].Files[0].partPath(), []byte(content[:4000]), 0o644))
 
@@ -226,12 +239,10 @@ func TestDownloadAfterRestart(t *testing.T) {
 		h.ServeHTTP(w, r)
 	}))
 	defer srv.Close()
-	b2, err := newApp(b.dataDir, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b2 := restart(t, b)
 	introduce(a, b2, srv.URL)
 	syncFrom(b2, a)
+	b2.pj().resume()
 	if v := b2.downloadsView(); len(v) != 1 || v[0].Got != 4000 {
 		t.Fatalf("重启后应该记得这项下载和已经下好的 4000 字节：%+v", v)
 	}
@@ -246,14 +257,12 @@ func TestDownloadAfterRestart(t *testing.T) {
 	}
 }
 
-// 对方删了其中一个文件：这个文件记为失败，其余照常下完；取消时删掉没下完的部分。
+// 对方删了其中一个文件：这个文件记为失败，其余照常传完。取消时留着没传完的部分，清除记录时才删。
 func TestDownloadGoneAndCancel(t *testing.T) {
 	a, b, _ := downloadPair(t, nil)
 	writeShareFile(t, a, "素材/a.txt", "a")
 	gone := writeShareFile(t, a, "素材/b.txt", "b")
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材")
 	os.Remove(gone)
 	v := waitDownloads(t, b)[0]
 	if v.State != "partial" || v.Done != 1 || len(v.Failed) != 1 || !strings.Contains(v.Failed[0], "对方已经没有这个文件了") {
@@ -261,22 +270,24 @@ func TestDownloadGoneAndCancel(t *testing.T) {
 	}
 
 	writeShareFile(t, a, "c.txt", "c")
-	if err := b.pj().startDownloads(a.me().ID, []string{"c.txt"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "c.txt")
 	part := b.dl.jobs[1].Files[0].partPath()
 	regressionCheck(t, os.WriteFile(part, []byte("半"), 0o644))
 	id := b.downloadsView()[0].ID
 	if err := b.cancelDownload(id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(part); err == nil {
-		t.Error("取消后应该删掉没下完的部分")
+	if !fileExists(part) {
+		t.Error("取消后没传完的部分应该先留着，点重试才能接着传")
 	}
 	if v := b.downloadsView()[0]; v.State != "canceled" {
 		t.Fatalf("应该是已取消：%+v", v)
 	}
-	b.clearDownloads()
+	b.dl.jobs[1].Files[0].started = true // 上面的断点是测试自己放的
+	clearAll(t, b)
+	if fileExists(part) {
+		t.Error("清除记录时应该把没传完的部分一起删掉")
+	}
 	if v := b.downloadsView(); len(v) != 0 {
 		t.Fatalf("清除后列表应该是空的：%+v", v)
 	}
@@ -297,23 +308,19 @@ func TestDownloadDelete(t *testing.T) {
 	writeShareFile(t, a, "素材/a.txt", "a")
 	writeShareFile(t, a, "素材/子/b.txt", "b")
 	writeShareFile(t, a, "单个.txt", "one")
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := b.deleteDownload(b.downloadsView()[0].ID); err == nil || !strings.Contains(err.Error(), "先取消") {
+	startBackup(t, b, a.me().ID, "素材")
+	if _, err := b.deleteDownload(b.downloadsView()[0].ID); err == nil || !strings.Contains(err.Error(), "还没结束") {
 		t.Fatalf("还在下载的不能删：%v", err)
 	}
 	waitDownloads(t, b)
-	if err := b.pj().startDownloads(a.me().ID, []string{"单个.txt"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "单个.txt")
 	views := waitDownloads(t, b) // 最新的在前：单个.txt、素材
 
 	folder := filepath.Join(dest, "素材")
 	mine := filepath.Join(folder, "自己的.txt")
 	os.WriteFile(mine, []byte("x"), 0o644)
-	if err := b.deleteDownload(views[1].ID); err != nil {
-		t.Fatal(err)
+	if res, err := b.deleteDownload(views[1].ID); err != nil || res.Moved != 2 || res.Missing != 0 {
+		t.Fatal(res, err)
 	}
 	if len(trashed) != 2 || fileExists(filepath.Join(folder, "a.txt")) || fileExists(filepath.Join(folder, "子")) {
 		t.Errorf("应该只移走下载的两个文件，空下来的“子”删掉：%v", trashed)
@@ -326,8 +333,8 @@ func TestDownloadDelete(t *testing.T) {
 	}
 
 	trashed = nil
-	if err := b.deleteDownload(views[0].ID); err != nil {
-		t.Fatal(err)
+	if res, err := b.deleteDownload(views[0].ID); err != nil || res.Moved != 1 {
+		t.Fatal(res, err)
 	}
 	if len(trashed) != 1 || trashed[0] != filepath.Join(dest, "单个.txt") || len(b.downloadsView()) != 0 {
 		t.Errorf("单个文件应该移走、记录拿掉：%v %+v", trashed, b.downloadsView())
@@ -335,11 +342,9 @@ func TestDownloadDelete(t *testing.T) {
 
 	os.Remove(mine)
 	os.WriteFile(filepath.Join(folder, ".DS_Store"), []byte("x"), 0o644)
-	if err := b.pj().startDownloads(a.me().ID, []string{"素材"}); err != nil {
-		t.Fatal(err)
-	}
+	startBackup(t, b, a.me().ID, "素材")
 	trashed = nil
-	if err := b.deleteDownload(waitDownloads(t, b)[0].ID); err != nil {
+	if _, err := b.deleteDownload(waitDownloads(t, b)[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	if len(trashed) != 1 || trashed[0] != folder || fileExists(folder) {
@@ -354,7 +359,7 @@ func TestDownloadNotMember(t *testing.T) {
 	if err := a.removeProject(a.pj().id); err != nil {
 		t.Fatal(err)
 	}
-	err := b.pj().startDownloads(a.me().ID, []string{"a.txt"})
+	_, err := b.pj().startDownloads(a.me().ID, []string{"a.txt"})
 	if err == nil || !strings.Contains(err.Error(), errNotMember.Error()) {
 		t.Fatalf("应该提示对方不在这个项目里：%v", err)
 	}

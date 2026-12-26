@@ -45,7 +45,6 @@ var codeRounds = 2_000_000
 
 var (
 	errNotMember = errors.New("对方不在这个项目里")
-	errNoHello   = errors.New("对方的程序版本太旧，没有项目功能")
 )
 
 // normalizeCode 统一验证码的写法：不分大小写、全角半角，不管空格和看不见的字符（从聊天软件里复制时会带上）。
@@ -88,6 +87,7 @@ func projectID(key []byte) string { return mac(key, "id")[:16] }
 type helloReq struct {
 	ID    string `json:"id"`
 	Nonce string `json:"nonce"`
+	Proto int    `json:"proto"` // 见 protocol，和对方不一样就不握手
 }
 
 type helloResp struct {
@@ -104,7 +104,7 @@ func helloToken(key []byte, q helloReq, id, nonce string) string {
 	return mac(key, "token", q.ID, q.Nonce, id, nonce)
 }
 
-// sessions 是发给同事的通行证：通行证 -> 项目。只在内存里，程序重启后同事会重新握手。
+// sessions 是发给同事的通行证：通行证 -> 哪个项目、发给谁的。只在内存里，程序重启后同事会重新握手。
 type sessions struct {
 	mu sync.Mutex
 	m  map[string]*session
@@ -112,12 +112,13 @@ type sessions struct {
 
 type session struct {
 	project string
+	peer    string // 握手时报的设备 ID
 	used    time.Time
 }
 
 func newSessions() *sessions { return &sessions{m: map[string]*session{}} }
 
-func (s *sessions) add(token, project string) {
+func (s *sessions) add(token, project, peer string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.m) >= maxSessions {
@@ -130,22 +131,23 @@ func (s *sessions) add(token, project string) {
 			clear(s.m) // 有人在狂发握手请求。同事的通行证也没了，会自动重新握手
 		}
 	}
-	s.m[token] = &session{project, time.Now()}
+	s.m[token] = &session{project, peer, time.Now()}
 }
 
-func (s *sessions) project(token string) string {
+// find 是这张通行证对应的项目和拿着它的电脑，没有或者失效了是空的。
+func (s *sessions) find(token string) (project, peer string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	x := s.m[token]
 	if x == nil {
-		return ""
+		return "", ""
 	}
 	if time.Since(x.used) > sessionIdle {
 		delete(s.m, token)
-		return ""
+		return "", ""
 	}
 	x.used = time.Now()
-	return x.project
+	return x.project, x.peer
 }
 
 // peerHello 回应握手：给自己的每个项目各算一个证明，同时记下对应的通行证。
@@ -155,10 +157,14 @@ func (a *App) peerHello(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
+	if q.Proto != protocol { // 0.7.6 及以前没有这个字段，也算不一样
+		httpErr(w, errors.New("两边的程序版本不能互通，请都更新到最新版"), http.StatusUpgradeRequired)
+		return
+	}
 	resp := helloResp{ID: a.me().ID, Nonce: store.RandomHex(16), Proofs: []string{}}
 	for _, pj := range a.active() {
 		resp.Proofs = append(resp.Proofs, helloProof(pj.key, q, resp.ID, resp.Nonce))
-		a.sessions.add(helloToken(pj.key, q, resp.ID, resp.Nonce), pj.id)
+		a.sessions.add(helloToken(pj.key, q, resp.ID, resp.Nonce), pj.id, q.ID)
 	}
 	for len(resp.Proofs) == 0 || len(resp.Proofs)%proofBlock != 0 {
 		resp.Proofs = append(resp.Proofs, store.RandomHex(sha256.Size))
@@ -169,7 +175,7 @@ func (a *App) peerHello(w http.ResponseWriter, r *http.Request) {
 
 // hello 和一台电脑握手，返回双方都有的项目的通行证（项目标记 -> 通行证）。
 func (a *App) hello(ctx context.Context, id, addr string, keys [][]byte) (map[string]string, error) {
-	q := helloReq{ID: a.me().ID, Nonce: store.RandomHex(16)}
+	q := helloReq{ID: a.me().ID, Nonce: store.RandomHex(16), Proto: protocol}
 	body, _ := json.Marshal(q)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+addr+"/peer/hello", bytes.NewReader(body))
 	if err != nil {
@@ -180,11 +186,8 @@ func (a *App) hello(ctx context.Context, id, addr string, keys [][]byte) (map[st
 		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusMethodNotAllowed {
-		return nil, errNoHello
-	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s 握手返回 %d", addr, resp.StatusCode)
+		return nil, &replyError{addr + " 握手", resp.StatusCode}
 	}
 	var h helloResp
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&h); err != nil {
@@ -216,7 +219,7 @@ func (a *App) connect(ctx context.Context, id, addr, rev string) (*link, error) 
 		keys = append(keys, pj.key)
 	}
 	var err error
-	if l.tokens, err = a.hello(ctx, id, addr, keys); err != nil && !errors.Is(err, errNoHello) {
+	if l.tokens, err = a.hello(ctx, id, addr, keys); err != nil {
 		return nil, err
 	}
 	a.peers.setLink(id, l)
@@ -225,11 +228,12 @@ func (a *App) connect(ctx context.Context, id, addr, rev string) (*link, error) 
 
 // peerDo 带着这个项目的通行证向同事的 /peer/ 接口要东西。
 func (pj *Project) peerDo(ctx context.Context, c *http.Client, id, addr, path string, header http.Header) (*http.Response, error) {
-	return pj.peerSend(ctx, c, id, addr, http.MethodGet, path, header, nil)
+	return pj.peerSend(ctx, c, id, addr, http.MethodGet, path, header, nil, nil)
 }
 
 // peerSend 带着这个项目的通行证向同事的 /peer/ 接口发一个请求。通行证失效了（对方重启过）时重新握手，再试一次。
-func (pj *Project) peerSend(ctx context.Context, c *http.Client, id, addr, method, path string, header http.Header, body []byte) (*http.Response, error) {
+// alive 不是 nil 时，每送出去一点 body 就调用一次，见 patient。
+func (pj *Project) peerSend(ctx context.Context, c *http.Client, id, addr, method, path string, header http.Header, body []byte, alive func()) (*http.Response, error) {
 	a := pj.app
 	for fresh := false; ; fresh = true {
 		token := a.peers.token(id, pj.id)
@@ -246,13 +250,20 @@ func (pj *Project) peerSend(ctx context.Context, c *http.Client, id, addr, metho
 		if err != nil {
 			return nil, err
 		}
+		if alive != nil {
+			req.Body = watched{req.Body, alive}
+		}
 		for k, v := range header {
 			req.Header[k] = v
 		}
 		req.Header.Set(tokenHeader, token)
 		resp, err := c.Do(req)
-		if err != nil || resp.StatusCode != http.StatusUnauthorized {
-			return resp, err
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusUnauthorized {
+			a.peers.answered(id) // 通着就算在线，传大文件、同步很久的时候也不会闪成离线
+			return resp, nil
 		}
 		resp.Body.Close()
 		if fresh {
@@ -261,38 +272,60 @@ func (pj *Project) peerSend(ctx context.Context, c *http.Client, id, addr, metho
 	}
 }
 
-func (pj *Project) peerBytes(ctx context.Context, id, addr, path string) ([]byte, error) {
+// 向同事要东西时最多读多少，免得对方出错时发个没完。
+const (
+	smallReply = 64 << 10 // 基本信息、项目信息
+	bigReply   = 32 << 20 // 清单、图片
+)
+
+func (pj *Project) peerBytes(ctx context.Context, id, addr, path string, limit int64) ([]byte, error) {
 	resp, err := pj.peerDo(ctx, pj.app.client, id, addr, path, nil)
 	if err != nil {
 		return nil, err
 	}
-	return readBody(resp, path)
+	return readBody(resp, path, limit)
 }
 
-func (pj *Project) peerJSON(ctx context.Context, id, addr, path string, v any) error {
-	data, err := pj.peerBytes(ctx, id, addr, path)
+func (pj *Project) peerJSON(ctx context.Context, id, addr, path string, limit int64, v any) error {
+	data, err := pj.peerBytes(ctx, id, addr, path, limit)
 	if err != nil {
 		return err
 	}
 	return json.Unmarshal(data, v)
 }
 
-func readBody(resp *http.Response, what string) ([]byte, error) {
+// replyError 是对方回应了，但不是 200。跳转（3xx）也算在内，同事之间用不到，见 peerClient。
+type replyError struct {
+	what string
+	code int
+}
+
+func (e *replyError) Error() string { return fmt.Sprintf("%s 返回 %d", e.what, e.code) }
+
+// isReply 判断对方是不是回应了这个状态码。
+func isReply(err error, code int) bool {
+	var e *replyError
+	return errors.As(err, &e) && e.code == code
+}
+
+func readBody(resp *http.Response, what string, limit int64) ([]byte, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s 返回 %d", what, resp.StatusCode)
+		return nil, &replyError{what, resp.StatusCode}
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 32<<20))
+	return io.ReadAll(io.LimitReader(resp.Body, limit))
 }
 
 // forPeer 是给同事的项目接口：按通行证找到是哪个项目，没有通行证、失效了、项目已退出的一律 401。
 func (a *App) forPeer(h func(*Project, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		pj := a.project(a.sessions.project(r.Header.Get(tokenHeader)))
+		id, peer := a.sessions.find(r.Header.Get(tokenHeader))
+		pj := a.project(id)
 		if pj == nil {
 			http.Error(w, errNotMember.Error(), http.StatusUnauthorized)
 			return
 		}
+		a.visited(peer, r.RemoteAddr)
 		h(pj, w, r)
 	}
 }

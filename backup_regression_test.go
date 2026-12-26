@@ -16,7 +16,7 @@ func TestRegressionRetryAfterFolderChange(t *testing.T) {
 	a, b, old := downloadPair(t, nil)
 	path := "分享/说明.txt"
 	writeShareFile(t, a, path, "正文")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+	startBackup(t, b, a.me().ID, path)
 	id := b.downloadsView()[0].ID
 	regressionCheck(t, b.cancelDownload(id))
 	next := t.TempDir()
@@ -47,7 +47,10 @@ func TestRegressionConcurrentFolderChange(t *testing.T) {
 	})
 	writeShareFile(t, a, "分享/字幕.txt", "正文")
 	result := make(chan error, 1)
-	go func() { result <- b.pj().startDownloads(a.me().ID, []string{"分享/字幕.txt"}) }()
+	go func() {
+		_, err := b.pj().startDownloads(a.me().ID, []string{"分享/字幕.txt"})
+		result <- err
+	}()
 	select {
 	case <-started:
 	case <-time.After(3 * time.Second):
@@ -69,7 +72,7 @@ func TestRegressionConcurrentFolderChange(t *testing.T) {
 func TestRegressionOverlappingSelection(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	writeShareFile(t, a, "分享/素材/旁白.txt", "正文")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{"分享/素材", "分享/素材/旁白.txt"}))
+	startBackup(t, b, a.me().ID, "分享/素材", "分享/素材/旁白.txt")
 	jobs := waitDownloads(t, b)
 	entries, err := os.ReadDir(filepath.Join(dest, "素材"))
 	regressionCheck(t, err)
@@ -82,10 +85,10 @@ func TestRegressionCancelHistory(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	const path = "分享/台词.txt"
 	writeShareFile(t, a, path, "第一版")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+	startBackup(t, b, a.me().ID, path)
 	old := b.downloadsView()[0]
 	regressionCheck(t, b.cancelDownload(old.ID))
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+	startBackup(t, b, a.me().ID, path)
 	fresh := b.downloadsView()[0]
 	if fresh.Location != old.Location {
 		t.Fatal("应复用目标文件名")
@@ -100,7 +103,8 @@ func TestRegressionCancelHistory(t *testing.T) {
 	prev := trashPath
 	t.Cleanup(func() { trashPath = prev })
 	trashPath = func(string) error { t.Fatal("不应触发系统废纸篓操作"); return nil }
-	regressionCheck(t, b.deleteDownload(old.ID))
+	_, err := b.deleteDownload(old.ID)
+	regressionCheck(t, err)
 	if !fileExists(partial) || len(b.downloadsView()) != 1 {
 		t.Error("旧记录显示只删除记录，清理时移除了同路径新任务的临时文件")
 	}
@@ -131,7 +135,7 @@ func TestRegressionReDownloadNewName(t *testing.T) {
 		if i == 1 {
 			regressionCheck(t, os.WriteFile(file, []byte("BBBB"), 0644))
 		}
-		regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
+		startBackup(t, b, a.me().ID, path)
 		if job := waitDownloads(t, b)[0]; job.State != "done" {
 			t.Fatalf("任务出错 %s", job.State)
 		}
@@ -200,6 +204,9 @@ func TestFoldedStateKeepsCurrentAndBackup(t *testing.T) {
 		return result.Project
 	}
 	args := "&brief=1&fold=" + peer + "," + b.me().ID
+	if x := get(args); x.Peers[0].Videos == nil {
+		t.Error("收起的成员也要给空列表：null 表示还没取到，网页会一直写“正在读取”")
+	}
 	if x := get(args); len(x.Mine) != 0 || len(x.Peers[0].Videos) != 0 || x.Folded[peer] != 2 || x.Folded[b.me().ID] != 1 {
 		t.Fatalf("折叠不应返回完整列表 %+v", x)
 	}
@@ -227,43 +234,20 @@ func TestBackupSelectionAndVersions(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	name := "分享/项目.txt"
 	src := writeShareFile(t, a, name, "旧版")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{name}))
+	startBackup(t, b, a.me().ID, name)
 	old := waitDownloads(t, b)[0]
 	regressionCheck(t, os.WriteFile(src, []byte("新版"), 0644))
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{name}))
+	startBackup(t, b, a.me().ID, name)
 	latest := waitDownloads(t, b)[0]
-	b.clearDownloads(old.ID)
+	regressionCheck(t, b.clearDownloads([]string{old.ID}))
 	if list := b.downloadsView(); len(list) != 1 || list[0].ID != latest.ID {
 		t.Fatal("不应清掉未确认的记录")
 	}
-	b.clearDownloads()
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{name}))
+	clearAll(t, b)
+	startBackup(t, b, a.me().ID, name)
 	v := waitDownloads(t, b)[0]
 	if v.Saved != 0 || v.Name != "项目 (1).txt" || readFile(t, filepath.Join(dest, v.Name)) != "新版" {
 		t.Fatalf("改名后的副本应可安全复用 %+v", v)
-	}
-}
-
-func TestBackupOldQueueCompatibility(t *testing.T) {
-	a, b, dest := downloadPair(t, nil)
-	const path = "分享/旧版.txt"
-	writeShareFile(t, a, path, "12345678")
-	regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{path}))
-	// 模拟 0.7.5 的 downloads.json 和断点文件。升级不会丢失已传数据。
-	f := b.dl.jobs[0].Files[0]
-	f.PartID = ""
-	b.dl.saveLocked()
-	regressionCheck(t, os.MkdirAll(dest, 0755))
-	regressionCheck(t, os.WriteFile(f.Local+partExt, []byte("123"), 0644))
-	restored := loadDownloads(b.dataDir, b.config().Projects)
-	if len(restored.jobs) != 1 || restored.jobs[0].Files[0].got.Load() != 3 || restored.jobs[0].Err != "" {
-		t.Fatal("旧任务没有识别原断点")
-	}
-	config := b.pj().config()
-	config.ShareDir = t.TempDir()
-	restored = loadDownloads(b.dataDir, []ProjectConfig{config})
-	if restored.jobs[0].Err == "" {
-		t.Fatal("更换目录后不应恢复写入旧位置")
 	}
 }
 
@@ -271,7 +255,7 @@ func TestClearOnlyConfirmedJobs(t *testing.T) {
 	a, b, _ := downloadPair(t, nil)
 	for _, name := range []string{"甲.txt", "乙.txt"} {
 		writeShareFile(t, a, name, name)
-		regressionCheck(t, b.pj().startDownloads(a.me().ID, []string{name}))
+		startBackup(t, b, a.me().ID, name)
 	}
 	first := b.dl.jobs[0].ID
 	if len(waitDownloads(t, b)) != 2 {

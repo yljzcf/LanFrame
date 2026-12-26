@@ -1197,11 +1197,11 @@ test('文件中间坏了一段：先重新加载一次、接着放，又放不�
 test('正在看的文件被同名的新导出换掉时提示，能切过去，写了一半的批注跟着走', async () => {
   const { run, el } = player(new Map(), { frame: 60 });
   run(`Object.assign(cur,{dir:'素材',live:true}); loadAnns=async()=>{}; reloadVideo=()=>{}; openEditor('create'); $('#ed-text').value='这一版的意见';
-    const put=(...list)=>{S.peers[0].videos=list.map(v=>({name:'片段.mp4',dir:'素材',group:'g',version:1,kind:'video',...v}))}`);
+    const showFiles=(...list)=>{S.peers[0].videos=list.map(v=>({name:'片段.mp4',dir:'素材',group:'g',version:1,kind:'video',...v}))}`);
   const bar = () => el('#version-bar').innerHTML;
-  run(`put({fp:'fp'},{fp:'x',dir:'别处'}); followCurrent()`);
+  run(`showFiles({fp:'fp'},{fp:'x',dir:'别处'}); followCurrent()`);
   assert.equal(bar(), '');
-  run(`S.peers[0].scanning=true; put({fp:'新的'}); followCurrent()`); // 对方还在整理文件，先不下结论
+  run(`S.peers[0].scanning=true; showFiles({fp:'新的'}); followCurrent()`); // 对方还在整理文件，先不下结论
   assert.equal(bar(), '');
   run(`S.peers[0].scanning=false; followCurrent()`);
   assert.match(bar(), /这个文件刚换了新的一版，你看的还是旧版。/);
@@ -1213,7 +1213,7 @@ test('正在看的文件被同名的新导出换掉时提示，能切过去，�
   run(`mediaMsg=''; openEditor('create')`);
   assert.equal(run(`[$('#ed-text').value, editor.frame].join()`), '这一版的意见,60');
   // 特意打开已经不在的旧版本，不提示
-  run(`closeEditor(); put({fp:'旧的',missing:true},{fp:'新的',version:2}); selectVideo('b','旧的'); followCurrent()`);
+  run(`closeEditor(); showFiles({fp:'旧的',missing:true},{fp:'新的',version:2}); selectVideo('b','旧的'); followCurrent()`);
   assert.equal(bar(), '');
 });
 

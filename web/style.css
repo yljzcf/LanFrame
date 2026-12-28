@@ -127,6 +127,11 @@ button.member-toggle { width: 100%; min-width: 0; background: transparent; borde
   padding: 9px 12px; font-weight: 550; justify-content: flex-start; text-align: left; }
 button.member-toggle:hover { color: var(--text); background: var(--panel-2); }
 .member-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+/* 自己这一行：名字旁边是“上传”，数字照样靠右 */
+.mine-head { display: flex; align-items: center; padding-right: 12px; font-size: 12px; color: var(--muted); cursor: pointer; }
+.mine-head:hover { background: var(--panel-2); }
+.mine-head .member-toggle { width: auto; padding-right: 8px; }
+.mine-head .mini { flex: none; }
 .group-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-total { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 400; }
 .fold-arrow { width: 7px; height: 7px; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); margin-right: 3px; flex: none; }
@@ -189,10 +194,17 @@ body.offline .dot.on { background: #555; }
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #1d2a3a; color: #9ccaff; border-bottom: 1px solid var(--line);
 }
-#auto-bar {
+#auto-bar, #gone-bar {
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #3a3220; color: var(--warn); border-bottom: 1px solid var(--line);
 }
+/* 原主人删掉的文件：一行一个，勾选以后一起回答 */
+.gone-list { max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; }
+.gone-row { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; }
+.gone-row + .gone-row { border-top: 1px solid var(--line); }
+.gone-row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gone-row .kind-ico { width: 13px; height: 13px; margin-right: 5px; vertical-align: -2px; color: var(--muted); }
+.gone-row .muted { flex: none; font-size: 12px; }
 #dl-done-bar {
   display: flex; align-items: center; gap: 12px; padding: 8px 14px;
   background: #1f3326; color: #a6e3b5; border-bottom: 1px solid var(--line);
@@ -234,6 +246,7 @@ body.offline .dot.on { background: #555; }
 #su-update { flex-wrap: nowrap; }
 .empty-group { padding: 4px 26px 8px; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .empty-group button { display: flex; margin-top: 6px; }
+.empty-group .row { gap: 6px; }
 /* 正在检查、正在读取：和文件一样靠前写，旁边有个转着的小圈 */
 .empty-group.busy::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 7px; vertical-align: -1px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; }
 .empty-group.skipped { color: #c9a94a; }

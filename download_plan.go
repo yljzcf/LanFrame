@@ -31,20 +31,20 @@ func (pj *Project) backupRoot() (string, error) {
 	return filepath.Join(pj.config().ShareDir, store.BackupDirName), nil
 }
 
-// makeBackupDir 建好“备份”里的一个文件夹（或者“备份”本身）。从共享文件夹往下一级一级建，不用 MkdirAll：
+// makeBackupDir 建好“备份”里的一个文件夹（或者“备份”本身）；恢复自己的文件时是“分享”里的。从共享文件夹往下一级一级建，不用 MkdirAll：
 // 共享文件夹被移走、改名以后，MkdirAll 会在原位置连它一起建出来，下次打开就是个空项目，看着像批注和文件全没了。
 func (pj *Project) makeBackupDir(dir string) error {
 	root, err := pj.backupRoot()
 	if err != nil {
 		return err
 	}
-	if !inside(root, dir) {
+	share := filepath.Dir(root)
+	if !inside(root, dir) && !inside(filepath.Join(share, store.OutDirName), dir) {
 		return errors.New(movedBackupMessage)
 	}
 	if st, err := os.Stat(dir); err == nil && st.IsDir() {
 		return nil
 	}
-	share := filepath.Dir(root)
 	rel, err := filepath.Rel(share, dir)
 	if err != nil {
 		return err
@@ -151,9 +151,12 @@ func uniqueName(dir, name string, isDir bool, taken map[string]bool) string {
 
 const movedBackupMessage = "共享文件夹已更换，这项不能接着备份了。请重新备份一次，原来位置的文件还在"
 
-// inRoot 判断一项任务要写、写下的东西是不是都在这个共享文件夹的“备份”里。复用的文件可能在别处，任务不动它们，不算。
+// inRoot 判断一项任务要写、写下的东西是不是都在这个共享文件夹的“备份”里（恢复自己的文件是“分享”里）。复用的文件可能在别处，任务不动它们，不算。
 func (j *dlJob) inRoot(dir string) bool {
 	root := filepath.Join(dir, store.BackupDirName)
+	if j.Restore {
+		root = filepath.Join(dir, store.OutDirName)
+	}
 	if dir == "" || j.Dir && !inside(root, j.Local) {
 		return false
 	}

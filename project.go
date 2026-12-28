@@ -33,8 +33,8 @@ type ProjectConfig struct {
 	Code     string `json:"code"` // 验证码原文，给成员自己看，好告诉新来的人
 	Key      string `json:"key"`  // 由验证码算出来的密钥，算一次要零点几秒，存下来
 	ShareDir string `json:"shareDir"`
-	// 自动备份，见 autobackup.go
-	AutoBackup   bool `json:"autoBackup,omitempty"`
+	// 自动备份，见 autobackup.go。默认打开，所以只记用户关掉了的
+	NoAutoBackup bool `json:"noAutoBackup,omitempty"`
 	AutoBackupMB int  `json:"autoBackupMB,omitempty"` // 不超过这么大的才自动备份，没设时是 autoLimitMB
 }
 
@@ -53,6 +53,8 @@ type Project struct {
 	members *members
 	inbox   *inbox     // 提醒的已读状态，见 notify.go
 	auto    *autoState // 自动备份，见 autobackup.go
+	dropped *fpSet     // 自己删掉、确认不用恢复的文件，见 gone.go
+	kept    *fpSet     // 原主人不要了、自己的备份要留着的文件，见 gone.go
 
 	notice     notice      // 要告诉用户的话
 	preparing  int         // 还在列清单或检查副本的备份任务，由 app.projMu 保护
@@ -108,6 +110,7 @@ func (a *App) load(c ProjectConfig) (*Project, error) {
 	return &Project{
 		app: a, id: c.ID, key: key,
 		videos: media.NewVideoLib(filepath.Join(dir, "media.json")), members: loadMembers(filepath.Join(dir, "people.json")), inbox: loadInbox(filepath.Join(dir, "inbox.json")), auto: loadAuto(a.autoPath(c.ID)),
+		dropped: loadFPSet(filepath.Join(dir, "dropped.json"), "不用恢复的文件的记录"), kept: loadFPSet(filepath.Join(dir, "kept.json"), "留着的备份的记录"),
 	}, nil
 }
 
@@ -355,6 +358,8 @@ type projectView struct {
 	VidVer   string `json:"vidVer,omitempty"`   // 文件列表内容的摘要
 	Scanning bool   `json:"scanning,omitempty"` // 还在整理自己的文件，列表不全，先别取
 	Missing  int    `json:"missing,omitempty"`  // 批注里用到、自己还没有的图片数
+	// 自己删掉、并且确认不用恢复的文件的指纹，存着备份的人看到了会问要不要清理，见 gone.go
+	Dropped []string `json:"dropped,omitempty"`
 }
 
 // recordList 是批注记录的清单（/peer/records）。
@@ -609,6 +614,7 @@ func (pj *Project) peerProject(w http.ResponseWriter, r *http.Request) {
 	if st := pj.getStore(); st != nil {
 		v.Info, v.Boot, v.RecVer, v.Missing = st.Info(), st.Boot(), st.Version(), len(st.MissingImages())
 		_, v.VidVer = pj.catalogNow(catalogAge)
+		v.Dropped = pj.droppedList()
 	}
 	writeJSON(w, v)
 }

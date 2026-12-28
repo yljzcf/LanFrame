@@ -668,6 +668,17 @@ test('网页里不再用浏览器自带的提示框', () => {
   }
 });
 
+test('几个脚本共用一个全局环境，最外层的名字不能重复', () => {
+  const seen = new Map();
+  for (const [, file] of web('index.html').matchAll(/<script src="\/static\/([^"]+)">/g)) {
+    for (const [, name] of web(file).matchAll(/^(?:async )?(?:function|const|let|class) +([\w$]+)/gm)) {
+      assert.ok(!seen.has(name), `${name} 在 ${seen.get(name)} 和 ${file} 里都有`);
+      seen.set(name, file);
+    }
+  }
+  assert.ok(seen.size > 300, `只查到 ${seen.size} 个`);
+});
+
 test('脚本一加载就要用到的元素，网页里都有', () => {
   const html = web('index.html');
   let n = 0;
@@ -1591,4 +1602,117 @@ test('按钮都是图标加两个字，网页里没有已经去掉的功能和�
     for (const t of labels) assert.equal([...t].length, 2, `${f}：${t}`);
     assert.doesNotMatch(text.replace(/\/\/.*$/gm, ''), /昵称|分享目录|共享目录|备份目录|启动服务|恢复服务|暂停服务|拿一份|S\.paused/, f);
   }
+});
+
+test('“上传”的位置：没有文件时和“打开”放在一起，有文件时在“我的分享”旁边；打不开时不出现', () => {
+  const { run, el } = load();
+  const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
+  const count = (html) => html.split('data-side="upload"').length - 1;
+  let html = list();
+  assert.equal(count(html), 1);
+  assert.match(html, /<div class="row"><button[^>]*data-side="upload"[^>]*>[^]*?<\/button><button[^>]*data-side="open"/);
+  run(`S.mine=[{name:'我的.mp4',fp:'m',group:'m',version:1,kind:'video'}]`);
+  html = list();
+  assert.equal(count(html), 1);
+  assert.match(html, /<div class="mine-head"[^]*?我的分享<\/span>[^]*?<\/button><button[^>]*data-side="upload"[^]*?class="group-total">1</);
+  assert.doesNotMatch(html, /data-side="open"/);
+  run(`collapsedFor(pid).add('me'); S.project.folded={me:1}; S.mine=[]`);
+  assert.equal(count(list()), 1, '收起来也能上传');
+  run(`collapsedFor(pid).clear(); delete S.project.folded; S.shareError='打不开'`);
+  assert.equal(count(list()), 0);
+});
+
+// 假的 XMLHttpRequest：记下每次发送，由用例决定什么时候有结果
+const fakeXHR = `const sent=[]; XMLHttpRequest=class{ constructor(){this.upload={};this.headers={}} open(m,u){this.url=u} setRequestHeader(k,v){this.headers[k]=v}
+  send(f){this.file=f;sent.push(this)} abort(){this.aborted=true;this.onabort()} reply(status,body){this.status=status;this.responseText=typeof body==='string'?body:JSON.stringify(body);this.onload()} };
+  const F=(name,size=100)=>({name,size,lastModified:7}); const toasts=[]; toast=(t)=>{toasts.push(t)}; refresh=async()=>{};`;
+
+test('上传一个接一个，进度写在“我的分享”下面；换到别的项目接着传；另存、重复、没成功的一起说清楚', async () => {
+  const { run, el } = load();
+  run(fakeXHR);
+  run(`const task=startUpload('甲',[F('一.mp4'),F('二 #1.mp4'),F('三.mp4'),F('四.mkv')])`);
+  assert.equal(run('sent.length'), 1);
+  assert.equal(run('sent[0].headers["X-LanFrame"]'), '1');
+  assert.match(el('#video-list').innerHTML, /正在上传 一\.mp4 0%（1 \/ 4）[^]*data-side="stop-upload"/);
+  run('sent[0].upload.onprogress({loaded:55})');
+  assert.equal(el('#up-text').textContent, '正在上传 一.mp4 55%（1 / 4）');
+  run(`pid='乙'; sent[0].reply(200,{name:'一.mp4',had:false})`);
+  await run('0');
+  assert.equal(run('sent[1].url'), '/api/p/甲/upload?name=%E4%BA%8C%20%231.mp4&mtime=7');
+  assert.equal(run('uploadText()'), '', '别的项目里不显示');
+  run(`pid='甲'; sent[1].reply(200,{name:'二 #1 (1).mp4',had:false})`);
+  await run('0');
+  run(`sent[2].reply(200,{name:'旧的三.mp4',had:true})`);
+  await run('0');
+  run(`sent[3].reply(400,'这种格式这里放不了')`);
+  await run('task');
+  assert.equal(run('uploads.size'), 0);
+  assert.match(el('#dialog-box').innerHTML, />已上传 2 个文件到“分享”。\n\n二 #1\.mp4：存成了 二 #1 \(1\)\.mp4\n三\.mp4：已经有了，就是 旧的三\.mp4，没有再存一份\n四\.mkv：这种格式这里放不了</);
+});
+
+test('上传可以取消，传的时候再选的接在后面，关网页之前要问', async () => {
+  const { run } = load();
+  run(fakeXHR);
+  run(`let asked=0; const leave=()=>{asked=0; window.fire('beforeunload',{preventDefault(){asked++}}); return asked};`);
+  assert.equal(run('leave()'), 0);
+  run(`const task=startUpload('甲',[F('一.mp4')]); startUpload('甲',[F('二.mp4'),F('三.mp4')])`);
+  assert.equal(run('leave()'), 1);
+  run(`sent[0].reply(200,{name:'一.mp4',had:false})`);
+  await run('0');
+  assert.equal(run('sent.length'), 2);
+  run(`stopUpload('甲')`);
+  await run('task');
+  assert.equal(run('sent.length'), 2, '取消以后后面的不再传');
+  assert.equal(run('sent[1].aborted'), true);
+  assert.equal(run('dialog'), null);
+  assert.equal(run('toasts.join()'), '已取消，前面传好的 1 个留着');
+  assert.equal(run('leave()'), 0);
+});
+
+const goneFile = (name, more) => ({ name, fp: name, group: name, version: 1, kind: 'video', size: 2048, ...more });
+
+test('误删的先问原主人，备份的人那边等他确认了才问；“稍后”收起来，有新的再提示', () => {
+  const { run, el } = load();
+  const show = (project) => { run(`Object.assign(S.project, ${JSON.stringify({ lost: [], unwanted: [], ...project })}); renderGone()`); return el('#gone-bar').hidden ? '' : el('#gone-text').textContent; };
+  assert.equal(show({}), '');
+  assert.equal(show({ lost: [goneFile('片子.mp4', { holders: ['小乙', '小丙'] })] }), '你分享的「片子_v01」已经不在了，小乙、小丙那里还有备份。是误删的话，可以恢复。');
+  const click = (act) => run(`$('#gone-actions').listeners.click({target:{closest:()=>({dataset:{gone:'${act}'}})}})`);
+  click('later');
+  assert.equal(el('#gone-bar').hidden, true);
+  assert.match(show({ lost: [goneFile('片子.mp4', { holders: ['小乙'] }), goneFile('另一个.mp4', { holders: ['小乙'] })] }), /「另一个_v01」已经不在了/);
+  assert.equal(show({ unwanted: [goneFile('甲.mp4', { origin: 'b', originName: '小乙' }), goneFile('乙.mp4', { origin: 'b', originName: '小乙' })] }),
+    '小乙删除了「甲_v01」等 2 个文件，确认不要了。你这里还有备份，要清理吗？');
+  run(`S.project=null; renderGone()`);
+  assert.equal(el('#gone-bar').hidden, true, '没有项目时收起来');
+});
+
+test('误删和清理的窗口：只处理勾选的，发给打开窗口时的项目，名字都转义', async () => {
+  const { run, el } = load();
+  run(`const posts=[]; api=async(p,o)=>{const {fps}=JSON.parse(o.body);posts.push([p,fps.join()]);return{n:fps.length}}; refresh=async()=>{}; const toasts=[]; toast=(t)=>toasts.push(t);
+    let boxes=[]; document.querySelectorAll=(s)=>s==='.gone-row input'?boxes:[];
+    const press=(act)=>$('#modal-box').onclick({target:{closest:()=>({dataset:{gone:act}})}});
+    const files=${JSON.stringify([goneFile('<b>.mp4', { holders: ['<i>'], origin: 'b', originName: '<u>' }), goneFile('二.mp4', { holders: ['小乙'], origin: 'b', originName: '小乙' })])};
+    S.people=[]; S.peers=[]; openGone({kind:'lost',list:files}); boxes=[{checked:true,dataset:{fp:'x'}},{checked:false,dataset:{fp:'y'}}]`);
+  let html = el('#modal-box').innerHTML;
+  assert.match(html, /是误删的吗？[^]*&lt;b&gt;[^]*备份在 &lt;i&gt;[^]*data-gone="drop"[^]*data-gone="restore"/);
+  assert.doesNotMatch(html, /<b>|<i>\.|data-gone="clean"/);
+  run(`pid='乙'`);
+  await run(`press('restore')`);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(posts)')), [['/api/p/甲/gone/restore', 'x']]);
+  assert.match(run('toasts.join()'), /开始恢复 1 个文件/);
+  run(`openGone({kind:'unwanted',list:files}); boxes=[]`);
+  html = el('#modal-box').innerHTML;
+  assert.match(html, /要清理这些备份吗？[^]*&lt;u&gt; 的[^]*data-gone="keep"[^]*data-gone="clean"/);
+  await run(`press('clean')`);
+  assert.equal(run('posts.length'), 1, '一个都没勾选时不发');
+  assert.equal(el('#gone-err').textContent, '请先勾选文件');
+});
+
+test('传输里恢复自己的文件说“恢复”，没有“删除”', () => {
+  const { run } = load();
+  const job = { id: '1', state: 'done', name: '片子.mp4', files: 1, saved: 1, done: 1, size: 10, got: 10, peer: 'me', project: '甲', restore: true };
+  const row = (d) => run(`dlHTML(dlRow(${JSON.stringify(d)}))`);
+  assert.match(row(job), /从同事的备份恢复[^]*已恢复/);
+  assert.doesNotMatch(row(job), /data-dl-act="delete"/);
+  assert.match(row({ ...job, restore: false }), /已备份[^]*data-dl-act="delete"/);
 });

@@ -25,10 +25,15 @@ import (
 //   - 没记上的（自己搬进来的、记录丢了）不算自己的分享，也不发给同事（unclaimed）；
 //     在哪位同事的列表里见到同样的指纹，就补记成他的（claimBackups）。
 
+// inBackupDir 判断共享文件夹里的相对目录（VideoInfo.Dir）是不是“备份”或者在它里面。
+func inBackupDir(dir string) bool {
+	return dir == store.BackupDirName || strings.HasPrefix(dir, store.BackupDirName+"/")
+}
+
 // unclaimed 判断一个文件是不是放在“备份”里、却不知道是谁的。
 // 自己的版本记录里有它的除外：那是自己的文件，从同事的备份里又拿了回来。
 func (pj *Project) unclaimed(v *media.VideoInfo) bool {
-	if v.Dir != store.BackupDirName && !strings.HasPrefix(v.Dir, store.BackupDirName+"/") || pj.getBackups().Has(v.FP) {
+	if !inBackupDir(v.Dir) || pj.getBackups().Has(v.FP) {
 		return false
 	}
 	vs := pj.getVersions()
@@ -438,6 +443,11 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	if owner == pj.app.me().ID {
 		return errors.New("这是你自己的文件")
 	}
+	return pj.fetchCopy(owner, fp, auto)
+}
+
+// fetchCopy 按指纹拿一个文件。owner 是自己时是恢复误删的（见 gone.go），存回“分享”，不然存进“备份”。
+func (pj *Project) fetchCopy(owner, fp string, auto bool) error {
 	if err := pj.waitScan(); err != nil {
 		return err
 	}
@@ -455,11 +465,16 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	// 名称和位置：原主人列表里的优先，没有的话用备份者列表里记的（照原主人的）
 	rec := pj.entryFor(owner, fp)
 	if rec == nil {
+		if owner == pj.app.me().ID {
+			return errors.New("存着备份的同事现在不在线，等他上线再恢复")
+		}
 		return errors.New("原主人和存着备份的同事都不在线，暂时没法备份这个文件")
 	}
 	entry := &rec.Entry
-	local, _, err := pj.placeFor(root, Peer{ID: owner, Name: rec.OriginName}, nil, ownPath(entry))
-	if err != nil {
+	var local string
+	if owner == pj.app.me().ID {
+		local = restorePath(filepath.Dir(root), ownPath(entry))
+	} else if local, _, err = pj.placeFor(root, Peer{ID: owner, Name: rec.OriginName}, nil, ownPath(entry)); err != nil {
 		return err
 	}
 	f := &dlFile{
@@ -503,9 +518,9 @@ func (pj *Project) entryFor(owner, fp string) *media.Backup {
 	return nil
 }
 
-// enqueueVideo 把按指纹备份的一个文件排进队列。同一个文件已经在列表里的，不另建一项。
+// enqueueVideo 把按指纹备份、恢复的一个文件排进队列。同一个文件已经在列表里的，不另建一项。
 func (pj *Project) enqueueVideo(root, owner, name string, f *dlFile, auto bool) error {
-	d := pj.app.dl
+	d, restore := pj.app.dl, owner == pj.app.me().ID
 	d.mu.Lock()
 	if err := pj.canQueueLocked(root); err != nil {
 		d.mu.Unlock()
@@ -518,7 +533,7 @@ func (pj *Project) enqueueVideo(root, owner, name string, f *dlFile, auto bool) 
 		}
 		switch {
 		case j.finished() && j.active == 0:
-			if len(j.Files) == 1 && !j.Files[0].Done && j.inRoot(pj.config().ShareDir) {
+			if j.Restore == restore && len(j.Files) == 1 && !j.Files[0].Done && j.inRoot(pj.config().ShareDir) {
 				old = j // 取消过、没成功的，没传完的部分还在
 			}
 		case j.Auto && !auto && !j.Canceled: // 自动备份排着队的，用户等不及自己点了：提到前面
@@ -549,7 +564,7 @@ func (pj *Project) enqueueVideo(root, owner, name string, f *dlFile, auto bool) 
 		}
 		j = &dlJob{
 			ID: store.RandomHex(8), Project: pj.id, Peer: owner, PeerName: name, Name: filepath.Base(f.Local), Local: f.Local,
-			FP: f.FP, Auto: auto, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
+			FP: f.FP, Auto: auto, Restore: restore, Created: time.Now().UnixMilli(), Files: []*dlFile{f},
 		}
 		d.jobs = append(d.jobs, j)
 	}

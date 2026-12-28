@@ -136,6 +136,7 @@ function catalogList(project, owner) {
 
 const stillLooking = (ms) => Date.now() - enteredAt < ms;
 const sideBtn = {
+  upload: () => btn('upload', '上传', 'class="mini" data-side="upload" title="选视频、图片或音频，复制一份到“分享”文件夹，同事就能看到"'),
   open: () => btn('folder', '打开', 'class="mini" data-side="open" title="打开“分享”文件夹，要给同事看的放进去"'),
   invite: () => btn('users', '邀请', 'class="mini" data-side="invite" title="复制邀请链接（含验证码），只发给要加入的人"'),
 };
@@ -144,7 +145,7 @@ function mineNote() {
   const { opening, scan } = S.project;
   if (S.shareError) return { empty: '共享文件夹打不开，先按页面顶部的提示处理' };
   const busy = opening ? '正在打开共享文件夹…' : !scan ? '' : scan.total ? `正在检查文件 ${scan.done} / ${scan.total}` : '正在检查文件…';
-  return { busy, empty: `把 MP4、MOV、图片或音频放进“分享”文件夹，十几秒后会出现在这里。${sideBtn.open()}` };
+  return { busy, empty: `点“上传”选 MP4、MOV、图片或音频，也可以自己放进“分享”文件夹，十几秒后会出现在这里。<div class="row">${sideBtn.upload()}${sideBtn.open()}</div>` };
 }
 
 function peerNote(p) {
@@ -186,6 +187,8 @@ function renderHint() {
 
 function onSideClick(e) {
   const act = e.target.closest('[data-side]')?.dataset.side;
+  if (act === 'upload') pickUpload();
+  if (act === 'stop-upload') stopUpload(pid);
   if (act === 'open') post(inP('/open-share')).catch((err) => tell(err.message));
   if (act === 'invite') shareProject(pid);
   return !!act;
@@ -226,7 +229,9 @@ function renderVideos() {
     const unread = folded && fresh.some((it) => it.video.owner === id);
     const loading = !folded && !query && S.project.folded?.[id] != null;
     const skipped = mine && !folded && !query ? skipNotes() : [];
-    groups.push({ id, name, online, folded, current, videos, unread, total, matched, loading, skipped, note: folded ? {} : note });
+    // 还没有文件时，“上传”和“打开”一起放在下面的说明里
+    const upload = mine && total > 0 && !S.shareError && !S.project.opening;
+    groups.push({ id, name, mine, online, folded, current, videos, unread, total, matched, loading, skipped, upload, sending: mine && uploads.has(pid), note: folded ? {} : note });
   }
   addGroup(S.me.id, '我的分享', true, S.mine || [], mineNote(), true);
   for (const p of S.peers || []) addGroup(p.id, personName(p.id, p.name), p.online, p.videos || [], peerNote(p));
@@ -242,15 +247,19 @@ function renderVideos() {
     let items = g.current ? videoRow(g.current, g.id, false, counts, unreadCounts) : '';
     if (!folded) items += groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0, counts, unreadCounts)).join('')).join('');
     if (g.loading) items += say('正在更新文件…');
+    if (g.sending) items = say(`<span id="up-text">${esc(uploadText())}</span>${btn('x', '取消', 'class="mini" data-side="stop-upload" title="停下来，已经传好的留着"')}`, ' busy') + items;
     if (note.busy) items = say(note.busy, ' busy') + items;
     else if (!folded && !items && note.empty) items = say(note.empty);
     items += g.skipped.map((t) => say(esc(t), ' skipped')).join('');
     const label = esc(g.name + (g.online ? '' : '（离线）'));
-    return `<button type="button" class="group-head member-toggle" data-group-owner="${esc(g.id)}"
+    const total = `<span class="group-total">${query ? g.matched + ' / ' : ''}${g.total || !note.busy ? g.total : ''}</span>`;
+    const head = `<button type="button" class="group-head member-toggle" data-group-owner="${esc(g.id)}"
       aria-expanded="${!folded}" title="${folded ? '展开' : '收起'}${label}的文件">
       <span aria-hidden="true" class="fold-arrow"></span><span class="dot ${g.online ? 'on' : ''}"></span>
       <span class="group-name">${label}</span>${unread ? '<span class="new-dot" aria-label="有未读提醒"></span>' : ''}
-      <span class="group-total">${query ? g.matched + ' / ' : ''}${g.total || !note.busy ? g.total : ''}</span></button>${items}`;
+      ${g.mine ? '' : total}</button>`;
+    // 按钮里不能再放按钮，所以自己这一行外面多一层；点这一行别的地方也是收起、展开
+    return (g.mine ? `<div class="mine-head" data-group-owner="${esc(g.id)}">${head}${g.upload ? sideBtn.upload() : ''}${total}</div>` : head) + items;
   }).join('');
   if (query) {
     const message = searchCatalog?.loading ? '正在搜索…' : !matches ? '没有匹配的文件或成员' : '';

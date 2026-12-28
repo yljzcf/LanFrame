@@ -90,7 +90,7 @@ function urgeUpdate() {
     if (!u.urge) closeModal(); // 在别的地方点过“稍后”了
     return;
   }
-  if (!u.urge || updatingTo || covered() || editor || replyDraft || tour || document.hidden || !$('#video').paused) return;
+  if (!u.urge || updatingTo || covered() || editor || replyDraft || uploads.size || tour || document.hidden || !$('#video').paused) return;
   const { why, still } = mustText();
   openModal('urge', `<h2>有新版本 ${esc(u.latest)}</h2>
     <p>${esc(u.must ? why + still : `${whoText(u.by || [])}已经更新了，你这台还是 ${S.version}。大家用同一个版本，新功能才都能用。`)}</p>

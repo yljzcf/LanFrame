@@ -125,7 +125,9 @@ const DL_STATES = {
   queued: '排队中', running: '备份中', checking: '核对中', waiting: '等待中', nospace: '磁盘快满', retrying: '正在重试', removing: '正在删除',
   done: '已备份', partial: '没全部备份成功', failed: '没备份成功', canceled: '已取消',
 };
-const dlState = (d) => (d.state === 'partial' && d.failedN ? `${d.failedN} 个没备份成功` : DL_STATES[d.state] || '');
+const dlState = (d) => (d.state === 'partial' && d.failedN ? `${d.failedN} 个没备份成功` : dlWord(d, DL_STATES[d.state] || ''));
+// 恢复自己误删的文件（见 gone.js）走的也是传输，说法换一下
+const dlWord = (d, text) => (d.restore ? text.replace('备份', '恢复') : text);
 const dlActive = (d) => ['queued', 'running', 'checking', 'waiting', 'nospace', 'retrying'].includes(d.state);
 const dlEnded = (d) => ['done', 'partial', 'failed', 'canceled'].includes(d.state); // 正在删除的两样都不算：不能取消，也不能清除
 const dlBad = (d) => d.state === 'failed' || d.state === 'partial';
@@ -188,7 +190,7 @@ function announceDownloads(list) {
   const why = first.err ? `没备份成功：${first.err}` : first.failedN > 0 && first.dir ? `有 ${first.failedN} 个没备份成功` : '没备份成功';
   const rest = bad.length && fresh.length - bad.length;
   dlBar = { key: dlKey(first), bad: !!bad.length };
-  $('#dl-done-text').textContent = `「${first.name}」${n > 1 ? `等 ${n} 项` : ''}${!bad.length ? '备份好了' : n > 1 ? '没备份成功' : why.replace(/。$/, '')}${rest ? `。另外 ${rest} 项备份好了` : ''}`;
+  $('#dl-done-text').textContent = `「${first.name}」${n > 1 ? `等 ${n} 项` : ''}${dlWord(first, !bad.length ? '备份好了' : n > 1 ? '没备份成功' : why.replace(/。$/, ''))}${rest ? `。另外 ${rest} 项备份好了` : ''}`;
   $('#dl-done-actions').innerHTML = (bad.length ? btn('search', '查看', 'class="primary" data-dl-act="view" title="打开“传输”，看看原因"')
     : btn('open', '打开', `class="primary" data-dl-act="reveal" data-id="${esc(first.id)}" title="${showIn(first)}"`)) + btn('x', '关闭', 'data-dl-act="hide" title="收起这条提示"');
   $('#dl-done-bar').classList.toggle('bad', !!bad.length);
@@ -278,7 +280,7 @@ function dlButtons(d) {
   if (dlActive(d)) out.push(act('x', '取消', 'cancel', d.auto ? '不备份这个文件了，以后也不再自动备份它。把自动备份关掉再打开，才会重新算上' : '停下来。传好的部分先留着，点“重试”能接着传'));
   if (dlBad(d) || d.state === 'canceled') out.push(act('retry', '重试', 'retry', '没传完的接着传'));
   if (d.done > 0 || d.state === 'done') out.push(act('open', '打开', 'reveal', showIn(d)));
-  if (dlEnded(d) && d.saved > 0) out.push(act('trash', '删除', 'delete', `把这次备份来的文件移到${trash}，还能找回`, 'danger'));
+  if (dlEnded(d) && d.saved > 0 && !d.restore) out.push(act('trash', '删除', 'delete', `把这次备份来的文件移到${trash}，还能找回`, 'danger'));
   if (dlEnded(d)) out.push(act('clear', '清除', 'drop', dlPart(d) ? '去掉这条记录，没传完的部分也删掉' : '只去掉这条记录，文件保留'));
   return out.join('');
 }
@@ -290,7 +292,7 @@ const dlRow = (d) => ({
   id: d.id,
   cls: `dl-item ${esc(d.state)}`,
   pct: (d.state === 'done' ? 100 : d.size ? Math.min(100, (d.got / d.size) * 100) : 0).toFixed(1),
-  'dl-head': `<b class="dl-name" title="${esc(d.location)}">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b>${d.auto ? '<span class="tag auto" title="自动备份的">自动</span>' : ''}<span class="muted dl-from">来自 ${esc(personName(d.peer, d.peerName))}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlState(d)}</span>`,
+  'dl-head': `<b class="dl-name" title="${esc(d.location)}">${d.dir ? '📁' : '📄'} ${esc(d.name)}</b>${d.auto ? '<span class="tag auto" title="自动备份的">自动</span>' : ''}<span class="muted dl-from">${d.restore ? '从同事的备份恢复' : `来自 ${esc(personName(d.peer, d.peerName))}`}${S.projects.length > 1 ? ` · ${esc(projectName(d.project))}` : ''}</span><span class="spacer"></span><span class="dl-state">${dlState(d)}</span>`,
   'dl-info': dlInfo(d),
   'dl-btns': dlButtons(d),
   'dl-notes': dlNotes(d).filter(([, text]) => text).map(([cls, text]) => `<div class="${cls}">${esc(text)}</div>`).join(''),

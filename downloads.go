@@ -69,8 +69,10 @@ type dlFile struct {
 
 // 同一目标路径可能先后属于多个任务。临时文件跟着本次传输走，不跟着文件名走。
 func (f *dlFile) partPath() string {
-	return filepath.Join(filepath.Dir(f.Local), ".lan-"+filepath.Base(f.PartID)+partExt)
+	return filepath.Join(filepath.Dir(f.Local), partName(f.PartID))
 }
+
+func partName(id string) string { return ".lan-" + filepath.Base(id) + partExt }
 
 func (f *dlFile) ended() bool { return f.Done || f.Err != "" }
 
@@ -102,10 +104,12 @@ type dlJob struct {
 	DoneAt   int64     `json:"doneAt,omitempty"` // 结束的时间，成功、失败都算；自己取消的不算
 	Canceled bool      `json:"canceled,omitempty"`
 	// 列表上点“备份”建的任务：按指纹拿，原主人（Peer）不在时，从在线的、存着备份的同事那里拿
-	FP    string `json:"fp,omitempty"`
-	Auto  bool   `json:"auto,omitempty"`  // 自动备份的，见 autobackup.go
-	Err   string `json:"err,omitempty"`   // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
-	Stuck bool   `json:"stuck,omitempty"` // 停下是因为本机存不下，见 autoStuck
+	FP   string `json:"fp,omitempty"`
+	Auto bool   `json:"auto,omitempty"` // 自动备份的，见 autobackup.go
+	// 自己误删的文件，从同事的备份里拿回来，存回“分享”，见 gone.go。Peer 是自己
+	Restore bool   `json:"restore,omitempty"`
+	Err     string `json:"err,omitempty"`   // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
+	Stuck   bool   `json:"stuck,omitempty"` // 停下是因为本机存不下，见 autoStuck
 
 	// 下面的只在运行时用，由 downloads.mu 保护
 	active    int    // 正在传、正在核对的文件数
@@ -238,7 +242,8 @@ type dlView struct {
 	FP       string   `json:"fp,omitempty"` // 列表上点“备份”的任务才有
 	Project  string   `json:"project"`
 	Auto     bool     `json:"auto,omitempty"`
-	Peer     string   `json:"peer"` // 来源的设备 ID，重名时网页靠它带上设备码
+	Restore  bool     `json:"restore,omitempty"` // 从同事的备份里恢复自己的文件
+	Peer     string   `json:"peer"`              // 来源的设备 ID，重名时网页靠它带上设备码
 	PeerName string   `json:"peerName"`
 	Name     string   `json:"name"`
 	Dir      bool     `json:"dir"`
@@ -286,7 +291,7 @@ func (a *App) downloadsView() []dlView {
 			src = from.pj.sourceOf(j, from.peers)
 		}
 		v := dlView{
-			ID: j.ID, FP: j.FP, Auto: j.Auto, Project: j.Project, Peer: j.Peer, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir,
+			ID: j.ID, FP: j.FP, Auto: j.Auto, Restore: j.Restore, Project: j.Project, Peer: j.Peer, PeerName: j.PeerName, Name: j.Name, Dir: j.Dir,
 			Files: len(j.Files), Saved: t.saved, Location: j.Local, Done: t.done, FailedN: t.failed,
 			Size: t.size, Got: t.got, Created: j.Created, DoneAt: j.DoneAt,
 		}
@@ -417,7 +422,11 @@ func (pj *Project) sourceOf(j *dlJob, peers []Peer) supply {
 func (pj *Project) waitFor(j *dlJob, owner *Peer, away []*Peer) supply {
 	name := pj.showName(j.Peer, j.PeerName)
 	var names []string
-	if owner != nil && owner.Online {
+	if j.Restore { // 原主人就是自己，只看存着备份的同事
+		if len(away) == 0 {
+			return supply{wait: "正在确认还有谁存着这个文件", gone: "同事那里已经没有这个文件的备份了"}
+		}
+	} else if owner != nil && owner.Online {
 		switch {
 		case owner.Scanning || j.FP != "" && owner.Videos == nil:
 			return supply{wait: name + " 正在整理文件，稍等"}

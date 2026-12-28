@@ -2,11 +2,8 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
-	"io/fs"
 	"log"
-	"maps"
 	"net/http"
 	"path/filepath"
 	"sort"
@@ -14,11 +11,10 @@ import (
 
 	"lanreview/internal/media"
 	"lanreview/internal/platform"
-	"lanreview/internal/store"
 )
 
 // 自动备份：同事分享的、不超过设定大小的文件，在后台自动存一份到“备份”里，不用一个个点。
-// 每个项目单独开，默认关闭：每个人都存一份很占硬盘和网络。超过大小的照旧，要的话自己点“备份”。
+// 每个项目单独设置，默认打开，在“设置”里可以关。超过大小的照旧，要的话自己点“备份”。
 //
 //   - 只备份原主人在线时直接从他那里看到的、每个视频最新的版本；
 //   - 一次只传一个，用户自己点的在前（见 scheduleDownloads）；在等同事上线的不挡着别的（见 occupied）；
@@ -35,52 +31,18 @@ const (
 // freeSpace 是磁盘剩余空间。测试里换掉。
 var freeSpace = platform.FreeSpace
 
-// autoState 是一个项目自动备份的情况。取消过的存在配置目录的 projects/项目标记/autobackup.json 里。
+// autoState 是一个项目自动备份的情况。用户取消过、自己删掉的记在 autobackup.json 里，读不出来时先不自动备份。
 type autoState struct {
-	path string
-	run  sync.Mutex // 一次只安排一个，见 autoBackup
+	*fpSet
+	run sync.Mutex // 一次只安排一个，见 autoBackup
 
-	mu     sync.Mutex
-	skip   map[string]bool // 用户取消过、自己删掉的：指纹
-	broken bool            // 记录读不出来：不知道哪些是用户不要的，先不自动备份，也不往回写
-	free   uint64          // 上次看到的磁盘剩余空间
-	low    bool            // 磁盘快满了，先停下
-
-	saveMu sync.Mutex // 写文件一次一个
+	mu   sync.Mutex
+	free uint64 // 上次看到的磁盘剩余空间
+	low  bool   // 磁盘快满了，先停下
 }
 
 func loadAuto(path string) *autoState {
-	s := &autoState{path: path, skip: map[string]bool{}, broken: true}
-	if !s.ready() {
-		log.Printf("自动备份的记录 %s 读不出来，能读之前先不自动备份", path)
-	}
-	return s
-}
-
-// ready 判断记录读出来了没有，上次没读出来的再读一次。
-func (s *autoState) ready() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.broken {
-		return true
-	}
-	var skip map[string]bool
-	err := store.LoadSafe(s.path, func(data []byte) error {
-		skip = nil
-		return json.Unmarshal(data, &skip)
-	})
-	switch {
-	case errors.Is(err, store.ErrDamaged):
-		log.Printf("自动备份的记录坏了，从空的开始：取消过的可能会再备份一次")
-		skip = nil
-	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return false
-	}
-	if skip == nil {
-		skip = map[string]bool{}
-	}
-	s.skip, s.broken = skip, false
-	return true
+	return &autoState{fpSet: loadFPSet(path, "自动备份的记录")}
 }
 
 // skipFP 记下用户取消过、自己删掉的一个文件，以后不再自动备份。
@@ -93,28 +55,7 @@ func (s *autoState) forget() error {
 	return s.change(func(skip map[string]bool) { clear(skip) })
 }
 
-func (s *autoState) change(edit func(skip map[string]bool)) error {
-	if !s.ready() {
-		return errors.New("自动备份的记录暂时读不出来，请过几秒再试")
-	}
-	s.saveMu.Lock()
-	defer s.saveMu.Unlock()
-	s.mu.Lock()
-	edit(s.skip)
-	skip := maps.Clone(s.skip)
-	s.mu.Unlock()
-	err := saveJSON(s.path, skip) // 等硬盘时不占着锁，安排传输、网页轮询都要看 lowDisk
-	if err != nil {
-		log.Printf("保存自动备份的记录失败：%v", err)
-	}
-	return err
-}
-
-func (s *autoState) skipped(fp string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.skip[fp]
-}
+func (s *autoState) skipped(fp string) bool { return s.has(fp) }
 
 // lowDisk 判断是不是因为磁盘快满了停着。
 func (s *autoState) lowDisk() bool {
@@ -193,7 +134,7 @@ func (pj *Project) autoBackup() bool {
 	if err != nil || pj.checkShare() != nil || pj.scanning() {
 		return false
 	}
-	if !c.AutoBackup {
+	if c.NoAutoBackup {
 		pj.auto.setDisk(free, false)
 		return false
 	}
@@ -232,7 +173,7 @@ func (pj *Project) setAutoBackup(on *bool, limitMB *int) error {
 	}
 	if err := pj.editConfig(func(c *ProjectConfig) {
 		if on != nil {
-			c.AutoBackup = *on
+			c.NoAutoBackup = !*on
 		}
 		if limitMB != nil {
 			c.AutoBackupMB = *limitMB
@@ -247,7 +188,7 @@ func (pj *Project) setAutoBackup(on *bool, limitMB *int) error {
 	// 关掉了，或者改小了：没传完的不要了
 	c := pj.config()
 	return unsaved(cmp.Or(err, pj.app.dl.drop(func(j *dlJob) bool {
-		return j.Project == pj.id && j.Auto && !j.finished() && (!c.AutoBackup || j.tallyLocked().size > c.autoLimit())
+		return j.Project == pj.id && j.Auto && !j.finished() && (c.NoAutoBackup || j.tallyLocked().size > c.autoLimit())
 	})))
 }
 
@@ -264,7 +205,7 @@ type autoView struct {
 // 一般轮询只需开关、限额和磁盘状态。设置页才需要按全部成员计算待备份数量。
 func (pj *Project) autoSummary() autoView {
 	c := pj.config()
-	v := autoView{On: c.AutoBackup, LimitMB: int(c.autoLimit() >> 20)}
+	v := autoView{On: !c.NoAutoBackup, LimitMB: int(c.autoLimit() >> 20)}
 	pj.auto.mu.Lock()
 	v.Free, v.Low = pj.auto.free, pj.auto.low
 	pj.auto.mu.Unlock()

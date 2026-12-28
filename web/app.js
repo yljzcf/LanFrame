@@ -166,6 +166,7 @@ function renderNotice() {
 // renderProjectBars 是顶部只和正在看的项目有关的几条。换标签页时跟着换，上一个项目的不能留在新项目上面
 function renderProjectBars() {
   renderNotice();
+  renderGone();
   const why = S.shareError || '';
   $('#share-error').hidden = !why;
   if ($('#share-error-text').textContent !== why) $('#share-error-text').textContent = why;

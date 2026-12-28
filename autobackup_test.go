@@ -118,14 +118,32 @@ func TestAutoBackupChains(t *testing.T) {
 	}
 }
 
-// 默认不开；分享的人不允许自动备份、或者不让下载文件时不备份，但自己点"备份"照常能用。
+// 默认就开着，更新之前加入的项目也一样；关掉的不备份，也不会自己又打开；分享的人不让下载文件时不备份，但自己点"备份"照常能用。
 func TestAutoBackupRespectsOwner(t *testing.T) {
 	a, b := autoPair(t)
 	c := newTestApp(t, "C")
 	serve(t, a, c)
 	addMedia(t, a.pj(), "x.mp4", "x")
+	if v := c.pj().autoSummary(); !v.On || v.LimitMB != autoLimitMB {
+		t.Errorf("刚加入的项目应该默认开着自动备份：%+v", v)
+	}
+	// 0.8.0 的配置：开着的写着 autoBackup，没开的什么都不写。更新以后都是开着的
+	path := filepath.Join(c.dataDir, "config.json")
+	if s := readFile(t, path); strings.Contains(s, `utoBackup":`) {
+		t.Fatalf("没动过的不该写进配置：%s", s)
+	}
+	if c = restart(t, c); !c.pj().autoSummary().On {
+		t.Error("以前加入的项目，更新以后也应该开着")
+	}
+	if w := localPost(t, c, "/autobackup", `{"on":false}`); w.Code != http.StatusOK {
+		t.Fatal(w.Body.String())
+	}
+	if c = restart(t, c); c.pj().autoSummary().On {
+		t.Error("关掉以后重新打开程序，不能又自己打开")
+	}
+	serve(t, a, c)
 	if got := runAuto(t, a, c); got != "" {
-		t.Errorf("没开自动备份，不应该下：%s", got)
+		t.Errorf("关掉了自动备份，不应该下：%s", got)
 	}
 
 	syncFrom(b, a)

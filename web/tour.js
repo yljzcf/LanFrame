@@ -198,8 +198,8 @@ const demoCommentHTML = () => `<div class="demo-card"><div class="card-head"><sp
 // 几个主题和自动引导都要用的卡片
 const STEPS = {
   shareDir: () => ({
-    at: '#btn-settings', side: 'bottom', icon: 'folder', title: '要分享的，放进这个文件夹',
-    html: '点“设置”里的“打开”，把视频、图片或音频放进“分享”文件夹，十几秒后同事就能在列表里看到。',
+    at: '#video-list [data-side=upload], #btn-settings', side: 'right', icon: 'upload', title: '要分享的，从这里上传',
+    html: '点“我的分享”里的“上传”，选好的视频、图片或音频会复制一份到“分享”文件夹，同事就能在列表里看到。也可以点“设置”里的“打开”，自己放进去。',
   }),
   invite: () => ({
     at: '#tabs .tab.active', side: 'bottom', icon: 'users', title: '请同事加入',
@@ -223,7 +223,7 @@ function startTour(joined) {
   runTour(['start'], [
     joined && {
       // 第一位同事的第一个文件；文件还没列出来就指着他的名字
-      at: '#video-list .member-toggle ~ .member-toggle + .video-item, #video-list .member-toggle ~ .member-toggle, #video-list', side: 'right', icon: 'play', title: '同事分享的在这里',
+      at: '#video-list .mine-head ~ .member-toggle + .video-item, #video-list .mine-head ~ .member-toggle, #video-list', side: 'right', icon: 'play', title: '同事分享的在这里',
       html: '点文件名就能看原片。点同事的名字可以收起他的文件，文件多了用右上角搜索。',
     },
     STEPS.shareDir(),
@@ -311,7 +311,7 @@ const helpTopics = () => [
     { at: '#comments', side: 'left', icon: 'comment', title: '大家的批注在这一栏', html: '点截图或时间码，跳到那一帧；点文字，展开全文和附图。每条都能回复，自己写的能改、能删。' },
     { at: '[data-vtool=export], [data-demo=export]', side: 'right', icon: 'export', title: '批注能带走', html: '把这个版本的批注和回复存成一个网页，不在局域网里也能打开看。视频和图片带着截图，音频写着时间。' },
   ] },
-  { icon: 'share', title: '分享', brief: '放进文件夹、发链接', demo: true, steps: [
+  { icon: 'share', title: '分享', brief: '上传文件、发链接', demo: true, steps: [
     STEPS.shareDir(),
     { at: '[data-vtool=share], [data-demo=share]', side: 'right', icon: 'share', title: '发链接给同事', html: '选中文件，点“分享”复制链接。项目里的同事在同一个局域网里点开，直接看到这个文件。' },
     { at: '#video-title', side: 'top', icon: 'layers', title: '新版本接在一起', html: '名字相近的新文件，会在画面上方问你是不是新版本。自己的文件，这里有“改名”和“版本”。' },
@@ -336,7 +336,7 @@ const helpTopics = () => [
   { icon: 'download', title: '备份', brief: '选择文件、查看进度', demo: true, steps: [
     { at: '#btn-people', side: 'bottom', icon: 'folder', title: '浏览同事的文件夹', html: '点“成员”，再点在线同事旁边的“文件”。勾选要的文件或整个文件夹，点“备份”。' },
     { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '存一份到你的“备份”文件夹里。原主人不在线时，别的同事也能从你这里看。' },
-    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '不想一个个点', html: '在“设置”里勾上自动备份，再点“保存”。同一个片子有几个版本时只备份最新的，太大的要自己点备份。' },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '新文件会自动备份', html: '同事分享的最新版本会自动存一份，太大的要自己点“备份”。不想自动备份，就在“设置”里去掉勾选，再点“保存”。' },
     { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `点“传输”看进度。备份在后台进行，关掉网页也不停。结束以后，“删除”把备份来的文件移到${trashName()}，“清除”只去掉记录，文件保留。` },
   ] },
   { icon: 'help', title: '注意', brief: '别退程序，别动“批注”', steps: [

@@ -62,11 +62,11 @@ function keepDrafts() {
 }
 window.addEventListener('pagehide', keepDrafts);
 
-// 手头正写着东西时，刷新、关网页之前让浏览器问一句。程序自己要刷新的（reloadPage）不用再问
+// 手头正写着东西、正在上传时，刷新、关网页之前让浏览器问一句。程序自己要刷新的（reloadPage）不用再问
 let leaving = false;
 const writing = () => !!((editor && editorWritten(editor)) || (replyDraft && draftWritten(replyDraft)) || draftMem.size);
 window.addEventListener('beforeunload', (e) => {
-  if (leaving || !writing()) return;
+  if (leaving || !(writing() || uploads.size)) return;
   e.preventDefault();
   e.returnValue = ''; // 有的浏览器只认这一句
 });

@@ -108,6 +108,8 @@ func (a *App) routes() http.Handler {
 	inProject("GET", "/peer-files", (*Project).apiPeerFiles)
 	inProject("POST", "/downloads", (*Project).apiStartDownloads)
 	inProject("POST", "/backup", (*Project).apiBackupVideo)
+	inProject("POST", "/upload", (*Project).apiUpload)      // 存进“分享”，见 upload.go
+	inProject("POST", "/gone/{action}", (*Project).apiGone) // 原主人删掉的文件，见 gone.go
 	inProject("POST", "/open-share", (*Project).apiOpenShare)
 	inProject("POST", "/open-backup", (*Project).apiOpenBackup)
 	mux.Handle("/api/", localOnly(ownPageOnly(api)))
@@ -477,6 +479,8 @@ func (pj *Project) state(folded map[string]int, keep string, brief bool) map[str
 		"peers":      peers,
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
 		"outsiders":  pj.outsiders(peers),
+		"lost":       pj.lost(),     // 自己的文件没了，同事还有备份：问要不要恢复
+		"unwanted":   pj.unwanted(), // 原主人确认不要了，自己还有备份：问要不要清理
 	}
 	if pj.opening() {
 		resp["opening"] = true

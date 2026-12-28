@@ -342,8 +342,8 @@ func (a *App) saveLoop() {
 	}
 }
 
-// sweepParts 删掉“备份”里没有任务认领的断点。删除记录时移动硬盘没接上、任务记录坏过，都会留下这样的隐藏文件，
-// 可能有几十 GB，用户看不到也找不着。一天之内动过的先不管。
+// sweepParts 删掉“备份”和“分享”里没有任务认领的断点。删除记录时移动硬盘没接上、任务记录坏过、上传到一半退出了程序，
+// 都会留下这样的隐藏文件，可能有几十 GB，用户看不到也找不着。一天之内动过的先不管。
 func (pj *Project) sweepParts() {
 	root, err := pj.backupRoot()
 	d := pj.app.dl
@@ -361,7 +361,7 @@ func (pj *Project) sweepParts() {
 	if err != nil || broken {
 		return
 	}
-	filepath.WalkDir(root, func(p string, e fs.DirEntry, err error) error {
+	sweep := func(p string, e fs.DirEntry, err error) error {
 		if err != nil || !e.Type().IsRegular() || !rePartName.MatchString(e.Name()) || known[e.Name()] {
 			return nil
 		}
@@ -369,10 +369,12 @@ func (pj *Project) sweepParts() {
 			log.Printf("删掉了没有任务的断点 %s（%s）", p, humanSize(st.Size()))
 		}
 		return nil
-	})
+	}
+	filepath.WalkDir(root, sweep)
+	filepath.WalkDir(filepath.Join(filepath.Dir(root), store.OutDirName), sweep)
 }
 
-// rePartName 是没传完的临时文件的名字，见 partPath。
+// rePartName 是没传完的临时文件的名字，见 partName。
 var rePartName = regexp.MustCompile(`^\.lan-[0-9a-f]{24}` + regexp.QuoteMeta(partExt) + `$`)
 
 // flush 把还没写进硬盘的备份进度和归属记录写下去，退出程序前也要调用。

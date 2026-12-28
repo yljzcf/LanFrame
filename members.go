@@ -32,6 +32,7 @@ type Peer struct {
 	Files    bool                `json:"files"`  // 对方开放了共享文件夹里的文件给同事下载
 	Videos   []*media.VideoEntry `json:"videos"` // nil 表示还没取到列表，网页显示"正在读取文件…"
 	compact  func() peerCatalog  // 仅本机折叠视图使用，随这份快照一起替换
+	dropped  []string            // 他删掉、确认不要了的文件，见 gone.go
 }
 
 // member 是这次运行见过的成员。
@@ -40,6 +41,7 @@ type member struct {
 	scanning bool // 对方还在整理自己的文件
 	lastSeen int64
 	files    bool
+	dropped  []string
 	videos   []*media.VideoEntry
 	compact  func() peerCatalog
 	at       progress
@@ -156,6 +158,9 @@ func (ms *members) seen(d Device, v projectView) (at *progress, first bool) {
 	}
 	first = !p.active
 	p.active, p.scanning, p.lastSeen, p.files = true, v.Scanning, time.Now().UnixMilli(), v.Files
+	if v.Boot != "" && !v.Scanning { // 他的共享文件夹打不开、还没查完时说不准，用上次的
+		p.dropped = v.Dropped
+	}
 	ms.known[d.ID] = knownPeer{Name: d.Name, LastSeen: p.lastSeen, Version: d.Version, Addr: d.Addr}
 	return &p.at, first
 }
@@ -248,7 +253,7 @@ func (pj *Project) peers() []Peer {
 		d := devices[id] // 退出项目、离线很久的可能已经不记着了，见 roomLocked
 		out = append(out, Peer{
 			ID: id, Name: cmp.Or(d.Name, ms.known[id].Name), Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online, Scanning: m.scanning,
-			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos, compact: m.compact,
+			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos, compact: m.compact, dropped: m.dropped,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

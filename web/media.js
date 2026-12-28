@@ -85,6 +85,16 @@ function clearMedia() {
   delete still.dataset.fp;
 }
 
+// letGo：要删的备份里有正在看的文件时，先放开它，不然 Windows 上移不走。别处还有的话，followCurrent 会接着放
+function letGo(project, fps) {
+  if (!cur || pid !== project || !fps.includes(cur.fp)) return;
+  if (cur.kind !== 'image') video.pause();
+  clearMedia();
+  videoOffline = true;
+  showMsg('正在移走备份…');
+  showSavedShot();
+}
+
 // followCurrent 每次轮询后让正在看的文件跟上列表：改了名称、归了版本，文件回来了，或者被新导出换掉了。
 // 正在写批注时不重新加载，画面一动就和正在写的对不上了
 function followCurrent() {

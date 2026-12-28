@@ -25,6 +25,9 @@ import (
 //   - 没记上的（自己搬进来的、记录丢了）不算自己的分享，也不发给同事（unclaimed）；
 //     在哪位同事的列表里见到同样的指纹，就补记成他的（claimBackups）。
 
+// thisDevice 是列表里“备份在谁那里”对自己这台电脑的叫法。
+const thisDevice = "本机"
+
 // inBackupDir 判断共享文件夹里的相对目录（VideoInfo.Dir）是不是“备份”或者在它里面。
 func inBackupDir(dir string) bool {
 	return dir == store.BackupDirName || strings.HasPrefix(dir, store.BackupDirName+"/")
@@ -293,7 +296,7 @@ func (pj *Project) visibleVideos(folded map[string]int, keep string) (mine []*me
 	mine = []*media.VideoEntry{}
 	for _, e := range pj.listing() {
 		if e.Origin != "" {
-			backups = append(backups, held{e, "本机", true, true})
+			backups = append(backups, held{e, thisDevice, true, true})
 			continue
 		}
 		full[me] = append(full[me], e)

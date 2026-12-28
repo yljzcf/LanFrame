@@ -1,7 +1,6 @@
 package platform
 
 import (
-	"errors"
 	"fmt"
 	"unsafe"
 
@@ -48,7 +47,7 @@ func Trash(path string) error {
 	r, _, _ := procSHFileOperation.Call(uintptr(unsafe.Pointer(&op)))
 	switch {
 	case op.anyAborted != 0:
-		return errors.New("已取消")
+		return ErrTrashCanceled
 	case r != 0:
 		return fmt.Errorf("错误码 %#x", r)
 	}

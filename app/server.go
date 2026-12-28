@@ -71,6 +71,8 @@ func (a *App) routes() http.Handler {
 	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 backup_jobs.go
 	api.HandleFunc("POST /api/downloads/{id}/{action}", a.apiDownloadAction)
 	api.HandleFunc("POST /api/downloads/clear", a.apiClearDownloads)
+	api.HandleFunc("GET /api/leftovers", a.apiLeftovers) // 原主人那边已经没有的备份，见 backup_clean.go
+	api.HandleFunc("POST /api/leftovers/clean", a.apiCleanLeftovers)
 	// 项目，见 project.go
 	api.HandleFunc("GET /api/nearby", a.apiNearby) // 附近的人在用哪些项目，见 discovery.go
 	api.HandleFunc("POST /api/projects/find", a.apiFindProject)
@@ -108,6 +110,7 @@ func (a *App) routes() http.Handler {
 	inProject("GET", "/peer-files", (*Project).apiPeerFiles)
 	inProject("POST", "/downloads", (*Project).apiStartDownloads)
 	inProject("POST", "/backup", (*Project).apiBackupVideo)
+	inProject("POST", "/backup/remove", (*Project).apiRemoveBackup)
 	inProject("POST", "/upload", (*Project).apiUpload)      // 存进“分享”，见 share_upload.go
 	inProject("POST", "/gone/{action}", (*Project).apiGone) // 原主人删掉的文件，见 backup_gone.go
 	inProject("POST", "/open-share", (*Project).apiOpenShare)
@@ -409,7 +412,14 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		Opening      bool     `json:"opening,omitempty"` // 程序刚打开，共享文件夹还没打开完
 		Error        bool     `json:"error,omitempty"`   // 共享文件夹打不开
 		Online       []string `json:"online"`            // 在线的同事
+		// 下面是“设置”里要的，所有项目一起列。占了多少、还有多少没备份，设置开着（brief 不是 1）时才算
+		Code     string     `json:"code"`
+		Lead     string     `json:"lead,omitempty"`
+		LeadName string     `json:"leadName,omitempty"`
+		Auto     autoView   `json:"auto"`
+		Usage    *usageView `json:"usage,omitempty"`
 	}
+	short := r.URL.Query().Get("brief") == "1"
 	projects := []brief{}
 	var cur *Project
 	for _, pj := range active {
@@ -418,6 +428,13 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		b.Unread, b.Newest = pj.inboxSummary()
 		if st := pj.getStore(); st != nil {
 			b.InboxVersion = st.Version()
+			if info := st.Info(); info != nil {
+				b.Lead, b.LeadName = info.Lead, info.LeadName
+			}
+		}
+		b.Code, b.Auto = pc.Code, pj.autoSummary()
+		if !short {
+			b.Auto, b.Usage = pj.autoView(), pj.usageNow()
 		}
 		projects = append(projects, b)
 		if cur == nil || pj.id == r.URL.Query().Get("p") {
@@ -458,14 +475,19 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		resp["project"] = cur.state(folded, q.Get("keep"), q.Get("brief") == "1")
+		resp["project"] = cur.state(folded, q.Get("keep"))
 	}
 	writeJSON(w, resp)
 }
 
-func (pj *Project) state(folded map[string]int, keep string, brief bool) map[string]any {
+func (pj *Project) state(folded map[string]int, keep string) map[string]any {
 	c := pj.config()
 	mine, peers := pj.visibleVideos(folded, keep)
+	disowned := pj.disowned()
+	disownedFPs := []string{}
+	for _, v := range disowned {
+		disownedFPs = append(disownedFPs, v.FP)
+	}
 	resp := map[string]any{
 		"id":         pj.id,
 		"name":       c.Name,
@@ -478,8 +500,9 @@ func (pj *Project) state(folded map[string]int, keep string, brief bool) map[str
 		"peers":      peers,
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
 		"outsiders":  pj.outsiders(peers),
-		"lost":       pj.lost(),     // 自己的文件没了，同事还有备份：问要不要恢复
-		"unwanted":   pj.unwanted(), // 原主人确认不要了，自己还有备份：问要不要清理
+		"lost":       pj.lost(),               // 自己的文件没了，同事还有备份：问要不要恢复
+		"unwanted":   pj.unanswered(disowned), // 原主人确认不要了，自己还有备份：问要不要清理
+		"disowned":   disownedFPs,             // 上面这些，加上回答过要留着的：取消备份时说明原主人已经不要了
 	}
 	if pj.opening() {
 		resp["opening"] = true
@@ -487,12 +510,7 @@ func (pj *Project) state(folded map[string]int, keep string, brief bool) map[str
 	if s := pj.notice.text(); s != "" {
 		resp["notice"] = s
 	}
-	if brief {
-		resp["autoBackup"] = pj.autoSummary()
-		resp["brief"] = true
-	} else {
-		resp["autoBackup"] = pj.autoView()
-	}
+	resp["autoBackup"] = pj.autoSummary()
 	if st := pj.getStore(); st != nil {
 		p := pj.videos.Now()
 		if !p.Complete() || !pj.scannedOnce() {

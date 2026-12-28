@@ -1473,7 +1473,7 @@ test('同事的数据拼进网页之前都转义过，类型不认识的按文�
   const bad = `"><i>坏</i>`;
   run('globalThis').bad = bad;
   run(`const v={fp:bad,kind:bad,name:bad+'.mp4',title:bad,dir:bad,group:bad,version:1,versions:2,fileVer:3,size:1,codec:bad,holders:[bad],backup:true,suggest:bad,frames:100};
-    setState({...S, os:'darwin', addrs:[bad], version:bad, downloads:[{id:bad,name:bad,peerName:bad,state:'failed',err:bad,failed:[bad],location:bad,project:pid}], projects:[{id:bad,name:bad,unread:1}],
+    setState({...S, os:'darwin', addrs:[bad], version:bad, downloads:[{id:bad,name:bad,peerName:bad,state:'failed',err:bad,failed:[bad],location:bad,project:pid}], projects:[{id:bad,name:bad,unread:1,code:bad,shareDir:bad,lead:bad,leadName:bad,auto:{on:true,limitMB:1}}],
       project:{id:pid,name:bad,code:bad,shareDir:bad,info:{lead:bad,leadName:bad},autoBackup:{on:true,limitMB:1},mine:[v],outsiders:[{name:bad,code:bad,addr:bad,version:bad}],
         peers:[{id:bad,name:bad,online:true,files:true,videos:[v]}],people:[{id:bad,name:bad,code:bad,online:true,addr:bad,version:bad}]}});
     indexPeople(); inboxes.set(pid,{items:[{id:bad,ann:bad,root:bad,kind:'comment',time:1,author:bad,authorName:bad,text:bad,frame:1,video:{fp:bad,name:bad,owner:bad}}]});
@@ -1513,7 +1513,7 @@ const jobs = `const job=(state,o={})=>({id:state+(o.n||''),project:'甲',peer:'b
 test('传输里每种状态都说清楚在等什么、为什么没成功、能点什么', () => {
   const { run } = load();
   run(jobs);
-  const row = (js) => { const r = JSON.parse(run(`JSON.stringify(dlRow(${js}))`)); return `${r['dl-head']}|${r['dl-info']}|${r['dl-notes']}|${r['dl-btns']}`.replace(/<svg.*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
+  const row = (js) => { const r = JSON.parse(run(`JSON.stringify(dlRow(${js}))`)); return `${r['dl-head']}|${r['dl-state']}|${r['dl-info']}|${r['dl-notes']}|${r['dl-btns']}`.replace(/<svg.*?<\/svg>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' '); };
   assert.match(row(`job('waiting',{wait:'在等 小王 上线'})`), /等待中[^]*在等 小王 上线，上线后自动接着备份[^]*取消/);
   assert.match(row(`job('checking',{got:100})`), /核对中[^]*正在核对内容/);
   assert.match(row(`job('removing',{done:1,saved:1})`), /正在删除[^]*移到废纸篓/);
@@ -1522,7 +1522,7 @@ test('传输里每种状态都说清楚在等什么、为什么没成功、能�
   assert.match(part, /7 个没备份成功[^]*甲：没有权限[^]*另外还有 5 个没备份成功[^]*重试 打开 删除 清除/);
   assert.match(row(`job('canceled',{got:50})`), /已取消[^]*没传完的部分还留着，点“重试”接着传，点“清除”才删掉/);
   assert.doesNotMatch(row(`job('canceled')`), /没传完/);
-  assert.match(row(`job('done',{done:1,saved:0,got:100})`), /已备份[^]*没有重复备份\|\| *打开 清除/); // 不是这次备份来的，不给“删除”
+  assert.match(row(`job('done',{done:1,saved:0,got:100})`), /手动[^|]*\|\|[^|]*没有重复备份\|\| *打开 清除/); // 不是这次备份来的，不给“删除”
   assert.doesNotMatch(run(`dlHTML(dlRow(job('failed',{name:'<img onerror=1>',err:'<script>'})))`), /<img|<script/);
 });
 
@@ -1712,7 +1712,232 @@ test('传输里恢复自己的文件说“恢复”，没有“删除”', () =>
   const { run } = load();
   const job = { id: '1', state: 'done', name: '片子.mp4', files: 1, saved: 1, done: 1, size: 10, got: 10, peer: 'me', project: '甲', restore: true };
   const row = (d) => run(`dlHTML(dlRow(${JSON.stringify(d)}))`);
-  assert.match(row(job), /从同事的备份恢复[^]*已恢复/);
+  assert.match(row(job), /title="已恢复"[^]*从同事的备份恢复/);
   assert.doesNotMatch(row(job), /data-dl-act="delete"/);
-  assert.match(row({ ...job, restore: false }), /已备份[^]*data-dl-act="delete"/);
+  assert.match(row({ ...job, restore: false }), /title="已备份"[^]*data-dl-act="delete"/);
+});
+
+test('备份过的按钮能点，鼠标移上去是“取消备份”；自己的、正在备份的没有', () => {
+  const { run } = load();
+  const html = (v, owner = 'b') => run(`S.downloads=[]; backupButton(${JSON.stringify({ fp: 'x', name: '片子.mp4', kind: 'video', ...v })}, '${owner}')`);
+  assert.match(html({ local: true }), /^<button class="swap" data-vtool="unbackup" aria-label="取消备份"[^>]*><span class="was">[^]*#i-check[^]*<span>备份<\/span><\/span><span class="then">取消备份<\/span><\/button>$/);
+  assert.doesNotMatch(html({ local: true }), /disabled/);
+  assert.match(html({}), /data-vtool="backup"/);
+  assert.equal(html({ local: true }, 'me'), '');
+});
+
+test('取消备份的说明：原主人还有、确认不要了、还没回答，说的不一样；可能是最后一份时特别提醒', () => {
+  const { run } = load();
+  run(`S.people=[]; S.peers=[{id:'b',name:'小乙',online:true,videos:[]}]; S.project.disowned=[]`);
+  const say = (v) => JSON.parse(run(`JSON.stringify(cancelText(${JSON.stringify({ fp: 'x', name: '片子.mp4', kind: 'video', local: true, holders: ['本机'], ...v })}, 'b', '小乙'))`));
+  let [warn, body] = say({});
+  assert.equal(warn, '');
+  assert.match(body, /^小乙 那里还有这个视频，以后想要可以再点“备份”。他不在线时，大家就看不了这个视频了。\n你的备份会移到废纸篓，还能找回，以后不再自动备份它。批注会保留。$/);
+  assert.match(say({ holders: ['本机', '小丙'] })[1], /他不在线时，只能从 小丙 那里看。/);
+  run(`S.peers[0].online=false`);
+  assert.match(say({})[1], /^小乙 现在不在线。他上线之前，大家就看不了这个视频了。/);
+  run(`S.peers[0].online=true`);
+  [warn, body] = say({ backup: true });
+  assert.match(warn, /还没确认是不是误删。现在没看到别人有备份，你这份可能是最后一份。删掉以后，他要是误删的，就没法从程序里恢复了。$/);
+  assert.match(body, /^你的备份会移到废纸篓/);
+  [warn, body] = say({ backup: true, holders: ['本机', '小丙'] });
+  assert.equal(warn, '', '别人还有的不用特别提醒');
+  assert.match(body, /还没确认是不是误删。小丙 那里也有备份。/);
+  run(`S.project.disowned=['x']`);
+  [warn, body] = say({ backup: true });
+  assert.equal(warn, '');
+  assert.match(body, /^小乙 删除了这个视频，并且确认不要了。现在没看到别人有备份/);
+  run(`S.project.disowned=[]`);
+  assert.match(say({ old: true })[1], /^这是更早那次导出的，小乙 后来换成了新的。/);
+});
+
+test('取消备份：不同意什么都不做；同意以后先放开正在看的文件再删，失败了说原因', async () => {
+  const { run } = load();
+  run(`const log=[]; api=async(p,o)=>{log.push('发 '+p+' '+o.body);if(fail)throw Error('没能移到废纸篓');return{ok:true}}; let fail=false; refresh=async()=>log.push('刷新');
+    toast=(t)=>log.push('提示 '+t); showDialog=async(h)=>log.push('弹出 '+h.replace(/<[^>]*>/g,'').trim().split('\\n')[0]); clearMedia=()=>log.push('放开'); showSavedShot=()=>{};
+    let yes=false; let asked=null; askConfirm=async(...a)=>{asked=a;return yes};
+    S.people=[]; S.peers=[{id:'b',name:'小乙',online:true,videos:[{name:'片子_v01.mp4',title:'片子',fp:'x',group:'g',version:1,kind:'video',local:true,holders:['本机']}]}];
+    cur={fp:'x',owner:'b',kind:'image',name:'片子_v01.mp4'}`);
+  await run('cancelBackup()');
+  assert.equal(run('log.join()'), '');
+  assert.match(run('asked[0]'), /^取消备份「.*片子.*」？$/);
+  assert.equal(run('asked[2]+asked[5].keep'), '删除true', '不同意的按钮叫“保留”，不能两个都是取消');
+  run('yes=true');
+  await run('cancelBackup()');
+  assert.equal(run('log.join("|")'), '放开|发 /api/p/甲/backup/remove {"owner":"b","fp":"x"}|提示 备份已移到废纸篓|刷新');
+  assert.equal(run('videoOffline'), true, '别处还有的话，之后会接着放');
+  run('log.length=0; fail=true');
+  await run('cancelBackup()');
+  assert.match(run('log.join("|")'), /弹出 没能移到废纸篓\|刷新$/);
+  run(`log.length=0; S.peers[0].videos[0].local=false`);
+  await run('cancelBackup()');
+  assert.equal(run('log.length'), 0, '已经不是备份过的了');
+});
+
+test('清理备份：只有原主人确认不要了的默认勾上，别的写明原因；可能是最后一份时提醒', async () => {
+  const { run, el } = load();
+  const v = (fp, why, more) => ({ fp, name: `${fp}.mp4`, title: fp, version: 1, group: fp, kind: 'video', size: 1048576, project: '甲', owner: 'b', ownerName: '小乙', why, others: [], ...more });
+  const list = [v('<误删>', 'lost'), v('离线', 'unknown', { others: ['小丙'] }), v('留着', 'disowned', { kept: true }), v('旧的', 'old', { modTime: 1 }), v('不要', 'disowned')];
+  run(`const sent=[]; let given=${JSON.stringify(list)}; api=async(p,o)=>{ if(!o) return given; sent.push([p,JSON.parse(o.body)]); return {n:JSON.parse(o.body).length}; };
+    refresh=async()=>{}; const toasts=[]; toast=(t)=>toasts.push(t); const freed=[]; letGo=(p,f)=>freed.push(p+f.join());
+    S.people=[]; S.peers=[]; let boxes=[]; document.querySelectorAll=(s)=>s==='.gone-row input'?boxes:[]; let back=0; openDownloads=()=>back++;`);
+  await run('openSweep()');
+  const html = el('#modal-box').innerHTML;
+  const order = [...html.matchAll(/<input type="checkbox" data-i="(\d)" (checked)?>[^]*?title="([^"]*)\.mp4"[^]*?class="why( warn)?">([^<]*)</g)].map((m) => [m[3], !!m[2], !!m[4], m[5]]);
+  assert.deepEqual(order.map((x) => x.slice(0, 3)), [['不要', true, false], ['旧的', false, false], ['&lt;误删&gt;', false, true], ['离线', false, false], ['留着', false, false]]);
+  assert.match(order[2][3], /还没确认是不是误删；没看到别人有备份/);
+  assert.match(order[3][3], /不在线，还不知道是不是删了；小丙 那里也有/);
+  assert.match(order[4][3], /你说过要留着/);
+  assert.doesNotMatch(html, /<误删>/);
+  run('boxes=[0,1,2,3,4].map((i)=>({checked:i===0,dataset:{i}})); $("#modal-box").onchange({target:{id:""}})');
+  assert.equal(el('#sw-sum').textContent, '选了 1 个，共 1.0 MB');
+  assert.equal(el('#sw-warn').textContent, '');
+  run('$("#modal-box").onchange({target:{id:"sw-all",checked:true}})');
+  assert.match(el('#sw-warn').textContent, /^选中的有 1 个，原主人还没说不要/);
+  run('$("#modal-box").onchange({target:{id:"sw-all",checked:false}})');
+  assert.equal(el('#sw-ok').disabled, true);
+  const press = (act) => run(`$('#modal-box').onclick({target:{closest:()=>({dataset:{sweep:'${act}'}})}})`);
+  await press('clean');
+  assert.equal(run('sent.length'), 0, '什么都没勾时不发');
+  run('boxes[0].checked=boxes[3].checked=true');
+  el('#sw-err').isConnected = true;
+  await press('clean');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(sent)')), [['/api/leftovers/clean', [{ project: '甲', fp: '不要' }, { project: '甲', fp: '离线' }]]]);
+  assert.equal(run('freed.join()+back+toasts.join()'), '甲不要,离线12 个备份已移到废纸篓');
+  run('given=[]');
+  await run('openSweep()');
+  assert.match(run('toasts.at(-1)'), /没有要清理的/);
+});
+
+test('传输里每一项：第一行是自动还是手动、文件名、状态，第二行是大小和来源；长文件名省掉中间', () => {
+  const { run } = load();
+  const row = (d) => JSON.parse(run(`JSON.stringify(dlRow(${JSON.stringify({ id: '1', state: 'done', name: '<片子>.mp4', location: '/备份/片子.mp4', files: 1, saved: 1, done: 1, size: 2048, got: 2048, peer: 'b', peerName: '小<乙>', project: '甲', ...d })}))`));
+  const text = (html) => html.replace(/<[^>]*>/g, '|').replace(/\|+/g, '|');
+  run(`S.people=[]; S.peers=[]; S.projects=[{id:'甲',name:'甲项目'},{id:'乙',name:'乙项目'}]`);
+  assert.equal(text(row({ auto: true })['dl-head']), '|自动|📄 |&lt;片子&gt;.mp4|');
+  assert.equal(text(row({})['dl-head']), '|手动|📄 |&lt;片子&gt;.mp4|');
+  assert.equal(row({})['dl-state'], '', '备份好了的看绿色的进度条，不再写一遍');
+  assert.equal(row({ state: 'waiting' })['dl-state'], '等待中');
+  assert.equal(row({ state: 'canceled' })['dl-state'], '已取消');
+  assert.equal(row({})['dl-info'], '2 KB · 来自 小&lt;乙&gt; · 甲项目');
+  assert.equal(row({ restore: true })['dl-info'], '2 KB · 从同事的备份恢复 · 甲项目');
+  assert.match(row({ state: 'running', got: 1024, speed: 512 })['dl-info'], /^1 KB \/ 2 KB · 来自 小&lt;乙&gt; · 甲项目 · 512 B\/秒 · 还要/);
+  run(`S.projects=[{id:'甲',name:'甲项目'}]`);
+  assert.equal(row({})['dl-info'], '2 KB · 来自 小&lt;乙&gt;');
+  const long = 'LAX43_EP04_第四集_机房夜戏_调色后带字幕的完整版本👍🏽_v01.mp4';
+  const [, head, tail] = row({ name: long })['dl-head'].match(/<span class="cut">([^<]*)<\/span><span class="tail">([^<]*)<\/span>/);
+  assert.equal(head + tail, long, '一个字都不少，放不下时才由样式省掉中间');
+  assert.match(tail, /_v01\.mp4$/);
+});
+
+test('不按用户分组：所有人的排在一起，写着是谁的；旧版本跟着最新的；收起的不管，选回去还在', async () => {
+  const storage = new Map([['collapsed:甲', '["b"]']]);
+  const { run, el } = load(storage);
+  const day = 86400e3, t0 = new Date(new Date().getFullYear(), 5, 10, 9, 5).getTime();
+  const file = (name, group, version, modTime, more) => ({ name, fp: name, group, version, fileVer: version, kind: 'video', modTime, size: 1, ...more });
+  run(`let asks=0; refresh=async()=>{asks++}; S.project.folded={b:3}; S.peers[0].videos=[];
+    S.mine=[${JSON.stringify(file('第10集_v01.mp4', 'm', 1, t0))}]`);
+  const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
+  const rows = (html) => [...html.matchAll(/<div class="video-item (sub)?[^]*?<use href="#i-\w+"><\/use><\/svg>([^<]*)<\/span>\s*(?:<span class="sub-note">([^]*?)<\/span><\/span>)?/g)].map((m) => [m[2], !!m[1], (m[3] || '').replace(/<[^>]*>/g, '')]);
+  assert.match(list(), /member-toggle/);
+  assert.match(run('viewQuery()'), /fold=b/);
+
+  el('#sort-files').value = 'name';
+  await el('#sort-files').listeners.change();
+  assert.equal(run('asks'), 1, '收起的成员的文件要另外取来');
+  assert.equal(run('viewQuery()'), '', '不再让程序省掉谁的');
+  assert.equal(storage.get('fileSort'), 'name');
+  assert.match(el('#video-list').innerHTML, /正在更新文件/);
+  run(`delete S.project.folded; S.peers=[
+    {id:'b',name:'小乙',online:true,videos:${JSON.stringify([file('第2集_v02.mp4', 'g', 2, t0 + 3 * day), file('第2集_v01.mp4', 'g', 1, t0 - day), file('甲<片>.mp4', 'h', 1, t0 + day, { fileVer: 0, backup: true })])}},
+    {id:'c',name:'小丙',online:false,videos:${JSON.stringify([file('第2集_v01.mp4', 'g', 1, t0 + 2 * day, { fp: 'c2' })])}},
+    {id:'d',name:'小丁',online:true,scanning:true}]`);
+  let html = list();
+  assert.doesNotMatch(html, /member-toggle|<片>/);
+  assert.deepEqual(rows(html), [
+    ['第2集_v01', false, '来自 小丙（离线）'], ['第2集_v02', false, '来自 小乙'], ['第2集_v01', true, ''], ['第10集_v01', false, '我的分享'], ['甲&lt;片&gt;_v01', false, '来自 小乙 · 备份版']]);
+  assert.match(html, /全部文件<\/span><button[^>]*data-side="upload"[^]*group-total">5</);
+  assert.match(html, /小丁：正在整理文件/);
+  assert.deepEqual(JSON.parse(run('JSON.stringify([...collapsedFor(pid)])')), ['b'], '收起的设置还留着');
+
+  el('#sort-files').value = 'time';
+  assert.deepEqual(rows(list()).map((r) => r[0] + r[2]), ['第2集_v02来自 小乙 · 6-13 09:05', '第2集_v016-9 09:05', '第2集_v01来自 小丙（离线） · 6-12 09:05', '甲&lt;片&gt;_v01来自 小乙 · 6-11 09:05 · 备份版', '第10集_v01我的分享 · 6-10 09:05']);
+
+  // 搜索：文件名、成员名都能搜；正在看的没搜到也留着
+  run(`$('#media-search').value='小丙'; cur={fp:'第10集_v01.mp4',owner:'me',name:'第10集_v01.mp4'}`);
+  html = list();
+  assert.deepEqual(rows(html).map((r) => r[0]), ['第10集_v01', '第2集_v01']);
+  assert.match(html, /group-total">1 \/ 5</);
+  run(`cur=null; $('#media-search').value='没有这个'`);
+  assert.match(list(), /没有匹配的文件或成员/);
+
+  el('#sort-files').value = 'owner';
+  run(`$('#media-search').value=''`);
+  assert.match(list(), /member-toggle/);
+  assert.match(run('viewQuery()'), /fold=b/);
+});
+
+test('不按用户分组、一个文件都没有时，照样说怎么放文件；共享文件夹打不开的说明还在', () => {
+  const { run, el } = load();
+  el('#sort-files').value = 'time';
+  const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
+  run('S.mine=[]; S.peers[0].videos=[]');
+  const html = list();
+  assert.equal(html.split('data-side="upload"').length - 1, 1, '“上传”只出现一次');
+  assert.match(html, /data-side="open"/);
+  run(`S.peers[0].videos=[{name:'片段.mp4',fp:'fp',group:'g',version:1,kind:'video'}]; S.shareError='打不开'`);
+  assert.match(list(), /共享文件夹打不开/);
+  assert.doesNotMatch(list(), /data-side="upload"/);
+});
+
+test('设置里每个项目一块：项目名、负责人、验证码、总共占用，再是自动备份的开关和备份占用', () => {
+  const { run } = load();
+  run(`S.people=[]; indexPeople?.()`);
+  const card = run(`setupCard({id:'乙',name:'牛仔裤',code:'验证码<1>',shareDir:'/片子/牛仔裤',lead:'x',leadName:'小丙',error:true,auto:{on:false,limitMB:300}})`);
+  assert.match(card, /项目名[^]*牛仔裤[^]*负责人[^]*小丙[^]*验证码[^]*验证码&lt;1&gt;[^]*总共占用[^]*data-su-size="total"[^]*data-su-auto >自动备份[^]*data-su-limit[^>]*value="300"[^]*备份占用<\/span><b data-su-size="backups"[^]*\/片子\/牛仔裤[^]*打不开[^]*data-su-act="open"[^]*data-su-act="change"/);
+  assert.match(run(`setupCard({id:'甲',name:'歌后',code:'1',shareDir:'/歌后',auto:{on:true,limitMB:500}})`), /暂无[^]*data-su-auto checked>/);
+});
+
+test('设置里自动备份的情况：平时不说话，在传、在等、没成功、磁盘满了、改了没保存的各有说法，不混进别的项目', () => {
+  const { run } = load();
+  run(jobs);
+  const G = 2 ** 30;
+  const note = (auto, staged) => run(`autoNote(${JSON.stringify({ id: '甲', name: '甲', auto: { on: true, limitMB: 500, free: 200 * G, ...auto } })},${!!staged})`);
+  run(`S.downloads=[]`);
+  assert.equal(note({}), '');
+  assert.equal(note({ todo: 3, bytes: 2 * G }), '还没开始 3 项，共 2.0 GB。');
+  assert.equal(note({ on: false, todo: 3, bytes: 2 * G }), '打开后会备份 3 项，共 2.0 GB。');
+  assert.equal(note({}, true), '点“保存”后生效。');
+  assert.match(note({ low: true, free: 3 * G }), /^磁盘只剩 3\.0 GB，自动备份先停下了[^]*“清理”/);
+  run(`S.downloads=[job('running',{auto:true}),job('waiting',{auto:true,wait:'在等 小乙 上线'}),job('failed',{auto:true}),job('running',{n:2,auto:true,project:'乙'}),job('running',{n:3})]`);
+  assert.equal(note({}), '正在备份 1 项；「片子.mov」在等 小乙 上线，其他的照常备份；1 项没备份成功，点左上角“传输”看原因。');
+});
+
+test('设置里磁盘那一行：几个项目加起来占了多少；在不同磁盘上的分开说；打不开的不算', () => {
+  const { run } = load();
+  const G = 2 ** 30;
+  const p = (name, total, free, more) => ({ name, usage: total == null ? undefined : { total: total * G }, auto: { free: free * G }, ...more });
+  const say = (...list) => run(`diskNote(${JSON.stringify(list)})`);
+  const tail = '磁盘剩余少于 20 GB 时，自动备份会先停下。';
+  assert.equal(say(p('甲', 1, 200)), `磁盘还剩 200.0 GB。${tail}`);
+  assert.equal(say(p('甲', 1, 200), p('乙', 2.5, 199.9)), `所有项目共占用 3.5 GB，磁盘还剩 200.0 GB。${tail}`);
+  assert.equal(say(p('甲', 1, 200), p('乙', 2, 50)), `所有项目共占用 3.0 GB，「甲」的磁盘还剩 200.0 GB，「乙」的磁盘还剩 50.0 GB。${tail}`);
+  assert.equal(say(p('甲', 1, 200), p('乙', null, 200)), `磁盘还剩 200.0 GB。${tail}`, '还没算完的先不加');
+  assert.equal(say(p('甲', 1, 200), p('乙', null, 0, { error: true })), `磁盘还剩 200.0 GB。${tail}`);
+  assert.equal(say(p('甲', null, 0, { error: true })), tail);
+});
+
+test('设置里一个项目的两个占用用同一个单位：都到 1 GB 才用 GB，有一个不到就都用 MB；是 0 的不影响', () => {
+  const { run } = load();
+  const G = 2 ** 30, M = 2 ** 20;
+  const pair = (total, backups) => { const p = JSON.parse(run(`JSON.stringify(sizePair({total:${total},backups:${backups}}))`)); return `${p.total}|${p.backups}`; };
+  assert.equal(pair(12.34 * G, 1.96 * G), '12.3 GB|2.0 GB');
+  assert.equal(pair(G, G), '1.0 GB|1.0 GB');
+  assert.equal(pair(1.9 * G, 600.4 * M), '1946 MB|600 MB');
+  assert.equal(pair(1.9 * G, G - 1), '1946 MB|1024 MB');
+  assert.equal(pair(800 * M, 0), '800 MB|0 MB');
+  assert.equal(pair(354, 0), '0 MB|0 MB');
+  assert.equal(pair(120 * G, 0), '120.0 GB|0 GB');
+  assert.equal(pair(120 * G, 6148), '120.0 GB|0 GB', '只有 .DS_Store 这类几 KB 的');
+  assert.equal(pair(120 * G, M), '122880 MB|1 MB');
 });

@@ -223,7 +223,7 @@ async function refresh() {
   greet();
   urgeUpdate();
   renderUpdateSettings();
-  renderAutoHint();
+  renderSetupProjects();
   renderVideos();
   renderDownloads();
   checkInbox();
@@ -287,6 +287,7 @@ function openModal(kind, html, opts = {}) {
   modalTouched = new Set();
   const box = $('#modal-box');
   box.onclick = null;
+  box.onchange = null;
   box.classList.toggle('wide', kind === 'files' || kind === 'downloads' || kind === 'setup');
   box.classList.toggle('full', kind === 'shot');
   box.innerHTML = html;
@@ -352,10 +353,11 @@ function closeDialog(ok = false) {
 
 // askConfirm 是程序自己的确认窗口：点确认返回 true，点取消、按 Esc、点外面返回 false。
 // 焦点放在“取消”上，顺手按回车不会真的删掉东西
-function askConfirm(title, body, okText, okIcon = 'trash', okTitle = '') {
+// warn 是要特别提醒的话，放在前面；keep 为真时不同意的按钮叫“保留”，问的就是“取消……”的时候用，免得两个取消分不清
+function askConfirm(title, body, okText, okIcon = 'trash', okTitle = '', { warn = '', keep = false } = {}) {
   const style = ['trash', 'x', 'clear'].includes(okIcon) ? 'danger-solid' : 'primary';
-  return showDialog(`<h2>${esc(title)}</h2><p class="confirm-body">${esc(body)}</p>
-    <div class="modal-actions">${btn('x', '取消', 'data-dialog="no" data-focus')}${btn(okIcon, esc(okText), `class="${style}" data-dialog="yes" title="${esc(okTitle || okText)}"`)}</div>`);
+  return showDialog(`<h2>${esc(title)}</h2>${warn ? `<p class="confirm-body warn">${esc(warn)}</p>` : ''}<p class="confirm-body">${esc(body)}</p>
+    <div class="modal-actions">${keep ? btn('save', '保留', 'data-dialog="no" data-focus') : btn('x', '取消', 'data-dialog="no" data-focus')}${btn(okIcon, esc(okText), `class="${style}" data-dialog="yes" title="${esc(okTitle || okText)}"`)}</div>`);
 }
 
 // tell 告诉用户一件事，点“好的”关掉。不用浏览器自带的提示框：它弹着的时候整个网页都停住

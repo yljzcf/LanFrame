@@ -66,6 +66,7 @@ function openGone({ kind, list }) {
     busy = true;
     err.textContent = '';
     try {
+      if (act === 'clean') letGo(project, fps);
       const { n } = await post(inP(`/gone/${act}`, project), { fps });
       if (err.isConnected) closeModal();
       toast({
@@ -79,4 +80,71 @@ function openGone({ kind, list }) {
     lastListKey = '';
     await refresh();
   };
+}
+
+// ---------- 清理：原主人那边已经没有的备份 ----------
+// 在“传输”里点“清理”打开，所有项目的一起列。只有原主人确认不要了的默认勾上；别的可能是误删，或者他的电脑没连上，
+// 写明原因，由用户自己勾，免得一次把最后一份都清掉。
+
+// sweepWhy 说明一个备份为什么列在这里，和还有谁存着
+function sweepWhy(v) {
+  const why = { disowned: v.kept ? '他确认不要了，你说过要留着' : '他确认不要了', old: `${fmtTime(v.modTime)} 的旧导出，他后来换成了新的`, lost: '他还没确认是不是误删' }[v.why] || '他不在线，还不知道是不是删了';
+  return `${why}；${v.others.length ? `${v.others.join('、')} 那里也有` : '没看到别人有备份'}`;
+}
+const sweepRisky = (v) => (v.why === 'lost' || v.why === 'unknown') && !v.others.length; // 可能是最后一份，原主人还可能要
+
+async function openSweep() {
+  const order = ['disowned', 'old', 'lost', 'unknown'];
+  const list = (await api('/api/leftovers')).sort((a, b) => !!a.kept - !!b.kept || order.indexOf(a.why) - order.indexOf(b.why));
+  if (!list.length) { toast('没有要清理的，备份过的文件原主人那里都还有'); return; }
+  const row = (v, i) => `<label class="gone-row"><input type="checkbox" data-i="${i}" ${v.why === 'disowned' && !v.kept ? 'checked' : ''}>
+    <span class="name" title="${esc(v.name)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}<span class="why${sweepRisky(v) ? ' warn' : ''}">${esc(sweepWhy(v))}</span></span>
+    <span class="muted">${fmtBytes(v.size)} · ${esc(personName(v.owner, v.ownerName))} 的${S.projects.length > 1 ? ` · ${esc(projectName(v.project))}` : ''}</span></label>`;
+  const back = () => { if (S.project) openDownloads(); else closeModal(); };
+  openModal('sweep', `<h2>清理备份</h2>
+    <p class="muted">这些备份，原主人那边已经没有了。勾选的会移到${trashName()}，还能找回，以后不再自动备份。批注会保留。这里只列视频、图片和音频。</p>
+    <div class="row sweep-top"><label class="toggle"><input type="checkbox" id="sw-all">全选</label><span class="spacer"></span><span class="muted" id="sw-sum"></span></div>
+    <div class="gone-list">${list.map(row).join('')}</div>
+    <p class="sweep-warn" id="sw-warn"></p>
+    <div class="modal-actions"><span class="error" id="sw-err"></span>${btn('x', '关闭', 'data-sweep="close" title="回到“传输”"')}${btn('trash', '清理', `class="danger-solid" data-sweep="clean" id="sw-ok" title="把勾选的备份移到${trashName()}"`)}</div>`,
+  { dirty: () => false, dismiss: back });
+  const err = $('#sw-err');
+  const boxes = () => [...document.querySelectorAll('.gone-row input')];
+  const picked = () => boxes().filter((x) => x.checked).map((x) => list[x.dataset.i]);
+  let busy = false;
+  const update = () => {
+    const now = picked();
+    const risky = now.filter(sweepRisky).length;
+    $('#sw-sum').textContent = now.length ? `选了 ${now.length} 个，共 ${fmtBytes(now.reduce((n, v) => n + v.size, 0))}` : `共 ${list.length} 个，还没有选`;
+    $('#sw-warn').textContent = risky ? `选中的有 ${risky} 个，原主人还没说不要，也没看到别人有备份，可能是最后一份。` : '';
+    $('#sw-ok').disabled = busy || !now.length;
+    $('#sw-all').checked = now.length === list.length;
+    $('#sw-all').indeterminate = now.length > 0 && now.length < list.length;
+  };
+  $('#modal-box').onchange = (e) => {
+    if (e.target.id === 'sw-all') boxes().forEach((x) => { x.checked = e.target.checked; });
+    update();
+  };
+  $('#modal-box').onclick = async (e) => {
+    const act = e.target.closest('[data-sweep]')?.dataset.sweep;
+    if (act === 'close') { back(); return; }
+    const now = picked();
+    if (act !== 'clean' || busy || !now.length) return;
+    busy = true;
+    err.textContent = '';
+    update();
+    try {
+      for (const id of new Set(now.map((v) => v.project))) letGo(id, now.filter((v) => v.project === id).map((v) => v.fp));
+      const { n } = await post('/api/leftovers/clean', now.map((v) => ({ project: v.project, fp: v.fp })));
+      if (err.isConnected) back();
+      toast(`${n} 个备份已移到${trashName()}`, 4000);
+    } catch (e2) {
+      showError(err, e2);
+    }
+    busy = false;
+    if (err.isConnected) update();
+    lastListKey = '';
+    await refresh();
+  };
+  update();
 }

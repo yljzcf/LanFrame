@@ -113,6 +113,13 @@
       <button id="btn-downloads" title="看备份的进度和记录"><svg class="ico"><use href="#i-download"/></svg><span>传输</span><span class="badge" hidden></span></button>
     </div>
     <div id="video-list"></div>
+    <div id="side-foot">
+      <select id="sort-files" title="文件怎么排" aria-label="文件怎么排">
+        <option value="owner">按用户</option>
+        <option value="name">按文件名</option>
+        <option value="time">按更新时间</option>
+      </select>
+    </div>
     <input type="file" id="upload-file" multiple hidden>
   </aside>
 

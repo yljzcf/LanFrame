@@ -2,6 +2,30 @@
 
 // ---------- 视频列表 ----------
 
+// 文件怎么排：owner 按用户分组；name、time 不分组，所有人的排在一起，每个文件下面写着是谁的。在这个浏览器里记住
+const sortBox = $('#sort-files');
+try {
+  const saved = localStorage.getItem('fileSort');
+  if (saved && [...sortBox.options].some((o) => o.value === saved)) sortBox.value = saved;
+} catch { /* 浏览器不让存，就用默认的 */ }
+const sortMode = () => sortBox.value || 'owner';
+const flatList = () => sortMode() !== 'owner';
+sortBox.addEventListener('change', async () => {
+  try { localStorage.setItem('fileSort', sortBox.value); } catch { /* 不影响排序 */ }
+  resetSearchFold();
+  lastListKey = '';
+  renderVideos();
+  const show = () => { $('#video-list').scrollTop = 0; $('#video-list .video-item.active')?.scrollIntoView({ block: 'nearest' }); };
+  show();
+  if (!collapsedFor(pid).size) return;
+  appliedState = stateSeq; // 收起的成员的文件还没取来（或者不用再取了），重新要一次
+  await refresh();
+  show();
+});
+
+// 名称里的数字按大小排，“第2集”在“第10集”前面
+const byName = (a, b) => videoName(a).localeCompare(videoName(b), 'zh', { numeric: true });
+
 // 按版本组归并，每组最新版本排第一
 function groupVersions(list) {
   const groups = new Map();
@@ -10,7 +34,7 @@ function groupVersions(list) {
     groups.get(v.group).push(v);
   }
   const out = [...groups.values()].map((vs) => vs.sort((a, b) => b.version - a.version));
-  return out.sort((a, b) => videoName(a[0]).localeCompare(videoName(b[0]), 'zh'));
+  return out.sort((a, b) => byName(a[0], b[0]));
 }
 
 // 文件名去掉扩展名和末尾的版本号，比如 LAX43_EP03_v02.mp4 → LAX43_EP03
@@ -32,17 +56,20 @@ function versionedName(v) {
 }
 
 // 最新版本是主行，旧版本缩进列在下面。原主人那边现在看不到、显示的是同事存着的备份时，名字下面标“备份版”；
-// 他后来用同名文件又导出过，这是更早那一次的备份时，标“旧导出”和导出时间，不然几条一模一样的分不清新旧
-function videoRow(v, ownerId, sub, counts, unread) {
+// 他后来用同名文件又导出过，这是更早那一次的备份时，标“旧导出”和导出时间，不然几条一模一样的分不清新旧。
+// from 是不按用户分组时写在名字下面的：是谁的、什么时候更新的
+function videoRow(v, ownerId, sub, counts, unread, from = '') {
   const n = counts[v.fp] || 0;
   const fresh = unread.get(v.fp) || 0;
   const active = cur && cur.fp === v.fp && cur.owner === ownerId;
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
+  const notes = [from && `<span title="${esc(from)}">${esc(from)}</span>`,
+    v.old ? `<span title="原主人后来用同名文件换掉了它，这是更早那次导出的备份${esc(holders)}">旧导出 · ${fmtTime(v.modTime)}</span>`
+      : v.backup && `<span title="原主人那边现在看不到这个文件，可能删了，也可能他的电脑还没连上。这是同事存着的备份${esc(holders)}">备份版</span>`].filter(Boolean);
   return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}">
     <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
-      ${v.old ? `<span class="sub-note" title="原主人后来用同名文件换掉了它，这是更早那次导出的备份${esc(holders)}">旧导出 · ${fmtTime(v.modTime)}</span>`
-    : v.backup ? `<span class="sub-note" title="原主人那边现在看不到这个文件，可能删了，也可能他的电脑还没连上。这是同事存着的备份${esc(holders)}">备份版</span>` : ''}</span>
+      ${notes.length ? `<span class="sub-note">${notes.join(' · ')}</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtBytes(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
     ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
@@ -59,10 +86,10 @@ function tooBig(v, ownerId) {
 }
 
 // backupButton 是同事的视频下面的"备份"：存一份到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
-// 自己的视频没有这个按钮；已经备份过（对勾）、正在备份（转圈）时按钮变灰。
+// 自己的视频没有这个按钮；正在备份（转圈）时按钮变灰。已经备份过的打对勾，鼠标移上去变成“取消备份”，见 cancelBackup。
 function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
-  if (v.local) return `<button disabled title="已经备份在你的“备份”文件夹里">${ico('check')}<span>备份</span></button>`;
+  if (v.local) return `<button class="swap" data-vtool="unbackup" aria-label="取消备份" title="已经备份在你的“备份”文件夹里。点“取消备份”，把它移到${trashName()}"><span class="was">${ico('check')}<span>备份</span></span><span class="then">取消备份</span></button>`;
   if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“传输”看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
   return btn('backup', '备份', `data-vtool="backup" title="把这个${noun(v)}存一份到你的“备份”文件夹。原主人不在线时，大家也能从你这里看，批注是同一套"`);
 }
@@ -90,9 +117,16 @@ const searchBox = $('#media-search');
 let searchCatalog = null;
 const searchFolded = new Set();
 const searchTerm = () => searchBox.value.trim().toLocaleLowerCase();
+// foldedNow 是现在收起的成员。不按用户分组时没有收起这回事，选回“按用户”还是原来的样子
+const noneFolded = new Set();
+const foldedNow = () => (flatList() ? noneFolded : collapsedFor(pid));
+function resetSearchFold() {
+  searchCatalog = null;
+  searchFolded.clear();
+}
 
 function viewQuery(keep = cur?.fp) {
-  const folded = [...collapsedFor(pid)];
+  const folded = [...foldedNow()];
   if (!folded.length) return '';
   return '&fold=' + encodeURIComponent(folded.join(',')) + (keep ? '&keep=' + encodeURIComponent(keep) : '');
 }
@@ -108,15 +142,14 @@ async function readCatalog(keep) {
 
 function resetSearch() {
   searchBox.value = '';
-  searchCatalog = null;
-  searchFolded.clear();
+  resetSearchFold();
 }
 
 searchBox.addEventListener('input', async () => {
   searchFolded.clear();
   if (!searchTerm()) searchCatalog = null;
   // 一次搜索只补取一次折叠成员的清单。正常轮询继续只返回可见文件。
-  if (searchTerm() && collapsedFor(pid).size && !searchCatalog) {
+  if (searchTerm() && foldedNow().size && !searchCatalog) {
     const request = searchCatalog = { loading: true };
     renderVideos();
     const result = await readCatalog();
@@ -211,13 +244,13 @@ function renderVideos() {
   const counts = query && searchCatalog?.counts ? { ...searchCatalog.counts, ...S.counts } : S.counts;
   let matches = 0;
   function addGroup(id, name, online, data, note, mine = false) {
-    const folded = (query ? searchFolded : collapsedFor(pid)).has(id);
+    const folded = (query && !flatList() ? searchFolded : foldedNow()).has(id);
     const total = S.project.folded?.[id] ?? data.length;
     const isCurrent = cur?.owner === id;
     const active = isCurrent && (data.find((v) => v.fp === cur.fp) || (cur.name && !cur.placeholder && cur));
     let videos = data;
     if (query) {
-      if (collapsedFor(pid).has(id) && searchCatalog?.id === pid) videos = catalogList(searchCatalog, id);
+      if (foldedNow().has(id) && searchCatalog?.id === pid) videos = catalogList(searchCatalog, id);
       const byMember = [name, mine ? S.me.name : ''].some((n) => n.toLocaleLowerCase().includes(query));
       if (!byMember) videos = videos.filter((v) => [v.name, videoName(v), versionedName(v)].some((n) => n.toLocaleLowerCase().includes(query)));
       if (!byMember && !videos.length && !active) return;
@@ -238,11 +271,11 @@ function renderVideos() {
   const alone = !query && !(S.peers || []).length ? aloneNote() : '';
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp);
   const key = JSON.stringify([groups, counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading, alone,
-    cur?.fp, cur?.owner, backing, tourDemo, S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
+    cur?.fp, cur?.owner, backing, tourDemo, sortMode(), S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
   const say = (html, cls = '') => `<div class="empty-group${cls}">${html}</div>`;
-  let html = groups.map((g) => {
+  let html = flatList() ? flatHTML(groups, query, say, counts, unreadCounts) : groups.map((g) => {
     const { folded, unread, note } = g;
     let items = g.current ? videoRow(g.current, g.id, false, counts, unreadCounts) : '';
     if (!folded) items += groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0, counts, unreadCounts)).join('')).join('');
@@ -262,7 +295,7 @@ function renderVideos() {
     return (g.mine ? `<div class="mine-head" data-group-owner="${esc(g.id)}">${head}${g.upload ? sideBtn.upload() : ''}${total}</div>` : head) + items;
   }).join('');
   if (query) {
-    const message = searchCatalog?.loading ? '正在搜索…' : !matches ? '没有匹配的文件或成员' : '';
+    const message = searchCatalog?.loading ? '正在搜索…' : !(flatList() ? groups.some((g) => g.matched) : matches) ? '没有匹配的文件或成员' : '';
     if (message) html = `<div class="empty-group" role="status">${message}</div>` + html;
   }
   if (tourDemo) { // 讲"说明"时的示例，见 tour.js
@@ -271,6 +304,33 @@ function renderVideos() {
     html += say(alone, ' alone');
   }
   $('#video-list').innerHTML = html;
+}
+
+// flatHTML 是不按用户分组的列表。同一个片子的几个版本仍然在一起，旧版本跟在最新的下面。
+// 分组时写在每个人名下的话（正在读文件、哪些没列出来），集中写在最上面和最下面
+function flatHTML(groups, query, say, counts, unread) {
+  const byTime = sortMode() === 'time';
+  const from = (g, v, sub) => [sub ? '' : g.mine ? '我的分享' : `来自 ${g.name}${g.online ? '' : '（离线）'}`, byTime && !v.old && v.modTime ? fmtTime(v.modTime) : ''].filter(Boolean).join(' · ');
+  const newest = (vs) => Math.max(...vs.map((v) => v.modTime || 0));
+  const all = groups.flatMap((g) => groupVersions(g.videos).map((vs) => ({ g, vs, at: newest(vs) })));
+  all.sort((a, b) => (byTime && b.at - a.at) || byName(a.vs[0], b.vs[0]) || a.g.name.localeCompare(b.g.name, 'zh'));
+  const pinned = groups.filter((g) => g.current).map((g) => videoRow(g.current, g.id, false, counts, unread, from(g, g.current))); // 正在看的，搜索时没搜到也留着
+  const mine = groups.find((g) => g.mine);
+  const count = (id, list) => S.project.folded?.[id] ?? (list || []).length; // 搜索时没搜到的人不在 groups 里，总数要另外算
+  const total = (S.peers || []).reduce((n, p) => n + count(p.id, p.videos), count(S.me.id, S.mine));
+  const matched = groups.reduce((n, g) => n + g.matched, 0);
+  const top = [];
+  if (mine?.sending) top.push(say(`<span id="up-text">${esc(uploadText())}</span>${btn('x', '取消', 'class="mini" data-side="stop-upload" title="停下来，已经传好的留着"')}`, ' busy'));
+  if (!query) {
+    for (const g of groups) if (g.note.busy) top.push(say(g.mine ? g.note.busy : esc(`${g.name}：${g.note.busy}`), ' busy'));
+    if (groups.some((g) => g.loading)) top.push(say('正在更新文件…', ' busy'));
+    // 共享文件夹打不开的要说；自己没有文件、别人有的时候不用说，上面有“上传”
+    if (mine && !mine.note.busy && !mine.sending && (S.shareError || !total)) top.push(say(mine.note.empty));
+  }
+  const upload = total > 0 && !S.shareError && !S.project.opening;
+  return `<div class="flat"><div class="flat-head"><span class="group-name">全部文件</span>${upload ? sideBtn.upload() : ''}<span class="group-total">${query ? `${matched} / ` : ''}${total}</span></div>
+    ${top.join('')}${pinned.join('')}${all.map(({ g, vs }) => vs.map((v, i) => videoRow(v, g.id, i > 0, counts, unread, from(g, v, i > 0))).join('')).join('')}
+    ${(mine?.skipped || []).map((t) => say(esc(t), ' skipped')).join('')}</div>`;
 }
 
 $('#video-list').addEventListener('click', (e) => {
@@ -290,11 +350,12 @@ $('#video-list').addEventListener('click', (e) => {
     [...document.querySelectorAll('.member-toggle')].find((b) => b.dataset.groupOwner === owner)?.focus({ preventScroll: true });
     return;
   }
-  // 当前视频名下面的"备份""分享""导出"
+  // 当前视频名下面的"备份"（备份过的是"取消备份"）"分享""导出"
   const tool = e.target.closest('[data-vtool]')?.dataset.vtool;
   if (tool === 'share') { shareVideo(); return; }
   if (tool === 'export') { exportAnnotations(); return; }
   if (tool === 'backup') { backupVideo(); return; }
+  if (tool === 'unbackup') { cancelBackup(); return; }
   const el = e.target.closest('.video-item');
   if (el) {
     const { owner, fp } = el.dataset;

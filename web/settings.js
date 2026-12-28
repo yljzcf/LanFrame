@@ -83,74 +83,161 @@ function renderPerms() {
 // 程序的图标在哪，两个系统的叫法不一样
 const trayPlace = () => (S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏');
 
-// openSetup 是“设置”：上面是正在看的项目，下面是这台电脑的。
-// 改过的点“保存”才生效。打开“分享”文件夹、检查更新是点了就做的。
+// ---------- 设置 ----------
+// 上面列出所有项目，每个一块：第一行是项目名、负责人、验证码、总共占用，第二行是自动备份的开关和备份占用，下面是共享文件夹。
+// 只有自动备份和共享文件夹是每个项目各设各的，别的都是这台电脑的，写在下面的框里和最后一行。
+
+const setupLead = (p) => (p.lead ? personName(p.lead, p.leadName) : '暂无');
+const setupCard = (p) => {
+  const field = (label, value) => `<span class="su-field"><span class="muted">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
+  const size = (label, key) => `<span class="su-size"><span class="muted">${label}</span><b data-su-size="${key}">…</b></span>`;
+  return `<div class="su-pj" data-su="${esc(p.id)}">
+    ${field('项目名', p.name)}${field('负责人', setupLead(p))}${field('验证码', p.code)}${size('总共占用', 'total')}
+    <span class="su-auto"><label class="toggle" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅"><input type="checkbox" data-su-auto ${p.auto.on ? 'checked' : ''}>自动备份</label>
+      <label>单个不超过 <input type="text" inputmode="numeric" data-su-limit maxlength="7" value="${p.auto.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB</label></span>
+    ${size('备份占用', 'backups')}
+    <div class="hint su-note"></div>
+    <div class="su-dir-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(p.shareDir)}</span>${p.error ? '<span class="su-bad">打不开</span>' : ''}
+      ${btn('folder', '打开', 'class="mini" data-su-act="open" title="打开“分享”文件夹，要给同事看的放进去"')}
+      ${btn('swap', '更换', 'class="mini" data-su-act="change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')}</div>
+    <div class="su-pick"></div></div>`;
+};
+
+// sizePair 是一个项目的总共占用和备份占用，两个用同一个单位，好上下对着看：都到了 1 GB 用 GB，留一位小数；有一个不到就都用 MB，不留小数。
+// 是 0 的不影响单位。“备份”里只有系统自己放的几 KB 时也算 0
+function sizePair(u) {
+  const MB = 1 << 20;
+  const list = [u.total, u.backups].map((n) => (n < MB / 2 ? 0 : n));
+  const some = list.filter(Boolean);
+  const gb = some.length > 0 && some.every((n) => n >= 1 << 30);
+  const [total, backups] = list.map((n) => (!gb ? `${Math.round(n / MB)} MB` : n ? `${(n / (1 << 30)).toFixed(1)} GB` : '0 GB'));
+  return { total, backups };
+}
+
+// autoNote 是一个项目自动备份的情况：正在备份几个、在等谁、还有多少没备份。没有要说的就是空的
+function autoNote(p, staged) {
+  if (staged) return '点“保存”后生效。';
+  const ab = p.auto;
+  if (ab.on && ab.low) return `磁盘只剩 ${fmtBytes(ab.free)}，自动备份先停下了。至少要留 20 GB，腾出空间后会自动接着备份。可以到“传输”里点“清理”，删掉原主人那边已经没有的。`;
+  const tasks = (S.downloads || []).filter((d) => d.project === p.id && d.auto);
+  const waiting = tasks.filter((d) => d.state === 'waiting');
+  const active = tasks.filter(dlActive).length - waiting.length;
+  const failed = tasks.filter(dlBad).length;
+  const status = [];
+  if (active) status.push(`正在备份 ${active} 项`);
+  if (waiting.length) {
+    const { name, wait = '在等' } = waiting[0];
+    const who = `「${name}」${waiting.length > 1 ? `等 ${waiting.length} 项` : ''}`;
+    status.push(wait.endsWith('上线') ? `${who}${wait}，其他的照常备份` : `${who}：${wait}`); // 等人上线的不耽误别的
+  }
+  if (failed) status.push(`${failed} 项没备份成功，点左上角“传输”看原因`);
+  if (ab.todo) status.push(`${ab.on ? '还没开始' : '打开后会备份'} ${ab.todo} 项，共 ${fmtBytes(ab.bytes)}`);
+  return status.length ? `${status.join('；')}。` : '';
+}
+
+// diskNote 是所有项目下面的一行：一共占了多少，磁盘还剩多少。项目放在不同的磁盘上时，各说各的
+function diskNote(list) {
+  const ok = list.filter((p) => !p.error);
+  const total = ok.length > 1 && ok.every((p) => p.usage) ? `所有项目共占用 ${fmtBytes(ok.reduce((n, p) => n + p.usage.total, 0))}` : '';
+  const free = ok.filter((p) => p.auto.free);
+  const sizes = free.map((p) => p.auto.free);
+  const same = Math.max(...sizes) - Math.min(...sizes) < 1 << 30; // 同一个磁盘的，各自看的时候差几秒
+  const left = !free.length ? '' : same ? `磁盘还剩 ${fmtBytes(sizes[0])}` : free.map((p) => `「${p.name}」的磁盘还剩 ${fmtBytes(p.auto.free)}`).join('，');
+  const text = [total, left].filter(Boolean).join('，');
+  return `${text && `${text}。`}磁盘剩余少于 20 GB 时，自动备份会先停下。`;
+}
+
+// renderSetupProjects 更新“设置”里会变的：占了多少、自动备份的情况。窗口开着时每次轮询都会刷新，正在改的不动
+function renderSetupProjects() {
+  if (modalKind !== 'setup' || !$('#su-disk')) return;
+  const put = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
+  for (const card of document.querySelectorAll('.su-pj')) {
+    const p = S.projects.find((x) => x.id === card.dataset.su);
+    if (!p) continue;
+    const auto = card.querySelector('[data-su-auto]');
+    const staged = auto.checked !== p.auto.on || Number(card.querySelector('[data-su-limit]').value) !== p.auto.limitMB;
+    const u = p.usage;
+    const sizes = u && sizePair(u);
+    for (const key of ['total', 'backups']) put(card.querySelector(`[data-su-size=${key}]`), sizes ? sizes[key] : p.error ? '—' : '…');
+    const why = p.error ? '共享文件夹打不开，算不了' : '正在算占了多少空间';
+    card.querySelector('[data-su-size=total]').parentElement.title = u ? `整个共享文件夹：备份 ${fmtBytes(u.backups)}，分享 ${fmtBytes(u.shares)}，批注和其他 ${fmtBytes(u.total - u.shares - u.backups)}` : why;
+    card.querySelector('[data-su-size=backups]').parentElement.title = u ? '从同事那里备份来的，自动的和自己点的都算。总共占用减去它，就是你自己分享的，加上批注' : why;
+    const note = card.querySelector('.su-note');
+    put(note, autoNote(p, staged));
+    note.classList.toggle('warn', !!(!staged && p.auto.on && p.auto.low));
+  }
+  put($('#su-disk'), diskNote(S.projects));
+}
+
+// openSetup 打开“设置”。改过的点“保存”才生效；打开“分享”文件夹、检查更新是点了就做的。folder 为真时直接换当前项目的共享文件夹
 function openSetup(folder) {
-  const pj = S.project;
-  if (!pj) return; // 刚换了标签页，程序这时没有回应
-  const info = pj.info || {};
-  const ab = pj.autoBackup;
+  if (!S.project) return; // 刚换了标签页，程序这时没有回应
+  const list = S.projects;
   const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
-  const lead = info.lead ? personName(info.lead, info.leadName) : '暂无';
-  const field = (label, value) => `<span><span class="muted">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
   openModal('setup', `
     <h2>设置</h2>
-    <div class="project-summary">${field('项目名', pj.name)}${field('负责人', lead)}${field('验证码', pj.code)}</div>
-    <div class="info-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(pj.shareDir)}</span>
-      ${btn('folder', '打开', 'class="mini" id="su-open" title="打开“分享”文件夹，要给同事看的放进去"')}
-      ${btn('swap', '更换', 'class="mini" id="su-change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')}</div>
-    <p class="hint">同项目的人能看到并备份整个共享文件夹，不只是“分享”里的。别放私人文件。</p>
-    <div id="su-folder" hidden>${pickerHTML('su-picker')}</div>
-    <div class="toggle auto-row"><input type="checkbox" id="su-auto" data-toggle="autoBackup" ${ab.on ? 'checked' : ''}><span><label for="su-auto" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅">自动备份同事的最新视频、图片和音频</label>，单个文件不超过 <input type="text" inputmode="numeric" id="su-limit" maxlength="7" value="${ab.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB
-      <div class="hint">同一个片子有几个版本时，只备份最新的一版。别的文件到“成员”里点“文件”，自己选着备份。</div>
-      <div class="hint" id="su-auto-hint"></div></span></div>
-    <div class="section">
-      <div class="section-title">本机 <span class="hint">（所有项目共用）</span></div>
-      <div class="field-row"><label class="inline-field">用户名<input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label></div>
-      <div class="toggle-row">
-        <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
-        <label class="toggle" title="开机启动时不打开浏览器，图标在${trayPlace()}"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
-      </div>
-      <div class="info-row"><span class="kv"><span class="muted">设备码</span><b>${esc(S.me.code)}</b><span class="hint">重名时用来区分</span></span>
-        <span class="kv"><span class="muted">本机 IP</span><span>${ips}</span></span></div>
-      <div class="info-row"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
+    <div class="su-list">${list.map(setupCard).join('')}</div>
+    <p class="hint" id="su-disk"></p>
+    <p class="hint">自动备份只存同事最新的视频、图片和音频，同一个片子有几个版本时只存最新的一版。同项目的人能看到并备份整个共享文件夹，不只是“分享”里的，别放私人文件。</p>
+    <div class="su-pj su-mine">
+      <label class="su-field"><span class="muted">用户名</span><input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label>
+      <span class="su-field" title="重名时用来区分"><span class="muted">设备码</span><b>${esc(S.me.code)}</b></span>
+      <span class="su-field su-ips"><span class="muted">本机 IP</span><span>${ips}</span></span>
+      <div class="su-ver"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
     </div>
-    <div class="modal-actions"><span class="error" id="su-err"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`,
-  { dirty: () => !saving && (formDirty() || (!!picker?.path && picker.path !== pj.shareDir)) });
+    <div class="modal-actions su-foot"><span class="error" id="su-err"></span>
+      <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
+      <label class="toggle" title="开机启动时不打开浏览器，图标在${trayPlace()}"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
+      <span class="spacer"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`,
+  { dirty: () => !saving && (formDirty() || moved()) });
   const err = $('#su-err');
   const save = $('#su-ok');
+  const box = $('#modal-box');
+  const card = (id) => [...document.querySelectorAll('.su-pj')].find((x) => x.dataset.su === id);
   let saving = false;
-  let picker = null;
-  const change = () => {
-    $('#su-folder').hidden = false;
-    $('#su-change').hidden = true;
+  let picker = null; // 正在给 moving 这个项目选新的共享文件夹，一次只换一个
+  let moving = null;
+  const moved = () => !!picker?.path && picker.path !== moving.shareDir;
+  const change = (p) => {
+    if (moving) { // 换成给另一个项目选
+      card(moving.id).querySelector('.su-pick').innerHTML = '';
+      card(moving.id).querySelector('[data-su-act=change]').hidden = false;
+    }
+    moving = p;
+    card(p.id).querySelector('.su-pick').innerHTML = pickerHTML('su-picker');
+    card(p.id).querySelector('[data-su-act=change]').hidden = true;
     save.disabled = true;
-    picker = mountPicker('su-picker', pj.shareDir, err);
+    picker = mountPicker('su-picker', p.shareDir, err);
     picker.onpick = () => { save.disabled = saving || !picker.path; };
+    card(p.id).scrollIntoView({ block: 'nearest' });
   };
-  $('#su-change').onclick = change;
-  if (folder) change();
-  $('#su-open').onclick = () => post(inP('/open-share', pj.id)).catch((e) => showError(err, e));
+  box.onclick = (e) => {
+    const act = e.target.closest('[data-su-act]')?.dataset.suAct;
+    const p = act && list.find((x) => x.id === e.target.closest('.su-pj').dataset.su);
+    if (!p || saving) return;
+    if (act === 'open') post(inP('/open-share', p.id)).catch((e2) => showError(err, e2));
+    if (act === 'change') change(p);
+  };
+  if (folder) change(list.find((p) => p.id === pid));
   $('#su-cancel').onclick = closeModal;
   $('#su-update').addEventListener('click', updateAction);
   renderUpdateSettings();
-  renderAutoHint();
-  if (pj.brief) refresh();
-  const auto = $('#su-auto');
-  const limit = $('#su-limit');
+  renderSetupProjects();
+  if (!list.every((p) => p.usage || p.error)) refresh(); // 平时的轮询不算占了多少
   const silent = $('[data-toggle=silentStart]');
   const startup = $('[data-toggle=autostart]');
   startup.onchange = () => { silent.disabled = !startup.checked; };
-  auto.onchange = limit.oninput = renderAutoHint;
-  const controls = [...document.querySelectorAll('#modal-box [data-toggle]')].filter((box) => box !== auto);
+  box.onchange = box.oninput = renderSetupProjects;
+  const controls = [...document.querySelectorAll('#modal-box [data-toggle]')];
   save.onclick = async () => {
     if (saving || (picker && !picker.path)) return;
     const nickname = $('#su-name').value.trim();
-    const limitMB = Number(limit.value.trim());
-    const move = picker?.path && picker.path !== pj.shareDir;
+    const move = moved();
+    const autos = list.map((p) => ({ p, on: card(p.id).querySelector('[data-su-auto]').checked, limitMB: Number(card(p.id).querySelector('[data-su-limit]').value.trim()) }));
+    const bad = autos.find(({ limitMB }) => !Number.isInteger(limitMB) || limitMB < 1 || limitMB > 1048576);
     if (!nickname) { err.textContent = '请输入用户名'; return; }
-    if (!Number.isInteger(limitMB) || limitMB < 1 || limitMB > 1048576) { err.textContent = '请填写 1 至 1048576 之间的整数，单位为 MB'; return; }
-    if (move && !await checkFolder(picker, pj.shareError ? '原来的文件夹现在打不开，里面的批注可能带不过去，同事那里有的以后会同步回来。'
+    if (bad) { err.textContent = `${list.length > 1 ? `「${bad.p.name}」的自动备份：` : ''}请填写 1 至 1048576 之间的整数，单位为 MB`; return; }
+    if (move && !await checkFolder(picker, moving.error ? '原来的文件夹现在打不开，里面的批注可能带不过去，同事那里有的以后会同步回来。'
       : '批注和版本记录会一起带过去，原来的文件夹留着不动。里面的文件不会搬，要接着分享的，请自己放进新文件夹的“分享”里。')) return;
     if (saving || !save.isConnected) return; // 确认的时候窗口已经关了
     const changes = controls.filter((box) => box.checked !== box.defaultChecked)
@@ -158,13 +245,12 @@ function openSetup(folder) {
     saving = save.disabled = true;
     let applied = false;
     try {
-      const r = move ? await post(inP('/folder', pj.id), { dir: picker.path }) : {};
+      const r = move ? await post(inP('/folder', moving.id), { dir: picker.path }) : {};
       applied = !!move;
       if (nickname !== S.me.name) { await post('/api/setup', { nickname }); applied = true; }
-      if (auto.checked !== ab.on || limitMB !== ab.limitMB) {
-        const body = { limitMB };
-        if (auto.checked !== ab.on) body.on = auto.checked;
-        await post(inP('/autobackup', pj.id), body);
+      for (const { p, on, limitMB } of autos) {
+        if (on === p.auto.on && limitMB === p.auto.limitMB) continue;
+        await post(inP('/autobackup', p.id), on === p.auto.on ? { limitMB } : { limitMB, on });
         applied = true;
       }
       for (const change of changes) { await post('/api/toggle', change); applied = true; }

@@ -302,6 +302,7 @@ const helpTopics = () => [
   { icon: 'play', title: '看片', brief: '打开、逐帧、快捷键', demo: true, steps: [
     { at: '.video-item, .demo-item', side: 'right', icon: 'film', title: '点一下，打开原片', html: '点文件名，中间就播放原片。名字前的绿点表示对方在线，点名字可以收起他的文件。' },
     { at: '#media-search', side: 'bottom', icon: 'search', title: '搜索文件或成员', html: '输入文件名或用户名，收起来的也能找到。选中一个，或者清空搜索框，列表就恢复原来的样子。' },
+    { at: '#sort-files', side: 'top', icon: 'swap', title: '换一种排法', html: '默认按用户分组。也可以不分人，按文件名或者更新时间排在一起，每个文件下面写着是谁的。' },
     playStep(cur?.kind === 'audio'),
     { at: '#timeline', side: 'top', clear: '#video-area', icon: 'clock', title: '点时间轴，跳到那里', html: '黄色的小竖条是批注的位置，点它直接跳到那条批注。' },
     { at: '#video-meta', side: 'top', clear: '#video-area', icon: 'film', title: '放不了的话，看看格式', html: `视频支持 ${formats('video')}，请导出成 H.264，别的编码浏览器不一定放得了。图片支持 ${formats('image')}。音频支持 ${formats('audio')}。` },
@@ -320,7 +321,7 @@ const helpTopics = () => [
     { at: '#tabs .tab.active', side: 'bottom', icon: 'layers', title: '一个标签就是一个项目', html: '各有自己的文件夹、批注和成员，互不相通。没在看的也照常分享和同步。' },
     { at: '#tabs .active [data-tab-act]', side: 'bottom', icon: 'more', title: '项目菜单', html: '“邀请”复制邀请链接。“改名”以后所有成员都会看到，文件夹的名字不变。“退出”以后不再分享和同步，电脑上的文件夹保留。' },
     { at: '#btn-add', side: 'bottom', icon: 'plus', title: '加入或新建项目', html: '局域网里的项目会自己列出来，选一个，填上验证码就能加入。也可以点“新建”，每个项目用不同的验证码。' },
-    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: '看项目名、负责人和验证码，打开“分享”文件夹，更换共享文件夹，开自动备份。改过的点“保存”才生效。' },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: '每个项目一块：看负责人、验证码和占了多少空间，打开“分享”文件夹，更换共享文件夹，开关自动备份。改过的点“保存”才生效。' },
   ] },
   { icon: 'users', title: '成员', brief: '请同事加入，找不到人时', steps: [
     STEPS.invite(),
@@ -335,7 +336,7 @@ const helpTopics = () => [
   ] },
   { icon: 'download', title: '备份', brief: '选择文件、查看进度', demo: true, steps: [
     { at: '#btn-people', side: 'bottom', icon: 'folder', title: '浏览同事的文件夹', html: '点“成员”，再点在线同事旁边的“文件”。勾选要的文件或整个文件夹，点“备份”。' },
-    { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '存一份到你的“备份”文件夹里。原主人不在线时，别的同事也能从你这里看。' },
+    { at: '[data-vtool=backup], [data-demo=backup]', side: 'right', icon: 'backup', title: '只要这一个，点备份', html: '存一份到你的“备份”文件夹里。原主人不在线时，别的同事也能从你这里看。备份好的会打勾，不要了再点一下，就是“取消备份”。' },
     { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '新文件会自动备份', html: '同事分享的最新版本会自动存一份，太大的要自己点“备份”。不想自动备份，就在“设置”里去掉勾选，再点“保存”。' },
     { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `点“传输”看进度。备份在后台进行，关掉网页也不停。结束以后，“删除”把备份来的文件移到${trashName()}，“清除”只去掉记录，文件保留。` },
   ] },

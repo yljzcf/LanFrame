@@ -53,6 +53,7 @@ type Project struct {
 	members *members
 	inbox   *inbox     // 提醒的已读状态，见 notify.go
 	auto    *autoState // 自动备份，见 backup_auto.go
+	usage   usage      // 占了多少空间，见 share_usage.go
 	dropped *fpSet     // 自己删掉、确认不用恢复的文件，见 backup_gone.go
 	kept    *fpSet     // 原主人不要了、自己的备份要留着的文件，见 backup_gone.go
 

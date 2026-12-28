@@ -4,16 +4,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"lanreview/internal/media"
-	"lanreview/internal/platform"
 	"lanreview/internal/store"
 )
 
@@ -24,6 +21,8 @@ import (
 //     确认不用恢复的记在 dropped.json，以后不再问。
 //  2. 确认过的指纹跟着项目信息发给同事（projectView.Dropped）。没回答、选了恢复的不发。
 //  3. 备份的人那边（unwanted）：收到以后才问要不要清理。清理是移到废纸篓；要留着的记在 kept.json，以后不再问。
+//
+// 这是程序主动问的次序。存着备份的人自己要删，随时可以，见 backup_clean.go，网页会先说清楚原主人回答了没有。
 
 const maxDropped = 1000 // 一次最多告诉同事这么多个，清理掉一批再接着
 
@@ -88,8 +87,18 @@ func (pj *Project) noteReturned() {
 	}
 }
 
-// unwanted 是自己存着的备份里，原主人已经删掉、并且确认不用恢复的。用户说过要留着的不算。
-func (pj *Project) unwanted() []*media.VideoEntry {
+// unwanted 是要问用户清不清理的：原主人不要了的备份，用户说过要留着的不算。
+func (pj *Project) unwanted() []*media.VideoEntry { return pj.unanswered(pj.disowned()) }
+
+func (pj *Project) unanswered(list []*media.VideoEntry) []*media.VideoEntry {
+	if len(list) == 0 || !pj.kept.ready() {
+		return []*media.VideoEntry{}
+	}
+	return slices.DeleteFunc(slices.Clone(list), func(v *media.VideoEntry) bool { return pj.kept.has(v.FP) })
+}
+
+// disowned 是自己存着的备份里，原主人已经删掉、并且确认不用恢复的。
+func (pj *Project) disowned() []*media.VideoEntry {
 	out := []*media.VideoEntry{}
 	dropped := map[string]map[string]bool{} // 原主人 -> 指纹
 	for _, p := range pj.peers() {
@@ -103,11 +112,11 @@ func (pj *Project) unwanted() []*media.VideoEntry {
 			dropped[p.ID][fp] = true
 		}
 	}
-	if len(dropped) == 0 || !pj.kept.ready() {
+	if len(dropped) == 0 {
 		return out
 	}
 	for _, v := range pj.listing() {
-		if v.Origin == "" || !dropped[v.Origin][v.FP] || pj.kept.has(v.FP) {
+		if v.Origin == "" || !dropped[v.Origin][v.FP] {
 			continue
 		}
 		if at := pj.videos.Get(v.FP); at != nil && inBackupDir(at.Dir) { // 自己挪到别处用着的不动
@@ -161,39 +170,7 @@ func (pj *Project) clean(fps []string) (n int, err error) {
 	if err := pj.checkShare(); err != nil {
 		return 0, err
 	}
-	var moved []string
-	for _, v := range pj.unwanted() {
-		at := pj.videos.Get(v.FP)
-		if !slices.Contains(fps, v.FP) || at == nil {
-			continue
-		}
-		st, e := os.Lstat(at.Path())
-		switch {
-		case e != nil:
-			err = cmp.Or(err, e)
-			continue
-		case !sameFile(st, at.Size, at.ModTime):
-			err = cmp.Or(err, fmt.Errorf("「%s」刚刚改动过，没有动", v.Name))
-			continue
-		}
-		if e := trashPath(at.Path()); e != nil { // 系统给的原因可能是英文
-			log.Printf("%s 没能移到%s：%v", at.Path(), platform.TrashName, e)
-			err = cmp.Or(err, fmt.Errorf("「%s」没能移到%s，可能正被别的程序占用，或者没有权限", v.Name, platform.TrashName))
-			continue
-		}
-		moved = append(moved, at.Path())
-		pj.auto.skipFP(v.FP)                 // 自己清理掉的，不再自动备份
-		pj.app.dl.drop(func(j *dlJob) bool { // 传输里那一条也不用留着了
-			return j.Project == pj.id && j.FP == v.FP && !j.Restore && j.finished() && j.active == 0 && !j.removing
-		})
-	}
-	root := filepath.Join(pj.config().ShareDir, store.BackupDirName)
-	removeEmptyDirs(root, root, moved)
-	if len(moved) > 0 {
-		log.Printf("清理了 %d 个原主人已经不要了的备份，比如 %s", len(moved), moved[0])
-		pj.rescanSoon()
-	}
-	return len(moved), err
+	return pj.trashCopies(slices.DeleteFunc(pj.unwanted(), func(v *media.VideoEntry) bool { return !slices.Contains(fps, v.FP) }))
 }
 
 // apiGone 是用户对这些文件的回答：restore 恢复、drop 不用恢复（原主人），clean 清理、keep 留着（存着备份的人）。

@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -24,29 +22,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// fakeID 是一个格式合法、但没有对应电脑的设备 ID。
-func fakeID() string {
-	b, _ := hex.DecodeString(store.RandomHex(32))
-	return base64.RawURLEncoding.EncodeToString(b)
-}
-
-const testCode = "测试项目 001"
-
-// newTestApp 是一个设置好昵称、在一个项目里的实例，不启动发现和同步的后台循环，测试里手动调用。
-func newTestApp(t *testing.T, name string) *App {
-	t.Helper()
-	a, err := newApp(t.TempDir(), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.setNickname(name); err != nil {
-		t.Fatal(err)
-	}
-	addTestProject(t, a, testCode, "测试项目")
-	settleAfter(t, a)
-	return a
-}
-
 // settleAfter：测试结束、删临时文件夹之前，让正在传的停下，等后台的收尾做完。
 func settleAfter(t *testing.T, a *App) {
 	t.Cleanup(func() {
@@ -64,31 +39,6 @@ func settleAfter(t *testing.T, a *App) {
 	})
 }
 
-// addTestProject 让 a 加入一个项目，共享文件夹是新的临时文件夹。
-func addTestProject(t *testing.T, a *App, code, name string) *Project {
-	t.Helper()
-	pj, _, err := a.addProject(context.Background(), newProject{Code: code, Name: name, Dir: t.TempDir(), Join: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	a.dl.bg.Wait() // 加好以后在后台扫描
-	return pj
-}
-
-// restart 像重启过一样，用同一份配置再开一个。共享文件夹由后台打开、扫描，测试里当场做完。
-func restart(t *testing.T, a *App) *App {
-	t.Helper()
-	b, err := newApp(a.dataDir, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	settleAfter(t, b)
-	for _, pj := range b.active() {
-		pj.work(0)
-	}
-	return b
-}
-
 // reopen 从硬盘上重新打开共享文件夹，再把文件查一遍。
 func reopen(t *testing.T, pj *Project) {
 	t.Helper()
@@ -100,29 +50,6 @@ func reopen(t *testing.T, pj *Project) {
 
 // pj 是第一个项目，大多数测试只用一个。
 func (a *App) pj() *Project { return a.active()[0] }
-
-// serve 让 b 能连上 a，返回 a 的地址。
-func serve(t *testing.T, a, b *App) string {
-	t.Helper()
-	srv := httptest.NewServer(a.routes())
-	t.Cleanup(srv.Close)
-	return introduce(a, b, srv.URL)
-}
-
-func introduce(a, b *App, url string) string {
-	addr := strings.TrimPrefix(url, "http://")
-	b.peers.seen(a.me().ID, a.config().Nickname, addr)
-	return addr
-}
-
-// syncFrom 让 b 和 a 同步一轮。
-func syncFrom(b, a *App) {
-	for _, d := range b.peers.Snapshot() {
-		if d.ID == a.me().ID {
-			b.syncPeer(d)
-		}
-	}
-}
 
 // A 在网页上写的批注，B 通过 A 的 /peer/ 接口同步一轮后就有了。
 func TestSyncBetweenApps(t *testing.T) {
@@ -142,22 +69,6 @@ func TestSyncBetweenApps(t *testing.T) {
 	if !b.pj().getStore().Has(created.ID) {
 		t.Fatal("B 没有同步到 A 的批注")
 	}
-}
-
-// annotate 让 a 在网页上写一条批注，返回批注 ID。shot 是截图的文件名，没有就给空的。
-func annotate(t *testing.T, a *App, text, shot string) string {
-	t.Helper()
-	body, _ := json.Marshal(map[string]any{
-		"video":   store.VideoRef{FP: "0123456789abcdef0123456789abcdef", Name: "x.mp4", Owner: stranger, OwnerName: "主人", FPS: 25},
-		"content": store.Content{Frame: 10, Seconds: 0.4, Text: text, Shot: shot},
-	})
-	w := localPost(t, a, "/annotations", string(body))
-	if w.Code != http.StatusOK {
-		t.Fatalf("写批注失败：%d %s", w.Code, w.Body.String())
-	}
-	var created struct{ ID string }
-	json.Unmarshal(w.Body.Bytes(), &created)
-	return created.ID
 }
 
 var testPNG = []byte("\x89PNG\r\n\x1a\n测试图片")

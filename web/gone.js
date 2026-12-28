@@ -1,7 +1,7 @@
 'use strict';
 
 // ---------- 原主人删掉、同事还有备份的文件 ----------
-// 先问原主人是不是误删（S.project.lost）；他确认不用恢复以后，才问存着备份的人要不要清理（S.project.unwanted），见 gone.go。
+// 先问原主人是不是误删（S.project.lost）；他确认不用恢复以后，才问存着备份的人要不要清理（S.project.unwanted），见 backup_gone.go。
 // 在顶部提示一条，点“查看”打开窗口，勾选以后一起回答。
 
 const goneLater = new Set(); // 点过“稍后”的，刷新网页之前不再提示

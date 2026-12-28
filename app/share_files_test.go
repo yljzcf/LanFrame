@@ -13,25 +13,6 @@ import (
 	"lanreview/internal/store"
 )
 
-// writeShareFile 在 a 的共享文件夹里放一个文件，rel 用 / 分隔。
-func writeShareFile(t *testing.T, a *App, rel, content string) string {
-	t.Helper()
-	p := filepath.Join(a.pj().config().ShareDir, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return p
-}
-
-// peerGet 模拟局域网里同一个项目的程序来要东西（带着通行证）。
-func peerGet(a *App, target string, header map[string]string) *httptest.ResponseRecorder {
-	a.sessions.add("通行证", a.pj().id, "")
-	return peerGetWith(a, "通行证", target, header)
-}
-
 func peerGetWith(a *App, token, target string, header map[string]string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", "http://192.168.1.20:28380"+target, nil)
 	r.RemoteAddr = "192.168.1.30:50000"

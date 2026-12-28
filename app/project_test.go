@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"lanreview/internal/store"
 )
@@ -33,42 +32,6 @@ func TestNormalizeCode(t *testing.T) {
 	if projectID(x) == projectID(y) {
 		t.Error("不同的码应该是不同的项目")
 	}
-}
-
-// stranger 是一个没有在场的人。测试里的批注写在他的视频上：那个文件并不存在，写成自己的话，列表里会多一项“文件已不在”。
-var stranger = strings.Repeat("A", 43)
-
-// writeNote 在一个项目里写一条批注，返回批注 ID。
-func writeNote(t *testing.T, pj *Project, text string) string {
-	t.Helper()
-	body := `{"video":{"fp":"0123456789abcdef0123456789abcdef","name":"x.mp4","owner":"` + stranger + `","fps":25},"content":{"frame":1,"seconds":0.04,"text":"` + text + `"}}`
-	w := localDo(pj.app, "POST", "/api/p/"+pj.id+"/annotations", body)
-	var created struct{ ID string }
-	if json.Unmarshal(w.Body.Bytes(), &created); w.Code != http.StatusOK || created.ID == "" {
-		t.Fatalf("写批注失败：%d %s", w.Code, w.Body.String())
-	}
-	return created.ID
-}
-
-// addMedia 在项目的"分享"里放一个已经写完的视频。
-func addMedia(t *testing.T, pj *Project, name, content string) {
-	t.Helper()
-	p := filepath.Join(pj.config().ShareDir, store.OutDirName, name)
-	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	past := time.Now().Add(-time.Hour)
-	os.Chtimes(p, past, past)
-	pj.rescan()
-}
-
-func peerNamed(pj *Project, name string) *Peer {
-	for _, p := range pj.peers() {
-		if p.Name == name {
-			return &p
-		}
-	}
-	return nil
 }
 
 // A 同时在甲、乙两个项目里，B 只在甲，C 只在乙：B 只拿得到甲的视频和批注，C 只拿得到乙的。

@@ -72,21 +72,6 @@ func spyOn(t *testing.T, a, b *App) *spy {
 	return s
 }
 
-// quick 把测试里会等的几个时间改短。
-func quick(t *testing.T) {
-	t.Helper()
-	oldRetry, oldGone, oldStall, oldCheck, oldBeat, oldFree := retryBase, goneAfter, stallTimeout, checkingFrom, beatEvery, freeSpace
-	retryBase, goneAfter = 10*time.Millisecond, 50*time.Millisecond
-	freeSpace = func(string) (uint64, error) { return 100 << 30, nil }
-	t.Cleanup(func() {
-		retryBase, goneAfter, stallTimeout, checkingFrom, beatEvery, freeSpace = oldRetry, oldGone, oldStall, oldCheck, oldBeat, oldFree
-	})
-}
-
-func offline(b, a *App) {
-	b.peers.update(a.me().ID, func(p *Device) { p.LastSeen = 0 })
-}
-
 // until 一边安排传输一边等，直到 ok 返回真。
 func until(t *testing.T, b *App, what string, ok func() bool) {
 	t.Helper()
@@ -96,21 +81,6 @@ func until(t *testing.T, b *App, what string, ok func() bool) {
 		}
 		b.scheduleDownloads()
 	}
-}
-
-// tree 列出“备份”里的所有文件（相对路径，不含隐藏文件）。
-func tree(pj *Project) string {
-	root := filepath.Join(pj.config().ShareDir, store.BackupDirName)
-	out := []string{}
-	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
-		if err == nil && !d.IsDir() && !strings.HasPrefix(d.Name(), ".") {
-			rel, _ := filepath.Rel(root, p)
-			out = append(out, filepath.ToSlash(rel))
-		}
-		return nil
-	})
-	slices.Sort(out)
-	return strings.Join(out, " ")
 }
 
 // parts 列出“备份”里没传完的临时文件。
@@ -125,11 +95,6 @@ func parts(pj *Project) []string {
 	return out
 }
 
-func setTime(t *testing.T, p string, at time.Time) {
-	t.Helper()
-	regressionCheck(t, os.Chtimes(p, at, at))
-}
-
 // ownNames 是“我的分享”里的文件名；under 是 pj 眼里 owner 名下的列表。
 func ownNames(pj *Project) string {
 	mine, _ := pj.videoView()
@@ -139,16 +104,6 @@ func ownNames(pj *Project) string {
 	}
 	slices.Sort(out)
 	return strings.Join(out, " ")
-}
-
-func under(pj *Project, owner string) []*media.VideoEntry {
-	_, peers := pj.videoView()
-	for _, p := range peers {
-		if p.ID == owner {
-			return p.Videos
-		}
-	}
-	return nil
 }
 
 // ---- 自动备份不被等上线的任务挡住（#27） ----
@@ -228,17 +183,6 @@ func TestReplacedFileGivesUp(t *testing.T) {
 	if got := readFile(t, filepath.Join(b.pj().config().ShareDir, store.BackupDirName, "A", "Y.mp4")); got != "第二次导出的 Y，内容不一样" {
 		t.Errorf("自动备份的应该是新导出的：%q", got)
 	}
-}
-
-func findName(t *testing.T, list []*media.VideoEntry, name string) *media.VideoEntry {
-	t.Helper()
-	for _, v := range list {
-		if v.Name == name {
-			return v
-		}
-	}
-	t.Fatalf("列表里没有 %s：%+v", name, list)
-	return nil
 }
 
 // 对方还在整理文件、列表还没取到、或者不在线的同事存着一份时，都不能判定“没了”。

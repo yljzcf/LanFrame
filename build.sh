@@ -19,19 +19,19 @@ rm -rf dist
 mkdir -p dist
 
 # 程序图标（见 tools/appicon）：Mac 版的 iconset，和 Windows 版的资源（图标，以及显示名称和版本号，
-# 防火墙的列表里靠它显示“局域网审片”）。资源放在根目录，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
-trap 'rm -f rsrc_windows_amd64.syso' EXIT
-go run ./tools/appicon -version "$VERSION" -iconset dist/AppIcon.iconset -syso rsrc_windows_amd64.syso
+# 防火墙的列表里靠它显示“局域网审片”）。资源放在 app/ 里，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
+trap 'rm -f app/rsrc_windows_amd64.syso' EXIT
+go run ./tools/appicon -version "$VERSION" -iconset dist/AppIcon.iconset -syso app/rsrc_windows_amd64.syso
 
-GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H=windowsgui" -o "dist/$PACKAGE-windows.exe" .
+GOOS=windows GOARCH=amd64 go build -ldflags "$LDFLAGS -H=windowsgui" -o "dist/$PACKAGE-windows.exe" ./app
 
 APP="dist/局域网审片.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 # Mac 的托盘要用 cgo。分别指定 C 编译器的目标芯片；最低系统版本和 Info.plist 一致（macOS 13，Go 1.26 起的最低要求），
 # 否则 C 编译器会默认用本机的系统版本，旧系统打不开
 export CGO_ENABLED=1 CGO_CFLAGS="-mmacosx-version-min=13.0" CGO_LDFLAGS="-mmacosx-version-min=13.0"
-GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -ldflags "$LDFLAGS" -o dist/mac-arm64 .
-GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -ldflags "$LDFLAGS" -o dist/mac-amd64 .
+GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -ldflags "$LDFLAGS" -o dist/mac-arm64 ./app
+GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -ldflags "$LDFLAGS" -o dist/mac-amd64 ./app
 lipo -create -output "$APP/Contents/MacOS/lan-video-review" dist/mac-arm64 dist/mac-amd64
 rm dist/mac-arm64 dist/mac-amd64
 cp packaging/Info.plist "$APP/Contents/"

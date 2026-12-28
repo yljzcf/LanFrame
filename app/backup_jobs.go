@@ -23,7 +23,7 @@ import (
 	"lanreview/internal/store"
 )
 
-// 从同事电脑上备份文件：同事开放的是共享文件夹（见 files.go），这边由程序在后台传到自己共享文件夹的
+// 从同事电脑上备份文件：同事开放的是共享文件夹（见 share_files.go），这边由程序在后台传到自己共享文件夹的
 // “备份/来源/”里，网页关了也继续；断网、对方离线、程序重启后都从断点接着传。
 // 拿来的媒体是原主人文件的备份（见 backups.go），原主人不在时同事也能从这里看。
 
@@ -98,15 +98,15 @@ type dlJob struct {
 	Local    string    `json:"local"` // 存到本机的文件或文件夹（“备份/来源/…”）
 	Dir      bool      `json:"dir,omitempty"`
 	Files    []*dlFile `json:"files,omitempty"`
-	Listed   bool      `json:"listed,omitempty"`  // 文件太多，清单另存，见 downloads_store.go
+	Listed   bool      `json:"listed,omitempty"`  // 文件太多，清单另存，见 backup_jobs_store.go
 	Skipped  []string  `json:"skipped,omitempty"` // 对方读不了的子文件夹，没有备份
 	Created  int64     `json:"created"`
 	DoneAt   int64     `json:"doneAt,omitempty"` // 结束的时间，成功、失败都算；自己取消的不算
 	Canceled bool      `json:"canceled,omitempty"`
 	// 列表上点“备份”建的任务：按指纹拿，原主人（Peer）不在时，从在线的、存着备份的同事那里拿
 	FP   string `json:"fp,omitempty"`
-	Auto bool   `json:"auto,omitempty"` // 自动备份的，见 autobackup.go
-	// 自己误删的文件，从同事的备份里拿回来，存回“分享”，见 gone.go。Peer 是自己
+	Auto bool   `json:"auto,omitempty"` // 自动备份的，见 backup_auto.go
+	// 自己误删的文件，从同事的备份里拿回来，存回“分享”，见 backup_gone.go。Peer 是自己
 	Restore bool   `json:"restore,omitempty"`
 	Err     string `json:"err,omitempty"`   // 整个任务停下的原因，比如对方不在项目里了、本机磁盘满了
 	Stuck   bool   `json:"stuck,omitempty"` // 停下是因为本机存不下，见 autoStuck
@@ -758,7 +758,7 @@ func (pj *Project) runDownload(ctx context.Context, j *dlJob, f *dlFile, src sup
 	if !over {
 		return
 	}
-	if !auto { // 自动备份的由 saveLoop 两秒写一次，见 downloads_store.go
+	if !auto { // 自动备份的由 saveLoop 两秒写一次，见 backup_jobs_store.go
 		d.save()
 		pj.flushBackups()
 	} else if err == nil && pj.autoBackup() {

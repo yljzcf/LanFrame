@@ -33,61 +33,6 @@ func downloadPair(t *testing.T, handler func(a *App) http.Handler) (a, b *App, d
 	return a, b, dest
 }
 
-// startBackup 从 peer 那里备份选中的文件和文件夹，返回要告诉用户的话。
-func startBackup(t *testing.T, a *App, peer string, paths ...string) string {
-	t.Helper()
-	note, err := a.pj().startDownloads(peer, paths)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return note
-}
-
-// clearAll 清掉所有已经结束的备份记录。
-func clearAll(t *testing.T, a *App) {
-	t.Helper()
-	ids := []string{}
-	for _, v := range a.downloadsView() {
-		ids = append(ids, v.ID)
-	}
-	if err := a.clearDownloads(ids); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// waitDownloads 不停地安排传输，直到所有备份都结束、收尾也做完，返回备份列表。
-func waitDownloads(t *testing.T, a *App) []dlView {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		a.scheduleDownloads()
-		a.dl.mu.Lock()
-		all := true
-		for _, j := range a.dl.jobs {
-			if !j.finished() || j.active > 0 {
-				all = false
-			}
-		}
-		a.dl.mu.Unlock()
-		if all {
-			a.dl.bg.Wait()
-			return a.downloadsView()
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("10 秒内没备份完：%+v", a.downloadsView())
-	return nil
-}
-
-func readFile(t *testing.T, p string) string {
-	t.Helper()
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(data)
-}
-
 // 整个文件夹拿到"备份/A/"里：子文件夹、中文名照原样；Windows 不认的文件名改掉；隐藏文件不拿；
 // 修改时间和对方一致。再拿一次，已经有的一样的文件不再下；对方改过的另存成"名字 (1)"，不覆盖。
 func TestDownloadFolder(t *testing.T) {

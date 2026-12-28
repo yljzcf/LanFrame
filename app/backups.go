@@ -435,7 +435,7 @@ var errQueued = errors.New("已经在备份了，点左上角“传输”看进�
 
 // startVideoBackup 把同事的一个文件备份到本机的“备份/原主人/…”里（列表上的“备份”）。
 // 按指纹拿：原主人在线、文件还在就从他那里拿，不然从在线的、存着备份的同事那里拿。
-// auto 是程序自动备份的（见 autobackup.go），不是用户点的。
+// auto 是程序自动备份的（见 backup_auto.go），不是用户点的。
 func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	if !media.ValidFP(fp) || owner == "" {
 		return errors.New("文件信息不完整")
@@ -446,7 +446,7 @@ func (pj *Project) startVideoBackup(owner, fp string, auto bool) error {
 	return pj.fetchCopy(owner, fp, auto)
 }
 
-// fetchCopy 按指纹拿一个文件。owner 是自己时是恢复误删的（见 gone.go），存回“分享”，不然存进“备份”。
+// fetchCopy 按指纹拿一个文件。owner 是自己时是恢复误删的（见 backup_gone.go），存回“分享”，不然存进“备份”。
 func (pj *Project) fetchCopy(owner, fp string, auto bool) error {
 	if err := pj.waitScan(); err != nil {
 		return err

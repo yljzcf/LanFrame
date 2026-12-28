@@ -11,13 +11,6 @@ import (
 	"time"
 )
 
-func regressionCheck(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
 func regressionSetTime(t *testing.T, path string, stamp time.Time) {
 	t.Helper()
 	regressionCheck(t, os.Chtimes(path, stamp, stamp))

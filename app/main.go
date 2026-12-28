@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,9 +14,6 @@ import (
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
 )
-
-//go:embed web
-var webFS embed.FS
 
 const defaultPort = 28380
 const appName = "lan-video-review"

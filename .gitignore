@@ -4,9 +4,9 @@ dist/
 # build.sh 打包时临时生成的 Windows 图标资源
 *.syso
 
-# 直接运行 go build 时生成的程序文件
-/lanreview
-/lanreview.exe
+# 在 app/ 里直接运行 go build 时生成的程序文件
+/app/app
+/app/app.exe
 
 # go test 生成的临时文件
 *.test

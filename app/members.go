@@ -32,7 +32,7 @@ type Peer struct {
 	Files    bool                `json:"files"`  // 对方开放了共享文件夹里的文件给同事下载
 	Videos   []*media.VideoEntry `json:"videos"` // nil 表示还没取到列表，网页显示"正在读取文件…"
 	compact  func() peerCatalog  // 仅本机折叠视图使用，随这份快照一起替换
-	dropped  []string            // 他删掉、确认不要了的文件，见 gone.go
+	dropped  []string            // 他删掉、确认不要了的文件，见 backup_gone.go
 }
 
 // member 是这次运行见过的成员。

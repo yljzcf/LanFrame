@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net"
 	"net/http"
 	"os"
@@ -23,6 +22,7 @@ import (
 	"lanreview/internal/media"
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
+	"lanreview/web"
 )
 
 func (a *App) routes() http.Handler {
@@ -44,7 +44,7 @@ func (a *App) routes() http.Handler {
 	peer.HandleFunc("POST /peer/record", a.forPeer((*Project).peerAddRecord))
 	peer.HandleFunc("GET /peer/missing-images", a.forPeer((*Project).peerMissingImages))
 	peer.HandleFunc("POST /peer/image/{name}", a.forPeer((*Project).peerAddImage))
-	// 共享文件夹里的文件，给同事浏览和下载（只读），见 files.go
+	// 共享文件夹里的文件，给同事浏览和下载（只读），见 share_files.go
 	peer.HandleFunc("GET /peer/files", a.forPeer((*Project).peerFiles))
 	peer.HandleFunc("GET /peer/file", a.forPeer((*Project).peerFile))
 	peer.HandleFunc("GET /peer/check/file", a.forPeer((*Project).peerFile))
@@ -68,7 +68,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("POST /api/update/check", a.apiUpdateCheck)
 	api.HandleFunc("POST /api/update/apply", a.apiUpdateApply)
 	api.HandleFunc("POST /api/update/later", a.apiUpdateLater)
-	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 downloads.go
+	// 从同事电脑上拿文件：所有项目共用一个下载列表，见 backup_jobs.go
 	api.HandleFunc("POST /api/downloads/{id}/{action}", a.apiDownloadAction)
 	api.HandleFunc("POST /api/downloads/clear", a.apiClearDownloads)
 	// 项目，见 project.go
@@ -108,14 +108,13 @@ func (a *App) routes() http.Handler {
 	inProject("GET", "/peer-files", (*Project).apiPeerFiles)
 	inProject("POST", "/downloads", (*Project).apiStartDownloads)
 	inProject("POST", "/backup", (*Project).apiBackupVideo)
-	inProject("POST", "/upload", (*Project).apiUpload)      // 存进“分享”，见 upload.go
-	inProject("POST", "/gone/{action}", (*Project).apiGone) // 原主人删掉的文件，见 gone.go
+	inProject("POST", "/upload", (*Project).apiUpload)      // 存进“分享”，见 share_upload.go
+	inProject("POST", "/gone/{action}", (*Project).apiGone) // 原主人删掉的文件，见 backup_gone.go
 	inProject("POST", "/open-share", (*Project).apiOpenShare)
 	inProject("POST", "/open-backup", (*Project).apiOpenBackup)
 	mux.Handle("/api/", localOnly(ownPageOnly(api)))
 
-	web, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /static/", safePage(http.StripPrefix("/static/", http.FileServerFS(web))))
+	mux.Handle("GET /static/", safePage(http.StripPrefix("/static/", http.FileServerFS(web.FS))))
 	mux.HandleFunc("GET /favicon.png", favicon)
 	mux.Handle("GET /{$}", safePage(http.HandlerFunc(a.index)))
 	return a.noteInbound(mux)

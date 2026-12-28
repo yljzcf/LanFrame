@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const web = (file) => fs.readFileSync(path.join(__dirname, '../web', file), 'utf8');
+const web = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const scripts = [...web('index.html').matchAll(/<script src="\/static\/([^"]+)"><\/script>/g)]
   .map(([, filename]) => new vm.Script(web(filename), { filename }));
 
@@ -1595,7 +1595,7 @@ test('点“更新”马上显示正在更新；没换成时说原因，程序�
 });
 
 test('按钮都是图标加两个字，网页里没有已经去掉的功能和旧说法', () => {
-  const files = fs.readdirSync(path.join(__dirname, '../web')).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith('guide'));
+  const files = fs.readdirSync(__dirname).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith('guide'));
   for (const f of files) {
     const text = web(f);
     const labels = [...text.matchAll(/\bbtn\((?:'[\w-]+'|[^,()]+), '([^']*)'/g), ...text.matchAll(/<use href="#i-[\w-]+"\/><\/svg><span>([^<$]*)<\/span>/g)].map((m) => m[1]);

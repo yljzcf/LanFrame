@@ -1,6 +1,6 @@
 // appicon 生成打包要用的程序图标，和 Windows 版的版本信息，由 build.sh 调用：
 //
-//	go run ./tools/appicon -version 0.8.0 -iconset dist/icon/AppIcon.iconset -syso rsrc_windows_amd64.syso
+//	go run ./tools/appicon -version 0.8.0 -iconset dist/AppIcon.iconset -syso app/rsrc_windows_amd64.syso
 //
 // -iconset 是 Mac 版的图标文件夹，build.sh 再用 iconutil 转成 .icns；
 // -syso 是 Windows 版的图标和版本信息，放在 main 包的目录里，编译 Windows 版时 Go 会自动把它链接进 .exe。

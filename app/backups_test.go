@@ -14,22 +14,6 @@ import (
 	"lanreview/internal/store"
 )
 
-// localPost 模拟本机网页发来的修改请求，path 是第一个项目里的接口。
-func localPost(t *testing.T, a *App, path, body string) *httptest.ResponseRecorder {
-	t.Helper()
-	return localDo(a, http.MethodPost, "/api/p/"+a.pj().id+path, body)
-}
-
-func localDo(a *App, method, target, body string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "http://localhost:28380"+target, strings.NewReader(body))
-	r.RemoteAddr = "127.0.0.1:50000"
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	r.Header.Set("X-LanFrame", "1")
-	w := httptest.NewRecorder()
-	a.routes().ServeHTTP(w, r)
-	return w
-}
-
 func findEntry(list []*media.VideoEntry, fp string) *media.VideoEntry {
 	for _, e := range list {
 		if e.FP == fp {

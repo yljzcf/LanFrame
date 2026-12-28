@@ -11,33 +11,6 @@ import (
 	"lanreview/internal/store"
 )
 
-// autoPair 是 A（分享）和 B（开了自动备份，上限 1MB）。B 已经和 A 同步过一轮。
-func autoPair(t *testing.T) (a, b *App) {
-	t.Helper()
-	oldBase, oldFree := retryBase, freeSpace
-	retryBase = 10 * time.Millisecond
-	freeSpace = func(string) (uint64, error) { return 100 << 30, nil }
-	t.Cleanup(func() { retryBase, freeSpace = oldBase, oldFree })
-	a, b = newTestApp(t, "A"), newTestApp(t, "B")
-	serve(t, a, b)
-	if w := localPost(t, b, "/autobackup", `{"on":true,"limitMB":1}`); w.Code != http.StatusOK {
-		t.Fatal(w.Body.String())
-	}
-	return a, b
-}
-
-// runAuto 同步一轮，再反复安排自动备份，直到没有可做的。返回 B 的"备份/A"里有哪些文件。
-func runAuto(t *testing.T, a, b *App) string {
-	t.Helper()
-	syncFrom(b, a)
-	for range 10 {
-		b.pj().autoBackup()
-		waitDownloads(t, b)
-		b.pj().rescan()
-	}
-	return backedUp(b)
-}
-
 func backedUp(b *App) string {
 	entries, _ := os.ReadDir(filepath.Join(b.pj().config().ShareDir, store.BackupDirName, "A"))
 	names := []string{}

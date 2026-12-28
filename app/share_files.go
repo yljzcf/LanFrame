@@ -17,7 +17,7 @@ import (
 	"lanreview/internal/store"
 )
 
-// 共享文件夹里的所有文件都给同事浏览和备份（只读），同事的程序在后台传，见 downloads.go。
+// 共享文件夹里的所有文件都给同事浏览和备份（只读），同事的程序在后台传，见 backup_jobs.go。
 
 // maxDeepFiles 是一次能备份的文件夹里最多有多少个文件，防止有人选了一个巨大的文件夹把内存撑爆。
 const maxDeepFiles = 50000

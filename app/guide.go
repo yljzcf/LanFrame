@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"lanreview/internal/update"
+	"lanreview/web"
 )
 
 // downloadDir 是放安装包的文件夹：程序所在的文件夹；Mac 上是 .app 所在的文件夹。
@@ -93,11 +94,11 @@ func (a *App) guideStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int{"port": a.visitorAppPort(r)})
 }
 
-var guideTmpl = template.Must(template.ParseFS(webFS, "web/guide.html"))
+var guideTmpl = template.Must(template.ParseFS(web.FS, "guide.html"))
 
 func (a *App) index(w http.ResponseWriter, r *http.Request) {
 	if isLocal(r) {
-		data, _ := webFS.ReadFile("web/index.html")
+		data, _ := web.FS.ReadFile("index.html")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(data)
 		return

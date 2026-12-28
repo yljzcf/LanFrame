@@ -146,15 +146,6 @@ func TestCheckContentMentions(t *testing.T) {
 	}
 }
 
-func mustIdentity(t *testing.T) *store.Identity {
-	t.Helper()
-	id, _, err := store.LoadIdentity(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return id
-}
-
 // 同事点分享链接时看到的引导页：来源电脑上开着审片程序的话，页面带上那个程序的端口，网页直接跳过去。
 func TestGuideAppPort(t *testing.T) {
 	a, err := newApp(t.TempDir(), 28380)

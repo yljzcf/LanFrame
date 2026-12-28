@@ -65,7 +65,7 @@ type App struct {
 	look     lookout      // 有人在"选择项目"窗口里找附近的项目
 	live     atomic.Bool  // 后台的循环开始跑了。测试里不跑，由测试一步步调用
 	upd      *updater
-	dl       *downloads    // 从同事那里拿的文件，见 downloads.go
+	dl       *downloads    // 从同事那里拿的文件，见 backup_jobs.go
 	perms    *perms        // 系统权限，见 perms.go
 	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
 	reading  chan struct{} // 正在读硬盘查文件的项目占着，见 turn

@@ -17,11 +17,12 @@ func canInstall(exe string) error {
 	return nil
 }
 
-func install(exe, pkg string) (undo func() error, err error) {
+func install(exe, pkg string) (now string, undo func() error, err error) {
 	if err := canInstall(exe); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	return swapExe(exe, pkg)
+	undo, err = swapExe(exe, pkg)
+	return exe, undo, err
 }
 
 func cleanup(exe string) { cleanExe(exe) }

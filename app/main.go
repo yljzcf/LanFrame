@@ -46,6 +46,9 @@ func main() {
 		fatal(startupText(*dataDir, err), err)
 	}
 	logs := openLog(*dataDir)
+	if !*child && installSelf(os.Args[1:]) {
+		return
+	}
 	if !*child && platform.DetachFromApp() {
 		return
 	}
@@ -78,16 +81,13 @@ func main() {
 		openBrowser(url)
 	}
 	platform.KeepAwake()
-	// 开机启动项里记着程序路径，程序被挪过位置的话这里顺便更新。
-	// 只在双击打开（用默认配置目录）时更新：用 -data 另开的开发测试实例不能把启动项改成指向自己；
-	// 开机启动本身带着 -data，路径一定是对的，也不用更新
-	if defaultData && platform.AutostartEnabled() {
-		if err := platform.SetAutostart(true, app.autostartArgs()); err != nil {
-			log.Printf("更新开机启动项失败：%v", err)
-		}
-	}
-	if inUse {
-		time.AfterFunc(copiesAfter, app.cleanCopies)
+	if inUse { // 用 -data 另开的开发测试实例，不能把开机启动项改成指向自己，也不清理
+		app.setupStartup()
+		go func() {
+			<-app.perms.asked // 清理“下载”里的，系统会询问；第一次打开时先让引导页说清楚
+			time.Sleep(copiesAfter)
+			app.cleanCopies()
+		}()
 	}
 	if *noTray {
 		select {}

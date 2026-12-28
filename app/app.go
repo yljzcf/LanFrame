@@ -22,7 +22,6 @@ import (
 
 	"fyne.io/systray"
 	"lanreview/internal/media"
-	"lanreview/internal/platform"
 	"lanreview/internal/store"
 )
 
@@ -31,6 +30,7 @@ type Config struct {
 	Projects    []ProjectConfig `json:"projects,omitempty"` // 参加的项目，见 project.go
 	ManualPeers []string        `json:"manualPeers,omitempty"`
 	SilentStart bool            `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
+	StartupSet  bool            `json:"startupSet,omitempty"`  // 已经替用户打开过开机启动、静默运行，见 setup.go
 	PermsAsked  bool            `json:"permsAsked,omitempty"`  // 第一次打开时的系统权限已经问过，见 perms.go
 }
 
@@ -205,7 +205,7 @@ func (a *App) autostartArgs() []string {
 }
 
 func (a *App) setAutostart(on bool) error {
-	err := platform.SetAutostart(on, a.autostartArgs())
+	err := writeAutostart(on, a.autostartArgs())
 	a.changed()
 	return err
 }

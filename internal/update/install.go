@@ -31,7 +31,7 @@ var current = func() (string, error) {
 	return exe, nil
 }
 
-// CanInstall 判断能不能原地替换正在运行的程序，不能时返回原因（用户能照着做的话）。
+// CanInstall 判断能不能自动换上新版本，不能时返回原因（用户能照着做的话）。
 func CanInstall() error {
 	exe, err := current()
 	if err != nil {
@@ -61,11 +61,11 @@ func Replace(pkg string, args []string, watch time.Duration) error {
 }
 
 func replace(exe, pkg string, args []string, watch time.Duration) error {
-	undo, err := install(exe, pkg)
+	now, undo, err := install(exe, pkg)
 	if err != nil {
 		return err
 	}
-	if err = start(exe, args, watch); err == nil {
+	if err = start(now, args, watch); err == nil {
 		return nil
 	}
 	log.Printf("更新：换上的新版本打不开，换回旧版本：%v", err)

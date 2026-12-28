@@ -26,6 +26,15 @@ func TestLaunchAgent(t *testing.T) {
 	if out, err := exec.Command("plutil", "-lint", autostartPath()).CombinedOutput(); err != nil {
 		t.Fatalf("plist 格式不对：%s", out)
 	}
+	// 没有变就不重写，免得系统又提示一次
+	before, _ := os.Stat(autostartPath())
+	os.Chmod(autostartPath(), 0o444)
+	if err := SetAutostart(true, []string{"-child", "-autostart", "-data", "/tmp/有 空格 & 符号"}); err != nil {
+		t.Fatalf("没有变，不应该去写：%v", err)
+	}
+	if after, _ := os.Stat(autostartPath()); !after.ModTime().Equal(before.ModTime()) {
+		t.Fatal("没有变，不应该重写")
+	}
 	if err := SetAutostart(false, nil); err != nil || AutostartEnabled() {
 		t.Fatalf("关闭失败：%v", err)
 	}

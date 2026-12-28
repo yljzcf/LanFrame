@@ -25,3 +25,21 @@ func TestMacLoose(t *testing.T) {
 		}
 	}
 }
+
+// 还没放进“应用程序”的，要先装进去；有意放在别处的不管。
+func TestMacStray(t *testing.T) {
+	const home = "/Users/x"
+	for app, want := range map[string]bool{
+		"/Applications/局域网审片.app":                               false,
+		home + "/Applications/局域网审片.app":                        false,
+		home + "/Downloads/lan-video-review-mac/局域网审片.app":      true,
+		home + "/Desktop/局域网审片.app":                             true,
+		home + "/Desktop/PROJECT/dist/局域网审片.app":                false,
+		"/Volumes/硬盘/局域网审片.app":                                 false,
+		"/private/var/folders/x/AppTranslocation/A/d/局域网审片.app": true,
+	} {
+		if got := macStray(app, home); got != want {
+			t.Errorf("%s：%v，应该是 %v", app, got, want)
+		}
+	}
+}

@@ -28,13 +28,25 @@ import (
 	"unsafe"
 )
 
+// selfApp 是正在运行的 .app，和个人文件夹。不是从 .app 里运行的，ok 是 false。
+func selfApp() (app, home string, ok bool) {
+	exe, err := os.Executable()
+	home, herr := os.UserHomeDir()
+	app, ok = strings.CutSuffix(exe, "/Contents/MacOS/"+filepath.Base(exe))
+	return app, home, ok && err == nil && herr == nil
+}
+
+// Stray 判断正在运行的 .app 是不是还没放进“应用程序”，见 macStray。
+func Stray() bool {
+	app, home, ok := selfApp()
+	return ok && macStray(app, home)
+}
+
 // OtherCopies 是这台电脑上除了正在运行的这份以外，还装着的本程序。正在运行的不在“应用程序”里时不找：
 // 从“下载”里直接打开的只是临时用一下，不能反过来把装好的那份当成多余的。
 func OtherCopies() []Copy {
-	exe, err := os.Executable()
-	home, herr := os.UserHomeDir()
-	self, ok := strings.CutSuffix(exe, "/Contents/MacOS/"+filepath.Base(exe))
-	if err != nil || herr != nil || !ok || !macInstalled(self, home) {
+	self, home, ok := selfApp()
+	if !ok || !macInstalled(self, home) {
 		return nil
 	}
 	mine, err := os.Stat(self)

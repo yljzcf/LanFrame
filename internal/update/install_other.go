@@ -9,7 +9,7 @@ import (
 
 func canInstall(exe string) error { return errors.New("这个系统不支持自动更新") }
 
-func install(exe, pkg string) (func() error, error) { return nil, canInstall(exe) }
+func install(exe, pkg string) (string, func() error, error) { return "", nil, canInstall(exe) }
 
 func cleanup(exe string) {}
 

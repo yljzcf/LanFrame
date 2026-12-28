@@ -11,6 +11,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+// Stray：Windows 版放在哪里都能用、能更新，不用挪。
+func Stray() bool { return false }
+
 // OtherCopies 是这台电脑上除了正在运行的这份以外，还放着的本程序：和它放在一起的，还有“下载”里的。
 // 版本从文件里读，不看文件名：自动更新是原地换掉内容，文件名还是原来的版本号。
 func OtherCopies() []Copy {

@@ -13,6 +13,7 @@ import (
 
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
+	"time"
 )
 
 const defaultPort = 28380
@@ -32,14 +33,15 @@ func main() {
 	restart := flag.Bool("restart", false, "内部使用：自动更新后重启，等旧版本让出端口")
 	flag.Parse()
 
+	base, err := os.UserConfigDir()
 	defaultData := *dataDir == ""
 	if defaultData {
-		base, err := os.UserConfigDir()
 		if err != nil {
 			fatal(startupText("", err), err)
 		}
 		*dataDir = filepath.Join(base, appName)
 	}
+	inUse := err == nil && filepath.Clean(*dataDir) == filepath.Join(base, appName) // 用户平时用的，不是开发测试另开的
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		fatal(startupText(*dataDir, err), err)
 	}
@@ -83,6 +85,9 @@ func main() {
 		if err := platform.SetAutostart(true, app.autostartArgs()); err != nil {
 			log.Printf("更新开机启动项失败：%v", err)
 		}
+	}
+	if inUse {
+		time.AfterFunc(copiesAfter, app.cleanCopies)
 	}
 	if *noTray {
 		select {}

@@ -13,10 +13,10 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8.2</string>
+	<string>0.8.3</string>
 	<!-- 打包时 build.sh 会把两个版本号都换成 VERSION -->
 	<key>CFBundleVersion</key>
-	<string>0.8.2</string>
+	<string>0.8.3</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key>
@@ -26,5 +26,7 @@
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用来发现局域网里的同事，并在同事之间传输视频、批注和文件。</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>用来把这里旧版本的“局域网审片”移到废纸篓；共享文件夹放在“下载”里的话，也要能读写它。</string>
 </dict>
 </plist>

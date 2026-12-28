@@ -9,11 +9,14 @@ import (
 	"runtime"
 	"time"
 
+	"lanreview/internal/platform"
 	"lanreview/internal/update"
 )
 
-// 占端口。程序只能开一个，端口被占着时，要分清是自己已经在运行（又双击了一次、下载了新版直接打开），
-// 还是真的被别的程序占了，给用户的话完全不同。
+// 占端口。程序只能开一个，端口被占着时，要分清是谁：
+//   - 自己已经在运行，又双击了一次：打开它的界面；
+//   - 旧版本在运行，下载了新版直接打开：请旧版本退出，接替它；
+//   - 真的被别的程序占了：告诉用户。
 
 // launch 是这次启动的情况。
 type launch struct {
@@ -30,10 +33,13 @@ var (
 	waitRestart = 20 * time.Second // 自动更新后，等旧版本让出端口
 	waitSilent  = 2 * time.Minute  // 连得上、但还没有回应的
 	waitOther   = 4 * time.Second  // 别的程序占着的，可能只是临时占一下
+	quitRunning = platform.QuitListener
 )
 
 // claimPort 占住端口。返回的都是 nil 表示这里不用启动了：已经有一个在运行。错误是给用户看的话。
 func claimPort(l launch) (net.Listener, error) {
+	var old string      // 正在接替的旧版本
+	var asked time.Time // 什么时候请它退出的
 	for begin := time.Now(); ; time.Sleep(portRetry) {
 		ln, err := net.Listen("tcp", l.addr)
 		if err == nil {
@@ -49,13 +55,24 @@ func claimPort(l launch) (net.Listener, error) {
 			}
 			continue
 		}
-		switch who, ver := whoHas(l.port); {
-		case who == portOurs && update.Newer(version, ver):
-			log.Printf("旧版本 %s 正在运行，这次打开的是 %s", ver, version)
-			if l.quiet {
-				return nil, nil
+		who, ver := whoHas(l.port)
+		older := who == portOurs && update.Newer(version, ver)
+		switch {
+		case older && l.quiet:
+			log.Printf("旧版本 %s 正在运行，这次启动的是 %s", ver, version)
+			return nil, nil
+		case older && old == "": // 用户双击打开了新版，就是要换成它，和点“更新”一样
+			log.Printf("旧版本 %s 正在运行，请它退出，换成 %s", ver, version)
+			old, asked = ver, time.Now()
+			if err := quitRunning(l.port, appName); err != nil {
+				log.Printf("没能请旧版本退出：%v", err)
+				return nil, errOldRunning(ver)
 			}
-			return nil, fmt.Errorf("局域网审片 %s 正在运行。要换成 %s，请先点%s的图标，选“退出”，再打开一次。", ver, version, trayPlace())
+		case old != "" && (older || who != portOurs): // 正在退出，这期间可能没有回应
+			if time.Since(asked) >= waitRestart {
+				log.Printf("等了 %v 旧版本还没退出：%v", waitRestart, err)
+				return nil, errOldRunning(old)
+			}
 		case who == portOurs:
 			if l.quiet {
 				log.Printf("程序已经在运行")
@@ -71,6 +88,11 @@ func claimPort(l launch) (net.Listener, error) {
 			return nil, fmt.Errorf("端口 %d 被其他程序占用，局域网审片无法启动。\n请关闭占用这个端口的程序后再试，或者重启电脑。", l.port)
 		}
 	}
+}
+
+// errOldRunning：旧版本没能自动退出，要用户自己动手。
+func errOldRunning(old string) error {
+	return fmt.Errorf("旧版本 %s 还在运行，没能自动退出。请点%s的图标，选“退出”，再打开一次，就会换成 %s。", old, trayPlace(), version)
 }
 
 // 端口上是谁

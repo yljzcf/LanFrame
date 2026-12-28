@@ -33,6 +33,7 @@ type Peer struct {
 	Videos   []*media.VideoEntry `json:"videos"` // nil 表示还没取到列表，网页显示"正在读取文件…"
 	compact  func() peerCatalog  // 仅本机折叠视图使用，随这份快照一起替换
 	dropped  []string            // 他删掉、确认不要了的文件，见 backup_gone.go
+	listed   bool                // Videos 是从他那里取到的。他的共享文件夹打不开时，Videos 是空的，但不算
 }
 
 // member 是这次运行见过的成员。
@@ -43,6 +44,7 @@ type member struct {
 	files    bool
 	dropped  []string
 	videos   []*media.VideoEntry
+	listed   bool // videos 是从他那里取到的，见 Peer
 	compact  func() peerCatalog
 	at       progress
 }
@@ -200,15 +202,19 @@ func (ms *members) noVideos(id string) {
 	never := p != nil && p.videos == nil
 	ms.mu.Unlock()
 	if never {
-		ms.setVideos(id, []*media.VideoEntry{})
+		ms.putVideos(id, []*media.VideoEntry{}, false)
 	}
 }
 
 func (ms *members) setVideos(id string, videos []*media.VideoEntry) {
+	ms.putVideos(id, videos, videos != nil)
+}
+
+func (ms *members) putVideos(id string, videos []*media.VideoEntry, listed bool) {
 	ms.mu.Lock()
 	defer ms.mu.Unlock()
 	if p := ms.m[id]; p != nil {
-		p.videos = videos
+		p.videos, p.listed = videos, listed
 		p.compact = sync.OnceValue(func() peerCatalog {
 			list := peerCatalog{own: make(map[string]*media.VideoEntry)}
 			for _, e := range videos {
@@ -253,7 +259,7 @@ func (pj *Project) peers() []Peer {
 		d := devices[id] // 退出项目、离线很久的可能已经不记着了，见 roomLocked
 		out = append(out, Peer{
 			ID: id, Name: cmp.Or(d.Name, ms.known[id].Name), Code: store.DeviceCode(id), Addr: d.Addr, Online: m.active && d.Online, Scanning: m.scanning,
-			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos, compact: m.compact, dropped: m.dropped,
+			LastSeen: m.lastSeen, Version: d.Version, Files: m.files, Videos: m.videos, compact: m.compact, dropped: m.dropped, listed: m.listed,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool {

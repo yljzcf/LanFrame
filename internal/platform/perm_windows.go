@@ -57,9 +57,13 @@ func Firewall() PermState {
 	return winFirewallRules(rules, exe)
 }
 
-// OpenPermSettings 打开"允许应用通过 Windows 防火墙"。
+// OpenPermSettings 打开"允许应用通过 Windows 防火墙"，或者系统的通知设置。
 func OpenPermSettings(kind string) error {
-	if kind != PermFirewall {
+	switch kind {
+	case PermNotify:
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", "ms-settings:notifications").Start()
+	case PermFirewall:
+	default:
 		return errors.New("没有这一项设置")
 	}
 	return exec.Command("control.exe", "/name", "Microsoft.WindowsFirewall", "/page", "pageConfigureApps").Start()

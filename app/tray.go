@@ -74,6 +74,7 @@ func (a *App) runTray(url string) {
 		}
 		refresh()
 		a.setOnChange(refresh)
+		go a.startPush(url)
 
 		go func() {
 			for {

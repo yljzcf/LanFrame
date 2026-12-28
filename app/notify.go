@@ -12,6 +12,7 @@ import (
 
 // 提醒：和我有关的批注、回复、@，从批注记录算出来（internal/store/inbox.go）。
 // 每个项目各算各的，已读状态只记在本机配置目录的 projects/项目标记/inbox.json 里，不同步给别的电脑。
+// 新到的弹成系统通知，见 notify_push.go。
 
 const (
 	inboxLimit = 100 // 提醒列表最多给网页这么多条
@@ -35,6 +36,10 @@ type inbox struct {
 	cache  []store.InboxItem // 按批注记录算出来的提醒，记录有变化时重算
 	cached int64             // 算 cache 时批注记录的版本
 	store  *store.Store
+
+	known   map[string]bool // 已经知道有的提醒，见 arrivals
+	knownIn *store.Store    // known 是对着哪个批注库、哪个版本记的
+	knownAt int64
 }
 
 func loadInbox(path string) *inbox {
@@ -64,6 +69,29 @@ func (in *inbox) itemsLocked(st *store.Store, me string) []store.InboxItem {
 		it.Read = in.st.Read[it.ID]
 		out[i] = it
 	}
+	return out
+}
+
+// arrivals 是上次来问以后新到的、还没看过的提醒。刚打开共享文件夹时已经有的不算（openShare 打开时先来问一次）。
+func (in *inbox) arrivals(st *store.Store, me string) (out []store.InboxItem) {
+	if st == nil {
+		return nil
+	}
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	items := in.itemsLocked(st, me)
+	same := in.knownIn == st
+	if same && in.knownAt == in.cached {
+		return nil
+	}
+	known := make(map[string]bool, len(items))
+	for _, it := range items {
+		known[it.ID] = true
+		if same && !it.Read && !in.known[it.ID] {
+			out = append(out, it)
+		}
+	}
+	in.known, in.knownIn, in.knownAt = known, st, in.cached
 	return out
 }
 

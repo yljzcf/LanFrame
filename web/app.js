@@ -102,6 +102,12 @@ document.addEventListener('click', () => { held = null; }, true);
 for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => setTimeout(() => { held = null; }), true);
 const heldIn = (sel) => !!held?.closest?.(sel);
 
+// present：有人正用着这个网页：窗口在最前面，一分钟里动过鼠标、键盘，或者正在播放。
+// 开着网页去吃饭、去用别的软件都不算，这时来的提醒由程序弹系统通知，也不能算看过
+let activeAt = Date.now();
+for (const type of ['pointermove', 'pointerdown', 'keydown', 'wheel']) document.addEventListener(type, () => { activeAt = Date.now(); }, { capture: true, passive: true });
+const present = () => !document.hidden && document.hasFocus() && (Date.now() - activeAt < 60000 || !video.paused);
+
 // ---------- 成员 ----------
 // 一台电脑就是一个人。S.people 是程序给的成员目录：见过的同事、批注里出现过的人（不含自己）。
 let peopleById = new Map();
@@ -189,8 +195,9 @@ async function refresh() {
   const seq = ++stateSeq;
   const asked = pid;
   const view = viewQuery();
+  const watched = present(); // 程序照这个决定由谁来说新提醒，网页也要照同一个，不能两边都不说
   let s;
-  try { s = await api(`/api/state?p=${pid}${document.hidden ? '' : '&v=1'}${modalKind === 'setup' ? '' : '&brief=1'}${view}`); } catch {
+  try { s = await api(`/api/state?p=${pid}${document.hidden ? '' : '&v=1'}${watched ? '&f=1' : ''}${modalKind === 'setup' ? '' : '&brief=1'}${view}`); } catch {
     if (seq > appliedState) stateFails++;
     renderOffline();
     return;
@@ -202,7 +209,7 @@ async function refresh() {
   appliedState = seq;
   if (!s.project && pid) enterProject(''); // 问的时候换了标签页
   if (s.project && s.project.id !== pid) enterProject(s.project.id); // 第一次打开，或者正在看的项目已退出
-  setState(s);
+  setState({ ...s, watched });
   renderTabs();
   renderPageTitle();
   renderProjectBars();
@@ -241,6 +248,7 @@ function setState(s) {
   S = {
     ...s, mine: p.mine || [], peers: p.peers || [], people: p.people || [], counts: p.counts || {},
     annVersion: p.annVersion, shareError: p.shareError,
+    unopened: new Map(Object.entries(p.unopened || {}).map(([id, fps]) => [id, new Set(fps)])), // 同事新放的、还没打开过的
   };
 }
 

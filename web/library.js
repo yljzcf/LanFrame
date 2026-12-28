@@ -62,13 +62,14 @@ function videoRow(v, ownerId, sub, counts, unread, from = '') {
   const n = counts[v.fp] || 0;
   const fresh = unread.get(v.fp) || 0;
   const active = cur && cur.fp === v.fp && cur.owner === ownerId;
+  const unopened = S.unopened.get(ownerId)?.has(v.fp);
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
   const notes = [from && `<span title="${esc(from)}">${esc(from)}</span>`,
     v.old ? `<span title="原主人后来用同名文件换掉了它，这是更早那次导出的备份${esc(holders)}">旧导出 · ${fmtTime(v.modTime)}</span>`
       : v.backup && `<span title="原主人那边现在看不到这个文件，可能删了，也可能他的电脑还没连上。这是同事存着的备份${esc(holders)}">备份版</span>`].filter(Boolean);
-  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}">
-    <span class="name-col"><span class="name" title="${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
+  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''} ${unopened ? 'unopened' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}">
+    <span class="name-col"><span class="name" title="${unopened ? '新文件，还没打开过。' : ''}${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
       ${notes.length ? `<span class="sub-note">${notes.join(' · ')}</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtBytes(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
@@ -260,23 +261,24 @@ function renderVideos() {
     const matched = videos.length;
     if (folded) videos = [];
     const unread = folded && fresh.some((it) => it.video.owner === id);
+    const unopened = folded && S.unopened.get(id)?.size > 0; // 收起来的看不到文件，加粗他的名字
     const loading = !folded && !query && S.project.folded?.[id] != null;
     const skipped = mine && !folded && !query ? skipNotes() : [];
     // 还没有文件时，“上传”和“打开”一起放在下面的说明里
     const upload = mine && total > 0 && !S.shareError && !S.project.opening;
-    groups.push({ id, name, mine, online, folded, current, videos, unread, total, matched, loading, skipped, upload, sending: mine && uploads.has(pid), note: folded ? {} : note });
+    groups.push({ id, name, mine, online, folded, current, videos, unread, unopened, total, matched, loading, skipped, upload, sending: mine && uploads.has(pid), note: folded ? {} : note });
   }
   addGroup(S.me.id, '我的分享', true, S.mine || [], mineNote(), true);
   for (const p of S.peers || []) addGroup(p.id, personName(p.id, p.name), p.online, p.videos || [], peerNote(p));
   const alone = !query && !(S.peers || []).length ? aloneNote() : '';
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp);
-  const key = JSON.stringify([groups, counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading, alone,
+  const key = JSON.stringify([groups, [...S.unopened].map(([id, fps]) => [id, ...fps]), counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading, alone,
     cur?.fp, cur?.owner, backing, tourDemo, sortMode(), S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
   const say = (html, cls = '') => `<div class="empty-group${cls}">${html}</div>`;
   let html = flatList() ? flatHTML(groups, query, say, counts, unreadCounts) : groups.map((g) => {
-    const { folded, unread, note } = g;
+    const { folded, unread, unopened, note } = g;
     let items = g.current ? videoRow(g.current, g.id, false, counts, unreadCounts) : '';
     if (!folded) items += groupVersions(g.videos).map((vs) => vs.map((v, i) => videoRow(v, g.id, i > 0, counts, unreadCounts)).join('')).join('');
     if (g.loading) items += say('正在更新文件…');
@@ -289,7 +291,7 @@ function renderVideos() {
     const head = `<button type="button" class="group-head member-toggle" data-group-owner="${esc(g.id)}"
       aria-expanded="${!folded}" title="${folded ? '展开' : '收起'}${label}的文件">
       <span aria-hidden="true" class="fold-arrow"></span><span class="dot ${g.online ? 'on' : ''}"></span>
-      <span class="group-name">${label}</span>${unread ? '<span class="new-dot" aria-label="有未读提醒"></span>' : ''}
+      <span class="group-name${unopened ? ' unopened' : ''}">${label}</span>${unread ? '<span class="new-dot" aria-label="有未读提醒"></span>' : ''}
       ${g.mine ? '' : total}</button>`;
     // 按钮里不能再放按钮，所以自己这一行外面多一层；点这一行别的地方也是收起、展开
     return (g.mine ? `<div class="mine-head" data-group-owner="${esc(g.id)}">${head}${g.upload ? sideBtn.upload() : ''}${total}</div>` : head) + items;

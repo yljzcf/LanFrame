@@ -25,6 +25,8 @@ function selectVideo(ownerId, fp, ref, entry) {
     ownerName = personName(ownerId, ref.ownerName);
   }
   if (!v) return false;
+  markOpened(ownerId, fp);
+  newAnns.clear();
   stashEditor(true);
   stashReply(true);
   hideShot(); // 上一个文件的截图不能留在这个文件上
@@ -56,6 +58,11 @@ function selectVideo(ownerId, fp, ref, entry) {
   onFrameChanged();
   loadAnns();
   return true;
+}
+
+// markOpened 记下打开过这个文件，列表里不再加粗，见 unopened.go
+function markOpened(owner, fp) {
+  if (S.unopened.get(owner)?.delete(fp)) post(inP('/opened'), { owner, fp }).catch(() => {});
 }
 
 // reloadVideo 打开当前文件：视频、音频交给 <video>，图片交给 <img>。

@@ -12,7 +12,7 @@ import (
 	"lanreview/internal/store"
 )
 
-// fpSet 是用户对一些文件做过的决定（不再自动备份、不用恢复、备份要留着），按指纹记，
+// fpSet 是用户对一些文件做过的决定（不再自动备份、不用恢复、备份要留着）、打开过哪些文件，按指纹记，
 // 存在配置目录的 projects/项目标记/ 里，只在本机用。
 type fpSet struct {
 	path string

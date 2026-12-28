@@ -107,6 +107,7 @@ func (a *App) routes() http.Handler {
 	inProject("POST", "/versions/fixname", (*Project).apiVersionFixName)
 	inProject("GET", "/inbox", (*Project).apiInbox) // 提醒，见 notify.go
 	inProject("POST", "/inbox/read", (*Project).apiInboxRead)
+	inProject("POST", "/opened", (*Project).apiOpened) // 打开过一个文件，见 unopened.go
 	inProject("GET", "/peer-files", (*Project).apiPeerFiles)
 	inProject("POST", "/downloads", (*Project).apiStartDownloads)
 	inProject("POST", "/backup", (*Project).apiBackupVideo)
@@ -402,6 +403,9 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("v") != "" { // 网页看得见，不是在后台的标签页里
 		a.upd.pageVisible()
 	}
+	if r.URL.Query().Get("f") != "" { // 而且有人正在用它
+		a.push.pageWatched()
+	}
 	type brief struct {
 		ID           string   `json:"id"`
 		Name         string   `json:"name"`
@@ -455,6 +459,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		"version":   version,
 		"update":    a.updateState(),
 		"perms":     a.permsView(),
+		"notify":    a.push.now(), // 程序自己能不能弹系统通知，见 notify_push.go
 		"downloads": a.downloadsView(),
 		"projects":  projects,
 		"mismatch":  a.mismatch(), // 在线但版本不能互通的电脑
@@ -503,6 +508,7 @@ func (pj *Project) state(folded map[string]int, keep string) map[string]any {
 		"lost":       pj.lost(),               // 自己的文件没了，同事还有备份：问要不要恢复
 		"unwanted":   pj.unanswered(disowned), // 原主人确认不要了，自己还有备份：问要不要清理
 		"disowned":   disownedFPs,             // 上面这些，加上回答过要留着的：取消备份时说明原主人已经不要了
+		"unopened":   pj.unopened(),           // 同事新放的、还没打开过的文件，列表里加粗
 	}
 	if pj.opening() {
 		resp["opening"] = true

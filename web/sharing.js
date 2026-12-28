@@ -54,8 +54,9 @@ let pendingLink = null; // 打开的文件链接要跳到哪个文件：{ fp, ow
 let pendingInvite = null; // 打开的邀请链接：{ code, name, addr, from }，见 openInvite
 
 function parseLink() {
-  if (location.hash === '#inbox') { // 托盘菜单里的"N 条新提醒"
-    pendingInbox = true;
+  const inbox = location.hash.match(/^#inbox(?:=(.+))?$/); // 托盘菜单里的"N 条新提醒"、系统通知，见 notify_push.go 的 noteLink
+  if (inbox) {
+    pendingInbox = inbox[1] || 'list';
     history.replaceState(null, '', location.pathname);
     return;
   }

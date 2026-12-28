@@ -101,6 +101,7 @@ func OpenPermSettings(kind string) error {
 		PermFolder:   "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders",
 		PermNetwork:  "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_LocalNetwork",
 		PermFirewall: "x-apple.systempreferences:com.apple.Network-Settings.extension?Firewall",
+		PermNotify:   "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=" + launchAgentLabel, // 和 .app 的标识一样
 	}[kind]
 	if url == "" {
 		return errors.New("没有这一项设置")

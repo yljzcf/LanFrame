@@ -67,6 +67,7 @@ type App struct {
 	upd      *updater
 	dl       *downloads    // 从同事那里拿的文件，见 backup_jobs.go
 	perms    *perms        // 系统权限，见 perms.go
+	push     pusher        // 系统通知，见 notify_push.go
 	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
 	reading  chan struct{} // 正在读硬盘查文件的项目占着，见 turn
 
@@ -364,6 +365,7 @@ func (a *App) start() {
 			}
 			time.Sleep(5 * time.Second)
 			a.checkInbox() // 未读数变了就刷新托盘
+			a.pushNotes(time.Now())
 			a.remindUpdate()
 		}
 	}()

@@ -36,7 +36,7 @@ function load(storage = new Map()) {
     return elements.get(key);
   };
   const browser = vm.createContext({
-    document: { ...element(), createElement: element, querySelector: el, body: element() },
+    document: { ...element(), createElement: element, querySelector: el, body: element(), hidden: false, hasFocus: () => true },
     window: element(), navigator: {}, HTMLVideoElement: class {}, ResizeObserver: class { observe() {} },
     localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k), key: (i) => [...storage.keys()][i], get length() { return storage.size; } },
     location: { hash: '', reload() { output.reload = true; } },
@@ -1940,4 +1940,127 @@ test('设置里一个项目的两个占用用同一个单位：都到 1 GB 才�
   assert.equal(pair(120 * G, 0), '120.0 GB|0 GB');
   assert.equal(pair(120 * G, 6148), '120.0 GB|0 GB', '只有 .DS_Store 这类几 KB 的');
   assert.equal(pair(120 * G, M), '122880 MB|1 MB');
+});
+
+// inboxScene 是开着「片段.mp4」、等着收提醒的网页。here 是有没有人正用着它，notify 是程序能不能弹系统通知，web 是浏览器让不让弹
+function inboxScene({ here = true, hidden = false, notify = 'ok', web = 'granted', open = 'fp' } = {}) {
+  const { run, el } = load();
+  run(`globalThis.said = { toast: [], web: [], read: 0, opened: [] }; globalThis.items = [];
+    toast = (text) => said.toast.push(text);
+    refresh = async () => {}; renderComments = () => {};
+    globalThis.Notification = window.Notification = class { constructor(title) { said.web.push(title); } close() {} };
+    Notification.permission = '${web}';
+    api = async (path, opts) => {
+      if (path.endsWith('/inbox/read')) said.read++;
+      if (path.endsWith('/opened')) said.opened.push(JSON.parse(opts.body));
+      return { items };
+    };
+    S.notify = '${notify}';
+    S.projects = [{ id: pid, name: '甲', unread: 0, newest: '', inboxVersion: 1 }];
+    cur = ${open ? `{ fp: '${open}', owner: 'b', kind: 'video', name: '片段.mp4' }` : 'null'}; annVersion = 1;`);
+  // 有没有人在：窗口在不在最前面。poll 是一次轮询，程序和网页都照这时候的来
+  const poll = async (there) => {
+    run(`document.hidden = ${!there && hidden}; document.hasFocus = () => ${there}; S.watched = present()`);
+    await run('checkInbox()');
+  };
+  let n = 0;
+  const arrive = (extra = '') => run(`items = [{ id: 'n${++n}', ann: 'a${n}', root: 'a${n}', kind: 'comment', time: ${n}, author: 'b', authorName: '小乙', text: '第${n}条',
+    frame: 1, video: { fp: 'fp', name: '片段.mp4', owner: 'me' } ${extra}}, ...items]; Object.assign(S.projects[0], { unread: items.length, newest: 'n${n}', inboxVersion: ${n + 1} });`);
+  return { run, el, poll, arrive, here, said: () => JSON.parse(run('JSON.stringify(said)')) };
+}
+
+test('新提醒由谁来说：有人用着网页时页面提示一句，不然程序弹；程序弹不了才由浏览器弹', async () => {
+  for (const [name, opts, toast, web, read] of [
+    ['正看着这个文件', { here: true }, 1, 0, true],
+    ['正看着别的文件', { here: true, open: 'other' }, 1, 0, false],
+    ['网页露在旁边，人在用别的软件', { here: false }, 0, 0, false],
+    ['网页在后台', { here: false, hidden: true }, 0, 0, false],
+    ['程序弹不了，浏览器能弹', { here: false, notify: '' }, 0, 1, false],
+    ['用户没让程序弹，但允许了浏览器', { here: false, notify: 'denied' }, 0, 1, false],
+    ['都弹不了', { here: false, notify: '', web: 'default' }, 0, 0, false],
+  ]) {
+    const s = inboxScene(opts);
+    await s.poll(s.here);
+    s.arrive();
+    await s.poll(s.here);
+    const got = s.said();
+    assert.deepEqual([got.toast.length, got.web.length, got.read > 0], [toast, web, read], name);
+  }
+});
+
+test('人不在时来的批注不算看过，回来以后才算，卡片上写着“新”；换文件就不写了', async () => {
+  const s = inboxScene();
+  await s.poll(false);
+  s.arrive();
+  await s.poll(false);
+  assert.equal(s.said().read, 0);
+  assert.equal(s.run('inboxItems()[0].read'), undefined);
+  assert.equal(s.run('newTag("a1")'), '');
+  await s.poll(true);
+  assert.equal(s.said().read, 1);
+  assert.match(s.run('newTag("a1")'), /新/);
+  assert.equal(s.run('newTag("别的")'), '');
+  s.run('renderTitle = renderMeta = renderVersionBar = applyKind = onFrameChanged = loadAnns = () => {}; cur = null; selectVideo("b", "fp")');
+  assert.equal(s.run('newTag("a1")'), '');
+});
+
+test('开着网页一分钟没动过，算人不在；正在播放的算在', () => {
+  const { run } = load();
+  assert.equal(run('present()'), true);
+  run('activeAt = Date.now() - 61000');
+  assert.equal(run('present()'), false);
+  run('video.paused = false');
+  assert.equal(run('present()'), true);
+  run('document.hasFocus = () => false');
+  assert.equal(run('present()'), false);
+});
+
+test('一起来的几条提醒合成一句，不会只看到最后一条', async () => {
+  const s = inboxScene();
+  await s.poll(true);
+  s.arrive(); s.arrive(); s.arrive();
+  await s.poll(true);
+  assert.deepEqual(s.said().toast, ['3 条新提醒，最新的是 小乙 批注了你的视频：第3条']);
+});
+
+test('点系统通知直接跳到那一条，找不到了就打开提醒窗口', async () => {
+  const s = inboxScene();
+  s.run('globalThis.went = []; openInboxItem = (it, p) => went.push([it.id, p]); openInbox = () => went.push("list"); switchProject = async (id) => { went.push(id); return true; }');
+  s.arrive();
+  const click = async (hash) => {
+    s.run(`went.length = 0; location.hash = ${JSON.stringify(hash)}; location.pathname = '/'; globalThis.history = { replaceState() {} }; parseLink()`);
+    await s.poll(true);
+    return JSON.parse(s.run('JSON.stringify(went)'));
+  };
+  assert.deepEqual(await click('#inbox=甲/n1'), [['n1', '甲']]);
+  assert.deepEqual(await click('#inbox=甲/删了'), ['甲', 'list']);
+  assert.deepEqual(await click('#inbox=退出了的/n1'), ['甲', 'list']);
+  assert.deepEqual(await click('#inbox'), ['甲', 'list']);
+});
+
+test('提醒窗口说明为什么弹不了通知、怎么开；能弹的时候什么都不说', () => {
+  for (const [notify, web, says, button] of [
+    ['ok', 'denied', /^$/, /^$/], ['denied', 'granted', /系统没有允许/, /设置/], ['unknown', 'default', /请点“允许”/, /^$/],
+    ['', 'default', /开启通知/, /通知/], ['', 'denied', /地址栏左边/, /^$/], ['', 'granted', /^$/, /^$/],
+  ]) {
+    const { run } = inboxScene({ notify, web });
+    assert.match(run('notifyHint()[0]'), says, `${notify}/${web}`);
+    assert.match(run('notifyHint()[1]'), button, `${notify}/${web}`);
+  }
+});
+
+test('同事新放的文件名字加粗，打开过就不加粗；收起来时加粗他的名字；和提醒的红点分开', async () => {
+  const s = inboxScene({ open: '' });
+  s.run(`setState({ ...S, project: { ...S.project, unopened: { b: ['fp'] } } }); lastListKey = ''; renderVideos()`);
+  const html = () => s.el('#video-list').innerHTML;
+  assert.match(html(), /class="video-item[^"]*unopened"[^>]*data-fp="fp"/);
+  assert.match(html(), /新文件，还没打开过。/);
+  assert.doesNotMatch(html(), /new-dot/);
+  s.run(`setCollapsed('b', true); renderVideos()`);
+  assert.match(html(), /group-name unopened/);
+  s.run(`setCollapsed('b', false); reloadVideo = renderTitle = renderMeta = renderVersionBar = applyKind = onFrameChanged = loadAnns = () => {}; selectVideo('b', 'fp')`);
+  assert.doesNotMatch(html(), /unopened/);
+  assert.deepEqual(s.said().opened, [{ owner: 'b', fp: 'fp' }]);
+  s.run(`cur = null; selectVideo('b', 'fp')`);
+  assert.equal(s.said().opened.length, 1, '打开过的不用再记');
 });

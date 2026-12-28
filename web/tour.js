@@ -331,8 +331,7 @@ const helpTopics = () => [
   { icon: 'bell', title: '提醒', brief: '谁批注了你、@ 了你', steps: [
     STEPS.inbox(),
     { at: '#tabs .tab.active', side: 'bottom', icon: 'layers', title: '别的项目，看标签页', html: '别的项目来了提醒，红色数字出现在它的标签上。' },
-    // 已经允许、已经拒绝的，窗口里没有“通知”按钮
-    'Notification' in window && Notification.permission === 'default' && { at: '#btn-inbox', side: 'right', icon: 'bell', title: '网页在后台时也想收到', html: '点“提醒”窗口里的“通知”，再在浏览器问的时候点允许。新提醒来了，电脑会弹通知。' },
+    { at: '#btn-inbox', side: 'right', icon: 'bell', title: '没看着网页时，电脑会弹通知', html: `${notifyHint()[0] || '网页关着也会弹。点一下通知，直接跳到那条批注。'}` },
   ] },
   { icon: 'download', title: '备份', brief: '选择文件、查看进度', demo: true, steps: [
     { at: '#btn-people', side: 'bottom', icon: 'folder', title: '浏览同事的文件夹', html: '点“成员”，再点在线同事旁边的“文件”。勾选要的文件或整个文件夹，点“备份”。' },

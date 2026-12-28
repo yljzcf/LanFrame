@@ -10,6 +10,7 @@ const (
 	PermFolder   = "folder"   // Mac：访问桌面这类受保护的文件夹
 	PermNetwork  = "network"  // Mac：本地网络。没有的话连不上任何同事，但同事还能连进来
 	PermFirewall = "firewall" // 防火墙允许同事连进来
+	PermNotify   = "notify"   // 弹系统通知。不允许也能用，所以不在 PermKinds 里，见 notify.go
 )
 
 // PermState 是一项权限现在的情况。

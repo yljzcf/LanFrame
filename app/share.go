@@ -182,6 +182,7 @@ func (pj *Project) openShare(dir string, move bool, info *store.ProjectInfo) (st
 		}
 		pj.videos.Reset()
 	}
+	pj.inbox.arrivals(st, pj.app.me().ID) // 已经有的提醒不再弹通知。要在开始同步之前记下，之后到的才算新的
 	pj.mu.Lock()
 	pj.store, pj.versions, pj.backups, pj.sources, pj.shareErr = st, vs, bk, src, ""
 	pj.mu.Unlock()
@@ -352,6 +353,7 @@ func (pj *Project) work(i int) {
 	}
 	pj.rescan()
 	pj.noteReturned()
+	pj.noteFiles()
 	pj.autoBackup()
 	// 清理用不着的图片要把图片文件夹整个读一遍，一分钟一次就够了
 	if st := pj.getStore(); st != nil && i%12 == 0 {

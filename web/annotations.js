@@ -875,7 +875,7 @@ function cardHTML(a, replies) {
     ? btn('history', '历史', 'class="mini" data-act="history" title="改过，点开看修改历史"') : '';
   return `<div class="card ${open ? 'expanded' : ''} ${focused === a.id ? 'active' : ''}" data-id="${esc(a.id)}">
     <div class="card-head">
-      <span class="author">${esc(nameOf(a.author, a.authorName))}</span>
+      <span class="author">${esc(nameOf(a.author, a.authorName))}</span>${newTag(a.id)}
       <span class="spacer"></span>${edited}
       <span class="muted">${fmtTime(a.created)}</span>
     </div>
@@ -897,7 +897,7 @@ function cardHTML(a, replies) {
 function replyHTML(r, open) {
   const to = repliedTo(r);
   return `<div class="reply" data-id="${esc(r.id)}">
-    <div class="reply-head"><span class="author">${esc(nameOf(r.author, r.authorName))}</span>
+    <div class="reply-head"><span class="author">${esc(nameOf(r.author, r.authorName))}</span>${newTag(r.id)}
       <span class="muted">${fmtTime(r.created)}${r.history.length > 1 ? ' · 已修改' : ''}</span></div>
     <div class="text" data-act="expand">${to ? `<span class="reply-to" title="${esc(to.text.slice(0, 120))}">${esc(to.lead)}</span>` : ''}${contentHTML(r.content, open, '')}</div>
     <div class="actions">${r.canEdit ? btn('edit', '修改', 'data-act="edit"') + btn('trash', '删除', 'data-act="delete" class="danger"') : ''}${btn('reply', '回复', `data-act="reply" title="回复 ${esc(nameOf(r.author, r.authorName))} 的这一条"`)}</div>

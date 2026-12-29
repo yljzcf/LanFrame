@@ -106,7 +106,15 @@ input[type=text], textarea {
 #side-top { flex: none; display: flex; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 #side-top button { flex: 1; justify-content: center; padding: 4px 8px; }
 /* 侧栏底部：文件怎么排 */
-#side-foot { flex: none; padding: 8px 10px; border-top: 1px solid var(--line); }
+#side-foot { flex: none; display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); }
+/* 升序、降序：平时三角指着现在的方向，鼠标移上去预览点了以后的方向。刚点完（still）先显示新的方向，移开再回来才预览 */
+#sort-dir { flex: none; padding: 6px; line-height: 0; }
+#sort-dir svg { width: 12px; height: 12px; fill: currentColor; }
+#sort-dir.desc svg { transform: rotate(180deg); }
+@media (hover: hover) {
+  #sort-dir:not(.still):hover svg { transform: rotate(180deg); color: var(--accent); }
+  #sort-dir.desc:not(.still):hover svg { transform: none; }
+}
 #side-foot select { padding: 4px 8px; font-size: 12px; }
 #comments { width: clamp(240px, 28vw, 380px); flex: none; border-left: 1px solid var(--line); display: flex; flex-direction: column; background: var(--panel); }
 #stage { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 12px; }
@@ -147,7 +155,9 @@ button.member-toggle:hover { color: var(--text); background: var(--panel-2); }
 [aria-expanded="true"] > .fold-arrow { transform: translateY(-2px) rotate(45deg); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #555; flex: none; }
 .dot.on { background: var(--ok); }
-.video-item { padding: 7px 12px 7px 26px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
+.video-item, .inbox-item { font: inherit; }
+.video-item:focus-visible, .inbox-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.video-item { border: none; background: transparent; text-align: left; width: 100%; border-radius: 0; padding: 7px 12px 7px 26px; cursor: pointer; display: flex; gap: 8px; align-items: baseline; }
 .video-item:hover { background: var(--panel-2); }
 .video-item.active { background: #2b3a52; }
 .video-item .name-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -183,7 +193,7 @@ select { background: var(--bg); color: var(--text); border: 1px solid var(--line
 .section { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 a { color: var(--accent); }
-#offline-bar { padding: 10px 14px; background: #7a1f1a; color: #fff; border-bottom: 1px solid var(--line); }
+#draft-warning, #offline-bar { padding: 10px 14px; background: #7a1f1a; color: #fff; border-bottom: 1px solid var(--line); }
 /* 程序退出以后，谁在线就不知道了 */
 body.offline .dot.on { background: #555; }
 #share-error {
@@ -247,7 +257,7 @@ body.offline .dot.on { background: #555; }
 .hint { font-weight: normal; font-size: 12px; color: var(--muted); }
 .su-dir { word-break: break-all; flex: 1; min-width: 110px; }
 #project-name { width: 100%; margin-top: 6px; }
-/* “设置”里每个项目一块，四栏：项目名、负责人、验证码、占了多少。第二行的自动备份占前三栏，备份占用和上面的总共占用对齐 */
+/* “设置”里每个项目一块，四栏：项目名、负责人、加入码、占了多少。第二行的自动备份占前三栏，备份占用和上面的总共占用对齐 */
 .su-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
 .su-pj { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(140px, auto); align-items: center; gap: 8px 14px;
   padding: 10px 12px; background: var(--panel-2); border-radius: 7px; }
@@ -358,7 +368,7 @@ body.offline .dot.on { background: #555; }
 .att button { position: absolute; top: -6px; right: -6px; padding: 0 5px; font-size: 11px; border-radius: 50%; }
 /* 已经过期、要重新添加的附图 */
 .att.gone img { opacity: .35; outline: 2px solid var(--danger); }
-.ed-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
+.ed-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; }
 .ed-actions .error { flex: 1; }
 /* 有没发布的草稿时，“批注”按钮上有个点 */
 #btn-annotate { position: relative; }
@@ -492,22 +502,37 @@ body.offline .dot.on { background: #555; }
 .file-row .ftime { font-size: 12px; }
 @media (max-width: 600px) { .file-row .ftime { display: none; } }
 .modal-actions .error { flex: 1; }
+/* 更新说明：几个版本叠在同一格里，窗口按最长的那版定高，切换时大小不变，圆点不会从鼠标底下跑掉 */
+.note-pages { display: grid; }
+.note-page { grid-area: 1 / 1; visibility: hidden; }
+.note-page.on { visibility: visible; }
+.note-page > h3:first-child { margin-top: 4px; }
+.note-dots { display: flex; margin: 0 auto 0 -10px; }
+.note-dot { position: relative; padding: 8px 10px; border: none; background: none; }
+.note-dot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #555; }
+.note-dot:hover::before { background: var(--muted); }
+.note-dot.on::before { background: var(--accent); }
+/* 和左边那个点之间的细线 */
+.note-dot + .note-dot::after { content: ""; position: absolute; top: calc(50% - .5px); right: calc(50% + 4px); width: calc(100% - 8px); height: 1px; background: #555; }
 code { background: var(--bg); padding: 1px 6px; border-radius: 4px; }
 
 /* 提醒窗口 */
+.modal-box:has(> .inbox-list) { display: flex; flex-direction: column; }
+.modal-box:has(> .inbox-list) > :not(.inbox-list) { flex: none; }
 #ib-notify { margin-top: 10px; font-size: 13px; }
-.inbox-list { margin-top: 10px; max-height: 62vh; overflow-y: auto; border-top: 1px solid var(--line); }
-.inbox-item { padding: 9px 4px 9px 18px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
+.inbox-list { margin-top: 10px; max-height: 62vh; min-height: 80px; overflow-y: auto; border-top: 1px solid var(--line); }
+#ib-actions { justify-content: flex-end; }
+#ib-pages:not(:empty) { margin-right: auto; }
+.inbox-item { display: block; width: 100%; background: transparent; text-align: left; border: 0; border-radius: 0; padding: 9px 4px 9px 18px; border-bottom: 1px solid var(--line); cursor: pointer; position: relative; }
 .inbox-item:hover { background: var(--panel-2); }
 .inbox-item.unread::before { content: ""; position: absolute; left: 5px; top: 16px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); }
 .inbox-item .ib-head { display: flex; gap: 6px; align-items: baseline; font-size: 13px; }
 .inbox-item .ib-head .muted { margin-left: auto; font-size: 12px; white-space: nowrap; }
 .inbox-item:not(.unread) .ib-head b { font-weight: normal; }
-.inbox-item .ib-text { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.inbox-item .ib-where { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item .ib-text { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox-item .ib-where { display: block; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inbox-item.unread .ib-text { color: var(--text); }
 .inbox-item:not(.unread) .ib-text { color: var(--muted); }
-.inbox-list + .hint { margin-top: 8px; }
 
 /* 成员窗口 */
 .pp-invite { flex-wrap: nowrap; margin-bottom: 12px; }
@@ -644,7 +669,7 @@ kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--bg)
 .pk-tip.error { color: var(--danger); }
 .modal-box > .modal-actions .spacer + .error:empty { display: none; }
 /* 填的几项：左边名字，右边内容，说明写在内容下面 */
-.pf-line { display: grid; grid-template-columns: 76px minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; margin-bottom: 14px; }
+.pf-line { display: grid; grid-template-columns: 84px minmax(0, 1fr) auto; align-items: center; gap: 5px 10px; margin-bottom: 14px; }
 .pf-line > label, .pf-label { color: var(--muted); }
 .pf-line > input { grid-column: 2 / -1; }
 .pf-line > p { grid-column: 2 / -1; margin: 0; }
@@ -676,8 +701,8 @@ kbd { font: 12px ui-monospace, Menlo, Consolas, monospace; background: var(--bg)
 /* 传输窗口（backups.js）：左上角的“传输”，和备份结束时顶部的提示 */
 #dl-done-bar.bad { background: #3a2222; color: #ffb4ae; }
 #dl-done-actions, #update-actions, #auto-actions { flex: none; margin-left: auto; }
-.dl-top { flex-wrap: nowrap; }
-.dl-top .muted { flex: 1; }
+.dl-top { flex-wrap: wrap; }
+.dl-top .muted { overflow-wrap: anywhere; }
 .dl-list { margin-top: 10px; max-height: 60vh; overflow-y: auto; }
 /* 每一项分两栏：左边文件名、大小和来源，右边状态、按钮。右栏至少留三个按钮的宽度，文件名最长到按钮的左边为止，各项一样长 */
 .dl-item { padding: 10px 6px 10px 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) minmax(min(192px, 40%), auto); gap: 6px 16px; align-items: center; }

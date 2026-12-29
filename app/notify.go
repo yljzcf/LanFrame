@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"sync"
 
 	"lanreview/internal/store"
@@ -15,7 +17,7 @@ import (
 // 新到的弹成系统通知，见 notify_push.go。
 
 const (
-	inboxLimit = 100 // 提醒列表最多给网页这么多条
+	inboxLimit = 100 // 提醒每页条数
 	// 看过的记录里，不在列表里的最多留这么多。共享文件夹打不开、换了文件夹还没同步完时，
 	// 有些提醒只是暂时不在，马上忘掉的话，它们回来以后又全变成没看过的
 	readSpare = 5000
@@ -36,6 +38,8 @@ type inbox struct {
 	cache  []store.InboxItem // 按批注记录算出来的提醒，记录有变化时重算
 	cached int64             // 算 cache 时批注记录的版本
 	store  *store.Store
+	unread int
+	order  []int // 未读在前，同类按时间倒序。只在列表请求时构建
 
 	known   map[string]bool // 已经知道有的提醒，见 arrivals
 	knownIn *store.Store    // known 是对着哪个批注库、哪个版本记的
@@ -55,21 +59,25 @@ func loadInbox(path string) *inbox {
 	return in
 }
 
-// itemsLocked 是当前的提醒，带上已读标记。
+// itemsLocked 借用缓存，持锁期间只读。只有批注变化时才重算。
 func (in *inbox) itemsLocked(st *store.Store, me string) []store.InboxItem {
 	if st == nil {
 		return nil
 	}
 	if v := st.Version(); st != in.store || v != in.cached {
 		in.cache, in.store, in.cached = st.Inbox(me), st, v
+		in.convertLocked()
+		in.unread = 0
+		in.order = nil
+		for i := range in.cache {
+			it := &in.cache[i]
+			it.Read = in.st.Read[it.ID]
+			if !it.Read {
+				in.unread++
+			}
+		}
 	}
-	in.convertLocked()
-	out := make([]store.InboxItem, len(in.cache))
-	for i, it := range in.cache {
-		it.Read = in.st.Read[it.ID]
-		out[i] = it
-	}
-	return out
+	return in.cache
 }
 
 // arrivals 是上次来问以后新到的、还没看过的提醒。刚打开共享文件夹时已经有的不算（openShare 打开时先来问一次）。
@@ -123,31 +131,34 @@ func (in *inbox) trimLocked() {
 	in.st.Read = live
 }
 
-func (in *inbox) saveLocked() {
+func (in *inbox) saveLocked() error {
 	data, _ := json.MarshalIndent(in.st, "", "  ")
 	if err := store.WriteFileAtomic(in.path, data); err != nil {
 		log.Printf("保存提醒的已读记录失败：%v", err)
+		return err
 	}
+	return nil
 }
 
-func (pj *Project) inboxItems() []store.InboxItem {
-	pj.inbox.mu.Lock()
-	defer pj.inbox.mu.Unlock()
-	return pj.inbox.itemsLocked(pj.getStore(), pj.app.me().ID)
+type inboxRow struct {
+	store.InboxItem
+	Label string `json:"label"`
+}
+
+func rowFor(it store.InboxItem) inboxRow {
+	return inboxRow{InboxItem: it, Label: whatHappened(it)}
 }
 
 // inboxSummary 是 /api/state 里的提醒概况：未读数，和最新一条的 ID（变了说明有新提醒，网页再来取列表）。
 func (pj *Project) inboxSummary() (unread int, newest string) {
-	items := pj.inboxItems()
-	for _, it := range items {
-		if !it.Read {
-			unread++
-		}
+	in := pj.inbox
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	items := in.itemsLocked(pj.getStore(), pj.app.me().ID)
+	if len(items) == 0 {
+		return 0, ""
 	}
-	if len(items) > 0 {
-		newest = items[0].ID
-	}
-	return unread, newest
+	return in.unread, items[0].ID
 }
 
 // unreadTotal 是所有项目加起来的未读数，给托盘看。
@@ -173,14 +184,44 @@ func (a *App) checkInbox() {
 }
 
 func (pj *Project) apiInbox(w http.ResponseWriter, r *http.Request) {
-	items := pj.inboxItems()
-	if len(items) > inboxLimit {
-		items = items[:inboxLimit]
+	q := r.URL.Query()
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	in := pj.inbox
+	in.mu.Lock()
+	items := in.itemsLocked(pj.getStore(), pj.app.me().ID)
+	page := make([]inboxRow, 0, min(inboxLimit, len(items)))
+	if id := q.Get("id"); id != "" {
+		for _, it := range items {
+			if it.ID == id {
+				page = append(page, rowFor(it))
+				break
+			}
+		}
+	} else if len(items) != 0 {
+		if in.order == nil {
+			in.order = make([]int, len(items))
+			unread, read := 0, in.unread
+			for i := range items {
+				if items[i].Read {
+					in.order[read] = i
+					read++
+				} else {
+					in.order[unread] = i
+					unread++
+				}
+			}
+		}
+		start := min(max(offset, 0), len(items))
+		for _, i := range in.order[start:][:min(inboxLimit, len(items)-start)] {
+			page = append(page, rowFor(items[i]))
+		}
 	}
-	writeJSON(w, map[string]any{"items": items})
+	version, unread := in.cached, in.unread
+	in.mu.Unlock()
+	writeJSON(w, map[string]any{"items": page, "total": len(items), "version": version, "unread": unread})
 }
 
-// apiInboxRead 记已读：ids 是点过的提醒，fp 是打开过的视频（这个视频的提醒都算看过），all 是"全部已读"（这时列表里的每一条）。
+// apiInboxRead 记已读。网页只传已显示的 ids 或主动选的 all。fp 留给升级前已打开的旧网页。
 func (pj *Project) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		IDs []string
@@ -198,19 +239,31 @@ func (pj *Project) apiInboxRead(w http.ResponseWriter, r *http.Request) {
 	for _, id := range body.IDs {
 		ids[id] = true
 	}
-	changed := false
-	for _, it := range items {
+	var marked []int
+	for i, it := range items {
 		if !it.Read && (body.All || ids[it.ID] || (body.FP != "" && it.Video.FP == body.FP)) {
 			in.st.Read[it.ID] = true
-			changed = true
+			marked = append(marked, i)
 		}
 	}
-	if changed {
+	if len(marked) > 0 {
 		in.trimLocked()
-		in.saveLocked()
+		if err := in.saveLocked(); err != nil {
+			for _, i := range marked {
+				delete(in.st.Read, items[i].ID)
+			}
+			in.mu.Unlock()
+			httpErr(w, errors.New("保存已读状态失败，请检查磁盘空间和文件夹权限"), http.StatusInternalServerError)
+			return
+		}
+		for _, i := range marked {
+			items[i].Read = true
+		}
+		in.unread -= len(marked)
+		in.order = nil
 	}
 	in.mu.Unlock()
-	if changed {
+	if len(marked) > 0 {
 		pj.app.checkInbox()
 	}
 	writeJSON(w, map[string]bool{"ok": true})

@@ -165,14 +165,6 @@ func (pj *Project) drop(fps []string) error {
 	return unsaved(err)
 }
 
-// clean 把几个原主人不要了的备份移到废纸篓，返回移走了几个。只动现在仍然符合的，扫描以后又改动过的不动。
-func (pj *Project) clean(fps []string) (n int, err error) {
-	if err := pj.checkShare(); err != nil {
-		return 0, err
-	}
-	return pj.trashCopies(slices.DeleteFunc(pj.unwanted(), func(v *media.VideoEntry) bool { return !slices.Contains(fps, v.FP) }))
-}
-
 // apiGone 是用户对这些文件的回答：restore 恢复、drop 不用恢复（原主人），clean 清理、keep 留着（存着备份的人）。
 func (pj *Project) apiGone(w http.ResponseWriter, r *http.Request) {
 	var body struct{ FPs []string }
@@ -188,7 +180,12 @@ func (pj *Project) apiGone(w http.ResponseWriter, r *http.Request) {
 	case "drop":
 		err = pj.drop(body.FPs)
 	case "clean":
-		n, err = pj.clean(body.FPs)
+		if err = pj.checkShare(); err == nil {
+			var res cleanResult
+			pj.trashCopies(slices.DeleteFunc(pj.unwanted(), func(v *media.VideoEntry) bool { return !slices.Contains(body.FPs, v.FP) }), &res)
+			writeJSON(w, res)
+			return
+		}
 	case "keep":
 		err = unsaved(pj.kept.add(body.FPs...))
 	default:

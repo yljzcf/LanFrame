@@ -48,6 +48,7 @@ let modalKind = null;   // 开着哪个窗口，没有时是 null
 let modalId = 0;        // 每开、关一次窗口加一，异步操作用它判断窗口还是不是原来那个
 
 // ---------- 小工具 ----------
+const shareScope = '项目成员可以浏览和备份整个共享文件夹中的普通文件，请勿放入私人文件。';
 
 // 扫描、界面图标与帮助使用同一份格式清单。
 const formats = (kind) => (S.formats[kind] || []).join('、').toUpperCase();
@@ -164,8 +165,8 @@ function renderOffline() {
 // 再说正在看的项目的（比如批注记录坏了，已经用上一份恢复）
 let noticeOk = ''; // 点“好的”时告诉程序：看到的是哪一句
 function renderNotice() {
-  const text = S.notice || S.project?.notice || '';
-  noticeOk = S.notice ? '/api/notice/ok' : inP('/notice/ok');
+  const text = S.notice || S.project?.notice || draftNotice;
+  noticeOk = S.notice ? '/api/notice/ok' : S.project?.notice ? inP('/notice/ok') : '';
   $('#notice-bar').hidden = !text;
   if ($('#notice-text').textContent !== text) $('#notice-text').textContent = text;
 }
@@ -180,6 +181,7 @@ function renderProjectBars() {
 }
 $('#btn-notice').onclick = async () => {
   try {
+    if (!noticeOk) { draftNotice = ''; renderNotice(); return; }
     await post(noticeOk);
     await refresh();
   } catch (e) { tell(e.message); }
@@ -242,7 +244,7 @@ async function refresh() {
   if (cur && S.annVersion !== annVersion) await loadAnns();
 }
 
-// setState 记下程序的状态。正在看的项目的东西（列表、成员、批注数……）直接放在 S 上，名称、验证码这些在 S.project 里
+// setState 记下程序的状态。正在看的项目的东西（列表、成员、批注数……）直接放在 S 上，名称、加入码这些在 S.project 里
 function setState(s) {
   const p = s.project || {};
   S = {

@@ -23,9 +23,26 @@ type File struct {
 }
 
 // Manifest 是一个版本的更新清单。Files 的键是系统名（runtime.GOOS 的 windows、darwin）。
+// Notes 是这一版和之前几版更新了什么，新的在前，最多 MaxNotes 版。跟着清单走，从同事那里拿到新版本、连不上外网时也看得到。
 type Manifest struct {
 	Version string          `json:"version"`
+	Notes   []Notes         `json:"notes,omitempty"`
 	Files   map[string]File `json:"files"`
+}
+
+// MaxNotes 是更新说明最多带几个版本。
+const MaxNotes = 3
+
+// Notes 是一个版本的更新说明。
+type Notes struct {
+	Version string      `json:"version"`
+	Groups  []NoteGroup `json:"groups"`
+}
+
+// NoteGroup 是更新说明里的一类（新功能、改进、修复），Items 一句一条，纯文字。
+type NoteGroup struct {
+	Title string   `json:"title"`
+	Items []string `json:"items"`
 }
 
 // signed 是 update.json 的格式。签的是清单原文的字节，不用管 JSON 怎么排版、字段什么顺序。

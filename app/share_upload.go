@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -45,6 +46,10 @@ func (pj *Project) saveUpload(body io.Reader, size int64, name string, mtime int
 	if err := os.Mkdir(out, 0o755); err != nil && !errors.Is(err, fs.ErrExist) { // 用户把“分享”删了
 		return fail(err)
 	}
+	dest, err := os.Lstat(out)
+	if err != nil || !dest.IsDir() {
+		return fail(errors.New("无法确认“分享”文件夹的位置，请检查它是否被替换"))
+	}
 	if free, err := freeSpace(out); err == nil && size > 0 && uint64(size) > free {
 		return fail(fmt.Errorf("磁盘空间不够，这个文件有 %s，只剩 %s", humanSize(size), humanSize(int64(free))))
 	}
@@ -57,6 +62,9 @@ func (pj *Project) saveUpload(body io.Reader, size int64, name string, mtime int
 	}
 	if n == 0 {
 		return fail(errors.New("这个文件是空的"))
+	}
+	if size >= 0 && n != size {
+		return fail(errors.New("文件没有传完整，请重新上传"))
 	}
 	fp, err := media.Fingerprint(part, kind, n)
 	if err != nil {
@@ -75,9 +83,26 @@ func (pj *Project) saveUpload(body io.Reader, size int64, name string, mtime int
 	if err := pj.checkShare(); err != nil {
 		return fail(err)
 	}
-	// 只列一份内容相同的，再存一份只会占地方。“备份”里的不算：那是同事的，现在要当成自己的分享
-	if v := pj.videos.Get(fp); v != nil && !inBackupDir(v.Dir) && fileExists(v.Path()) {
-		return v.Name, true, nil
+	if now, err := os.Lstat(out); err != nil || !os.SameFile(dest, now) {
+		return fail(errors.New("上传期间“分享”文件夹发生了变化，请重新上传"))
+	}
+	// 扫描可能滞后，候选必须重新读盘。备份不算自己的分享。
+	candidate := pj.uploaded[fp]
+	if filepath.Dir(candidate) != out {
+		candidate = ""
+		if v := pj.videos.Get(fp); v != nil && !inBackupDir(v.Dir) {
+			candidate = v.Path()
+		}
+	}
+	if candidate != "" {
+		same, err := sameUpload(candidate, part, fp, n)
+		if err != nil {
+			return fail(err)
+		}
+		if same {
+			return filepath.Base(candidate), true, nil
+		}
+		pj.videos.Recheck(dir, candidate)
 	}
 	path := uniqueName(out, name, false, nil)
 	if err := store.Rename(part, path, 3*time.Second); err != nil {
@@ -87,8 +112,49 @@ func (pj *Project) saveUpload(body io.Reader, size int64, name string, mtime int
 		t := time.UnixMilli(mtime)
 		os.Chtimes(path, t, t)
 	}
+	if pj.uploaded == nil {
+		pj.uploaded = map[string]string{}
+	}
+	pj.uploaded[fp] = path
 	pj.videos.Written(path)
 	return filepath.Base(path), false, nil
+}
+
+// sameUpload 只在确认两份内容相同、核对期间文件没被换掉时才跳过上传。
+func sameUpload(path, part, fp string, size int64) (bool, error) {
+	before, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil || !before.Mode().IsRegular() {
+		return false, errors.New("无法核对已有文件，请检查分享文件夹后重试")
+	}
+	if before.Size() != size {
+		return false, nil
+	}
+	kind := media.KindOf(path)
+	have, err := media.Fingerprint(path, kind, size)
+	if err != nil || have != fp {
+		return false, err
+	}
+	if media.Sampled(kind, size) {
+		a, err := localDigest(context.Background(), path)
+		if err != nil {
+			return false, err
+		}
+		b, err := localDigest(context.Background(), part)
+		if err != nil {
+			return false, err
+		}
+		if a != b {
+			return false, fmt.Errorf("与「%s」的快速指纹相同，但内容不同。请重新导出后再上传", filepath.Base(path))
+		}
+	}
+	after, err := os.Lstat(path)
+	if err != nil || !os.SameFile(before, after) || after.Size() != size || !before.ModTime().Equal(after.ModTime()) {
+		return false, errors.New("核对时已有文件发生了变化，请重新上传")
+	}
+	return true, nil
 }
 
 // writeNew 把 body 写进新文件 path，返回写了多少字节。
@@ -103,6 +169,16 @@ func writeNew(path string, body io.Reader) (int64, error) {
 
 // apiUpload：请求的正文就是文件内容，名字和修改时间在地址里。
 func (pj *Project) apiUpload(w http.ResponseWriter, r *http.Request) {
+	u := pj.app.upd
+	u.mu.Lock()
+	if u.applying {
+		u.mu.Unlock()
+		httpErr(w, errors.New("程序正在更新，请稍后再上传"), http.StatusConflict)
+		return
+	}
+	u.uploads++
+	u.mu.Unlock()
+	defer func() { u.mu.Lock(); u.uploads--; u.mu.Unlock() }()
 	q := r.URL.Query()
 	mtime, _ := strconv.ParseInt(q.Get("mtime"), 10, 64)
 	name, had, err := pj.saveUpload(r.Body, r.ContentLength, q.Get("name"), mtime)

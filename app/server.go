@@ -794,8 +794,9 @@ func (pj *Project) apiAnnotations(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, pj.closed(), http.StatusBadRequest)
 		return
 	}
+	version := st.Version() // 先取版本，读取期间有新批注时下次轮询会再取，不能给旧内容标上新版本
 	items, deleted := st.Annotations(r.URL.Query().Get("fp"), pj.app.me().ID)
-	writeJSON(w, map[string]any{"items": items, "deleted": deleted, "version": st.Version()})
+	writeJSON(w, map[string]any{"items": items, "deleted": deleted, "version": version})
 }
 
 // checkContent 检查网页发来的批注内容。@ 的人去掉重复的和自己。

@@ -129,12 +129,17 @@ func imageSequences(paths []string) map[string]bool {
 	return skip
 }
 
+const fpChunk = 4 << 20
+
+// Sampled 表示快速指纹只覆盖文件的一部分，不能用它代替完整内容核对。
+func Sampled(kind string, size int64) bool { return kind == KindVideo && size > 3*fpChunk }
+
 // Fingerprint 算一个文件的指纹，kind 是它的类型（KindOf）。
 //
 // 视频用“文件大小 + 开头、中间、结尾各 4MB”算 SHA-256，几十 GB 的也几乎瞬间算完：重新编码过的视频，大小和文件头一定会变。
 // 音频和图片整个读一遍：WAV 有多大只看时长，换掉中间一小段，大小和三段取样都可能不变，新旧两版就分不出来了。
 func Fingerprint(path, kind string, size int64) (string, error) {
-	const chunk = 4 << 20
+	const chunk = fpChunk
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -142,7 +147,7 @@ func Fingerprint(path, kind string, size int64) (string, error) {
 	defer f.Close()
 	h := sha256.New()
 	binary.Write(h, binary.BigEndian, size)
-	if kind != KindVideo || size <= 3*chunk {
+	if !Sampled(kind, size) {
 		if _, err := io.Copy(h, f); err != nil {
 			return "", err
 		}

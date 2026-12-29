@@ -2,7 +2,7 @@
 
 // ---------- 选择项目 ----------
 // 打开网页先出现这个窗口，点顶栏的“添加”也是它。上面是已经加入的项目，从配置里来，马上就列得出；
-// 下面是局域网里的其他项目，边找边加。选已经加入的就进去，选没加入的就地填验证码，也可以新建一个。
+// 下面是局域网里的其他项目，边找边加。选已经加入的就进去，选没加入的就地填加入码，也可以新建一个。
 // 从邀请链接来的另有一页，直接显示要加入的那一个（openInvite）。
 //
 // 窗口开着时每秒问一次 /api/nearby。被问到，程序就知道有人在找，会马上在局域网里问一遍“谁在”。
@@ -70,14 +70,14 @@ function joinedRow(p) {
 const joinedRows = () => [...activeProjects()].sort((a, b) => (b.id === pid) - (a.id === pid)).map(joinedRow);
 
 function nearRows() {
-  const rows = invite ? [{ key: 'invite', name: invite.name || '同事的项目', who: `${invite.from || '有人'} 邀请你加入`, state: 'on', title: '验证码已经在邀请链接里了，不用填' }] : [];
+  const rows = invite ? [{ key: 'invite', name: invite.name || '同事的项目', who: `${invite.from || '有人'} 邀请你加入`, state: 'on', title: '加入码已经在邀请链接里了，不用填' }] : [];
   for (const ref of nearOrder) {
     const p = near.projects.find((x) => x.ref === ref);
-    // 正在填验证码时他们刚好都下线了，这一行留着：照样能加入，等他们上线再同步
+    // 正在填加入码时他们刚好都下线了，这一行留着：照样能加入，等他们上线再同步
     if (!p && ref !== form?.ref) continue;
     const { name, online, joined } = p || { name: form.name, online: [] };
     if (joined || (invite && name === invite.name && online.includes(invite.from))) continue;
-    rows.push({ key: `n:${ref}`, name, who: online.length ? `${nameList(online)} 在线` : '现在没有人在线', state: online.length ? 'on' : '', title: `加入「${name}」，要填验证码` });
+    rows.push({ key: `n:${ref}`, name, who: online.length ? `${nameList(online)} 在线` : '现在没有人在线', state: online.length ? 'on' : '', title: `加入「${name}」，要填加入码` });
   }
   return rows;
 }
@@ -336,11 +336,11 @@ function whoIs(r) {
 
 // ---------- 加入、新建共用的几项 ----------
 
-const codeHTML = (value, hint, tip = '') => `<div class="pf-line"><label for="pf-code">验证码</label><input type="text" id="pf-code" maxlength="80" autocomplete="off" spellcheck="false" placeholder="${tip}" value="${esc(value)}">
+const codeHTML = (value, hint, tip = '') => `<div class="pf-line"><label for="pf-code">项目加入码</label><input type="text" id="pf-code" maxlength="80" autocomplete="off" spellcheck="false" placeholder="${tip}" value="${esc(value)}">
     <p class="pk-tip">${hint}</p></div>`;
 // 共享文件夹平时只占一行，默认的位置就能用，点“更换”才展开
 const folderHTML = (hint) => `<div class="pf-line"><span class="pf-label">共享文件夹</span><span class="pf-dir" id="pf-dir"></span>${btn('swap', '更换', 'class="mini" id="pf-change" data-pk="folder" title="换个位置放共享文件夹"')}
-    <p class="pk-tip">要给同事看的文件放在这里。同项目的人能看到整个文件夹，别放私人文件。${hint}</p></div>
+    <p class="pk-tip">给同事看的文件放进“分享”子文件夹。${shareScope}${hint}</p></div>
   <div id="pf-folder" hidden>${pickerHTML('pf-picker')}
     <label class="toggle" title="取消勾选就直接用选中的文件夹"><input type="checkbox" id="pf-new" checked><span>在这里新建文件夹</span></label></div>
   <div class="pf-box" id="pf-existing" hidden><p>这个位置已经有这个项目的文件夹，多半是以前加入时留下的。沿用的话，里面的文件会重新共享给同项目的人，包括后来放进去的；直接放在这个文件夹里的，会移到“分享”里。</p>
@@ -386,7 +386,7 @@ function renderForm() {
   const doing = f.kind === 'create' ? '新建' : '加入';
   const ok = $('#pf-ok');
   ok.disabled = !!(f.busy || f.previous || f.used || !path || (f.kind === 'invite' && invite?.state !== 'found'));
-  setBtn(ok, f.busy ? 'clock' : f.kind === 'create' ? 'plus' : 'enter', f.busy ? `${f.used ? '加入' : doing}中…` : doing);
+  setBtn(ok, f.busy ? 'clock' : f.kind === 'create' ? 'plus' : 'enter', f.busy ? '等待' : doing);
 }
 
 function showFolder(on) {
@@ -407,7 +407,7 @@ async function submitForm(reuse = '', other = null) {
   const code = f.code ?? $('#pf-code').value.trim();
   const name = other?.name || (creating ? $('#pf-name').value.trim() : f.name);
   if (creating && !name) { need('#pf-name', '给项目起个名称'); return; }
-  if (!code) { need('#pf-code', creating ? '自己定一个验证码，同事靠它加入' : '填上验证码'); return; }
+  if (!code) { need('#pf-code', creating ? '自己定一个加入码，同事靠它加入' : '填上加入码'); return; }
   const newFolder = !reuse && $('#pf-new').checked;
   f.busy = true; // 从这里起再点就不算了，不然会加两次
   const here = () => modal === modalId && form === f; // 确认、存用户名的时候窗口可能已经关了
@@ -439,7 +439,7 @@ async function submitForm(reuse = '', other = null) {
   if (mine && S.project?.id === r.id) startTour(!creating);
 }
 
-// whyNot 说明没加成的原因。文件夹的问题就展开选择器，码的问题就回到验证码上
+// whyNot 说明没加成的原因。文件夹的问题就展开选择器，码的问题就回到加入码上
 async function whyNot(f, e, code) {
   const err = $('#pf-err');
   if (e.status === 412) { // 这里有这个项目以前的文件夹，路径在错误里
@@ -458,13 +458,13 @@ async function whyNot(f, e, code) {
       err.textContent = '';
       f.used = used;
       renderForm();
-      put('#pf-used', `<p>${used.have ? `你已经在「<b>${esc(used.name)}</b>」里了。` : `这个验证码是「<b>${esc(used.name)}</b>」的，${esc(nameList(used.members))} 在线。`}${used.have ? '' : '要加入它就点“加入”；'}要新建的话，换一个验证码。</p>
+      put('#pf-used', `<p>${used.have ? `你已经在「<b>${esc(used.name)}</b>」里了。` : `这个加入码是「<b>${esc(used.name)}</b>」的，${esc(nameList(used.members))} 在线。`}${used.have ? '' : '要加入它就点“加入”；'}要新建的话，换一个加入码。</p>
         ${used.have ? btn('start', '进入', 'data-pk="use"') : btn('enter', '加入', 'data-pk="use" title="加入这个项目"')}`);
       $('#pf-used').hidden = false;
     } catch { /* 原因已经写着了 */ }
     return;
   }
-  if (/^验证码/.test(e.message) && f.code === undefined) $('#pf-code').select();
+  if (/^加入码/.test(e.message) && f.code === undefined) $('#pf-code').select();
   else if (/文件夹/.test(e.message)) showFolder(true);
 }
 
@@ -474,7 +474,7 @@ function openJoin(p) {
   if (!p) return;
   const box = $('#pk-form');
   const who = p.online.length ? esc(nameList(p.online)) : '同事';
-  box.innerHTML = `${codeHTML('', `请 ${who} 发邀请链接给你，点开就不用填；也可以问他要验证码。`)}${folderHTML('只是来看片的，不用改。')}
+  box.innerHTML = `${codeHTML('', `请 ${who} 发邀请链接给你，点开就不用填；也可以问他要加入码。`)}${folderHTML('只是来看片的，不用改。')}
     <div class="pf-acts"><span class="error" id="pf-err"></span>${btn('x', '取消', 'data-pk="cancel"')}${btn('enter', '加入', 'class="primary" id="pf-ok" data-pk="ok"')}</div>`;
   mountForm({ kind: 'join', ref: p.ref, name: p.name });
   pickSel = `n:${p.ref}`;
@@ -494,8 +494,8 @@ function openCreate() {
   const { name = '', code = '' } = newDraft;
   openModal('create', `<h2>新建项目</h2>
     <div class="pk pf">
-      <div class="pf-line"><label for="pf-name">项目名称</label><input type="text" id="pf-name" maxlength="40" autocomplete="off" placeholder="例如 LAX43" value="${esc(name)}"></div>
-      ${codeHTML(code, '至少 6 位，字母、数字、汉字都行。自己定一个不好猜的，定了不能改。同事靠它加入。')}
+      <div class="pf-line"><label for="pf-name">项目名称</label><input type="text" id="pf-name" maxlength="40" autocomplete="off" placeholder="例如 LAX43" value="${esc(name)}"><p class="pk-tip">同一局域网里使用本程序的人能看到项目名。建议用项目代号。</p></div>
+      ${codeHTML(code, '由你设置，至少 6 个字符，可用汉字、字母或数字。请选不易猜到的组合。创建后不能修改，同事凭此码加入。')}
       <div class="pf-box" id="pf-used" hidden></div>
       ${folderHTML('')}
     </div>
@@ -547,7 +547,7 @@ function showInvite() {
   watchNear();
 }
 
-// seekInvite 按邀请里的验证码找在线的人，addr 是邀请人的地址，自动发现不灵时靠它连上。
+// seekInvite 按邀请里的加入码找在线的人，addr 是邀请人的地址，自动发现不灵时靠它连上。
 // 两边刚打开程序时要过几秒才连得上，先多试一阵，别急着说找不到
 async function seekInvite() {
   const iv = invite;

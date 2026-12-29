@@ -36,6 +36,7 @@ async function startUpload(project, files) {
     showUpload();
     return;
   }
+  const name = projectName(project) || (S.project?.id === project ? S.project.name : project);
   const job = { files, at: 0, sent: 0, xhr: null, stopped: false };
   const notes = [];
   let saved = 0;
@@ -55,12 +56,12 @@ async function startUpload(project, files) {
   }
   uploads.delete(project);
   if (project === pid) renderVideos();
-  const done = saved ? `已上传 ${saved} 个文件到“分享”` : '';
-  if (job.stopped) toast(done ? `已取消，前面传好的 ${saved} 个留着` : '已取消上传');
+  const done = saved ? `已上传 ${saved} 个文件到「${name}」的“分享”文件夹` : '';
+  if (job.stopped) toast(done ? `「${name}」已取消上传，已传好的 ${saved} 个文件保留` : `已取消向「${name}」上传`);
   else if (!notes.length) toast(done);
   if (notes.length) {
     const more = notes.length > 6 ? `\n…… 另外还有 ${notes.length - 6} 个` : '';
-    tell(`${done ? `${done}。\n\n` : ''}${notes.slice(0, 6).join('\n')}${more}`);
+    tell(`${done ? `${done}。\n\n` : `项目「${name}」\n`}${notes.slice(0, 6).join('\n')}${more}`);
   }
   await refresh();
 }

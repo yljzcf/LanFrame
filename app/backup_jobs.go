@@ -1010,7 +1010,8 @@ func (pj *Project) finishFile(j *dlJob, f *dlFile, from, sum string) error {
 	if st, err := os.Lstat(local); err == nil && st.Mode().IsRegular() && st.Size() == f.Size {
 		if have, err := localDigest(context.Background(), local); err == nil && have == sum {
 			os.Remove(part)
-			pj.noteBackup(j, f, from, local)
+			fp := pj.noteBackup(j, f, from, local)
+			pj.getBackups().Verified(fp, sum)
 			d.mu.Lock()
 			f.use(local)
 			d.mu.Unlock()
@@ -1036,6 +1037,7 @@ func (pj *Project) finishFile(j *dlJob, f *dlFile, from, sum string) error {
 		}
 		return errLocal{err}
 	}
+	pj.getBackups().Verified(fp, sum)
 	pj.videos.Written(local)
 	d.mu.Lock()
 	f.got, f.Wrote = f.Size, true
@@ -1281,7 +1283,9 @@ func (a *App) deleteDownload(id string) (res trashResult, err error) {
 	log.Printf("移除了 %s 的备份记录，移走 %d 个文件，%d 个不在原来的位置", j.Name, res.Moved, res.Missing)
 	if pj != nil {
 		if fp != "" && res.Moved > 0 {
-			err = cmp.Or(err, pj.auto.skipFP(fp)) // 自己删掉的，不再自动备份
+			if saveErr := pj.auto.skipFP(fp); saveErr != nil {
+				res.Note = strings.TrimSpace(res.Note + " 文件已移走，但未能保存停止自动备份的设置：" + explain(saveErr).Error())
+			}
 		}
 		pj.rescanSoon() // 移走的文件马上从列表里消失，备份按钮也变回来
 	}
@@ -1294,20 +1298,25 @@ func (a *App) deleteDownload(id string) (res trashResult, err error) {
 func (pj *Project) trash(folder string, wrote []*dlFile, parts []string) (res trashResult, err error) {
 	root := filepath.Join(pj.config().ShareDir, store.BackupDirName)
 	var files, kept []string
+	checked := map[string]os.FileInfo{}
+	unknown := 0
 	for _, f := range wrote {
 		if !inside(root, f.Local) {
-			res.Note = "文件在原来的共享文件夹里，没有移走，只清除了记录"
+			res.Note = "文件在原来的共享文件夹里，没有移走，只移除了记录"
 			return res, nil
 		}
-		switch changed, err := changedLocally(f); {
+		switch info, err := checkedCopy(root, f); {
+		case errors.Is(err, errUnverified):
+			unknown++
 		case errors.Is(err, fs.ErrNotExist):
 			res.Missing++
 		case err != nil:
 			return res, err
-		case changed:
+		case info == nil:
 			kept = append(kept, filepath.Base(f.Local))
 		default:
 			files = append(files, f.Local)
+			checked[f.Local] = info
 		}
 	}
 	switch len(kept) {
@@ -1317,21 +1326,39 @@ func (pj *Project) trash(folder string, wrote []*dlFile, parts []string) (res tr
 	default:
 		res.Note = fmt.Sprintf("「%s」等 %d 个文件在本机改过，已经保留", kept[0], len(kept))
 	}
-	for _, p := range parts {
-		os.Remove(p)
+	if unknown > 0 {
+		res.Note = strings.TrimSpace(res.Note + fmt.Sprintf(" 共 %d 个文件缺少原始校验值，已保留", unknown))
 	}
-	whole := folder != "" && folder != root && inside(root, folder) && len(files) > 0 && onlyFiles(folder, files)
+	for _, p := range parts {
+		if checkBackupPath(root, p) == nil {
+			os.Remove(p)
+		}
+	}
+	whole := folder != "" && folder != root && inside(root, folder) && len(files) > 0 &&
+		checkBackupDir(root, folder) == nil && onlyFiles(folder, files)
 	targets := files
 	if whole {
 		targets = []string{folder}
 	}
 	for _, p := range targets {
+		check := []string{p}
+		if whole {
+			check = files
+		}
+		for _, file := range check {
+			if !pj.stillChecked(root, file, checked[file]) {
+				return res, errors.New("文件或备份位置已经变化，请重新核对")
+			}
+		}
+		if whole && (checkBackupDir(root, folder) != nil || !onlyFiles(folder, files)) {
+			return res, errors.New("文件夹内容已变化，请重新核对")
+		}
 		if err := trashPath(p); err != nil { // 系统给的原因可能是英文
 			log.Printf("%s 没能移到%s：%v", p, platform.TrashName, err)
 			return res, fmt.Errorf("「%s」没能移到%s，可能正被别的程序占用，或者没有权限", filepath.Base(p), platform.TrashName)
 		}
+		res.Moved += len(check)
 	}
-	res.Moved = len(files)
 	if folder != "" && !whole {
 		removeEmptyDirs(root, folder, files)
 	}
@@ -1353,6 +1380,9 @@ func removeEmptyDirs(root, folder string, files []string) {
 func onlyFiles(dir string, files []string) bool {
 	want := map[string]bool{}
 	for _, f := range files {
+		if !inside(dir, f) {
+			return false
+		}
 		want[f] = true
 	}
 	only := true
@@ -1428,7 +1458,7 @@ func (a *App) apiDownloadAction(w http.ResponseWriter, r *http.Request) {
 func (a *App) apiClearDownloads(w http.ResponseWriter, r *http.Request) {
 	var body struct{ IDs []string }
 	if err := readJSON(r, &body); err != nil || len(body.IDs) == 0 {
-		httpErr(w, errors.New("没有选中要清除的记录，请重新打开“传输”再试"), http.StatusBadRequest)
+		httpErr(w, errors.New("没有选中要移除的记录，请重新打开“传输”再试"), http.StatusBadRequest)
 		return
 	}
 	reply(w, a.clearDownloads(body.IDs))

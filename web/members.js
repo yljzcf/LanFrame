@@ -4,7 +4,7 @@
 
 function openPeople() {
   openModal('people', `<h2>成员</h2>
-    <div class="row pp-invite"><span class="muted">把邀请链接发给同事，他点开就能加入「${esc(S.project.name)}」。也可以告诉他验证码 <code>${esc(S.project.code)}</code></span>${btn('users', '邀请', 'class="primary" id="pp-invite" title="复制邀请链接（含验证码），只发给要加入的人"')}</div>
+    <div class="row pp-invite"><span class="muted">把邀请链接发给同事，他点开就能加入「${esc(S.project.name)}」。也可以告诉他加入码 <code>${esc(S.project.code)}</code></span>${btn('users', '邀请', 'class="primary" id="pp-invite" title="复制邀请链接（含加入码），只发给要加入的人"')}</div>
     <div id="people-list" class="people-list"></div>
     <div id="outsiders"></div>
     <div class="section">

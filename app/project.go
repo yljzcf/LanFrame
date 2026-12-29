@@ -22,16 +22,16 @@ import (
 	"lanreview/internal/store"
 )
 
-// 项目：一个验证码就是一个项目（见 auth.go），各有自己的共享文件夹、批注、版本、备份、成员和提醒，互不相通。
+// 项目：一个加入码就是一个项目（见 auth.go），各有自己的共享文件夹、批注、版本、备份、成员和提醒，互不相通。
 // 一台电脑可以同时在几个项目里，都在后台保持在线和同步，网页上的标签页只切换看哪个。
 // 退出不会删除共享目录。
 
 // ProjectConfig 是配置里的一个项目。
 type ProjectConfig struct {
-	ID       string `json:"id"`   // 项目标记，由验证码算出来
+	ID       string `json:"id"`   // 项目标记，由加入码算出来
 	Name     string `json:"name"` // 项目名称，以共享文件夹里的项目信息为准，这里是上次见到的
-	Code     string `json:"code"` // 验证码原文，给成员自己看，好告诉新来的人
-	Key      string `json:"key"`  // 由验证码算出来的密钥，算一次要零点几秒，存下来
+	Code     string `json:"code"` // 加入码原文，给成员自己看，好告诉新来的人
+	Key      string `json:"key"`  // 由加入码算出来的密钥，算一次要零点几秒，存下来
 	ShareDir string `json:"shareDir"`
 	// 自动备份，见 backup_auto.go。默认打开，所以只记用户关掉了的
 	NoAutoBackup bool `json:"noAutoBackup,omitempty"`
@@ -58,11 +58,12 @@ type Project struct {
 	kept    *fpSet     // 原主人不要了、自己的备份要留着的文件，见 backup_gone.go
 	opened  *fpSet     // 打开过的同事的文件，见 unopened.go
 
-	notice     notice      // 要告诉用户的话
-	preparing  int         // 还在列清单或检查副本的备份任务，由 app.projMu 保护
-	rescanning atomic.Bool // 已经排了一次后台扫描，见 rescanSoon
-	working    atomic.Bool // 定时的事还没做完，见 tick
-	shareMu    sync.Mutex  // 打开、更换共享文件夹和扫描，一次只做一样
+	notice     notice            // 要告诉用户的话
+	preparing  int               // 还在列清单或检查副本的备份任务，由 app.projMu 保护
+	rescanning atomic.Bool       // 已经排了一次后台扫描，见 rescanSoon
+	working    atomic.Bool       // 定时的事还没做完，见 tick
+	uploaded   map[string]string // 刚上传、扫描还没跟上的指纹和路径，由 shareMu 保护
+	shareMu    sync.Mutex        // 打开、更换共享文件夹和扫描，一次只做一样
 	mu         sync.Mutex
 	store      *store.Store
 	versions   *media.Versions
@@ -343,7 +344,7 @@ func (a *App) checkFolder(dir, id string, deep bool) error {
 
 // ---- 添加、退出 ----
 
-// foundProject 是按验证码在局域网里找到的项目。
+// foundProject 是按加入码在局域网里找到的项目。
 type foundProject struct {
 	Members []string // 在线的、用着这个码的人
 	Name    string
@@ -415,7 +416,7 @@ func (a *App) askProject(ctx context.Context, key []byte, devices []Device) foun
 				err = a.fetchJSON(req, smallReply, &v)
 			}
 			if err != nil {
-				log.Printf("%s 在用这个验证码，但没问到项目信息：%v", d.Name, err)
+				log.Printf("%s 在用这个加入码，但没问到项目信息：%v", d.Name, err)
 			}
 			v.Name = store.CleanName(v.Name, store.MaxProjectName)
 			mu.Lock()
@@ -443,7 +444,7 @@ type newProject struct {
 	// 用户选了已有的文件夹时，网页上已经确认过把原有的东西挪进"分享"
 	NewFolder bool
 	Join      bool   // 网页上查到有人在用、用户确认过要加入的
-	Ref       string // 从附近的项目里选的：那个项目的 linkRef，验证码要对得上
+	Ref       string // 从附近的项目里选的：那个项目的 linkRef，加入码要对得上
 }
 
 type previousFolder struct{ dir string }
@@ -454,8 +455,8 @@ func (e *previousFolder) Error() string {
 
 var (
 	// errOthersUseCode：用户以为是新建，其实已经有在线的人在用这个码，要先给用户看清楚是谁的项目。
-	errOthersUseCode = errors.New("刚刚发现有人在用这个验证码，请看清楚是不是你要加入的项目")
-	errWrongCode     = errors.New("验证码不对，请核对后再试")
+	errOthersUseCode = errors.New("刚刚发现有人在用这个加入码，请看清楚是不是你要加入的项目")
+	errWrongCode     = errors.New("加入码不对，请核对后再试")
 )
 
 func (a *App) addProject(ctx context.Context, q newProject) (*Project, string, error) {
@@ -631,7 +632,7 @@ func (pj *Project) peerPoke(w http.ResponseWriter, r *http.Request) {
 
 // ---- 本机接口 ----
 
-// apiFindProject 按验证码查一下：是不是已经在这个项目里、有没有在线的人在用。
+// apiFindProject 按加入码查一下：是不是已经在这个项目里、有没有在线的人在用。
 // addr 是邀请链接里带来的邀请人的地址：组播和扫描都找不到他时（不在一个网段、WiFi 屏蔽了），靠它连上。
 func (a *App) apiFindProject(w http.ResponseWriter, r *http.Request) {
 	var body struct{ Code, Addr string }
@@ -683,7 +684,7 @@ func (a *App) apiAddProject(w http.ResponseWriter, r *http.Request) {
 }
 
 // refOf 是对外指代一个项目的标记：写在分享文件的链接里，选项目时也用它区分附近的项目。
-// 由项目密钥算出来，改名以后不变，也看不出验证码和内部的项目标记。
+// 由项目密钥算出来，改名以后不变，也看不出加入码和内部的项目标记。
 func refOf(key []byte) string { return mac(key, "file-link")[:24] }
 
 func (pj *Project) linkRef() string { return refOf(pj.key) }

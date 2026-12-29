@@ -118,7 +118,7 @@ async function startDownload() {
 }
 
 // ---------- 传输 ----------
-// 左上角的“传输”：所有项目的备份，看进度，结束以后重试、删除、清除。
+// 左上角的“传输”：所有项目的备份，看进度，结束以后重试、删除、移除。
 
 // 一项备份的状态，和程序里的 stateLocked 一一对应
 const DL_STATES = {
@@ -129,7 +129,7 @@ const dlState = (d) => (d.state === 'partial' && d.failedN ? `${d.failedN} 个�
 // 恢复自己误删的文件（见 gone.js）走的也是传输，说法换一下
 const dlWord = (d, text) => (d.restore ? text.replace('备份', '恢复') : text);
 const dlActive = (d) => ['queued', 'running', 'checking', 'waiting', 'nospace', 'retrying'].includes(d.state);
-const dlEnded = (d) => ['done', 'partial', 'failed', 'canceled'].includes(d.state); // 正在删除的两样都不算：不能取消，也不能清除
+const dlEnded = (d) => ['done', 'partial', 'failed', 'canceled'].includes(d.state); // 正在删除的两样都不算：不能取消，也不能移除
 const dlBad = (d) => d.state === 'failed' || d.state === 'partial';
 const dlPart = (d) => d.state !== 'done' && d.got > 0 && d.got < d.size; // 有没传完、还留着的部分
 
@@ -177,7 +177,7 @@ function hideDlBar() {
 // announceDownloads 在备份结束时在顶部提示一条，成功、失败都说。自己取消的没有结束时间，不提示
 function announceDownloads(list) {
   const ended = list.filter((d) => d.doneAt);
-  if (dlBar && !ended.some((d) => dlKey(d) === dlBar.key)) hideDlBar(); // 已经重试、清除了，提示跟着收起
+  if (dlBar && !ended.some((d) => dlKey(d) === dlBar.key)) hideDlBar(); // 已经重试、移除了，提示跟着收起
   if (dlSeen === null) dlSeen = new Set(ended.map(dlKey)); // 打开网页之前就结束了的不再提示
   const fresh = ended.filter((d) => !dlSeen.has(dlKey(d)));
   if (!fresh.length) return;
@@ -211,10 +211,13 @@ function openDownloads() {
   hideDlBar(); // 提示说的就在这个窗口里
   dlDrawn = null;
   openModal('downloads', `<h2>传输</h2>
-    <div class="row dl-top"><span class="muted">所有项目的备份都列在这里，关掉网页也接着传。文件存在各个项目的“备份”文件夹里。</span>
-      ${btn('trash', '清理', `data-dl-act="sweep" title="列出原主人那边已经没有的备份，选着移到${trashName()}"`)}${btn('folder', '打开', `data-dl-act="open-dir" title="打开「${esc(S.project.name)}」的“备份”文件夹"`)}</div>
+    <div class="row dl-top"><b>备份文件</b>${btn('trash', '清理', `data-dl-act="sweep" title="核对所有项目的媒体备份，选中后移到${trashName()}"`)}
+      <span class="spacer"></span><span class="muted">当前项目「${esc(S.project.name)}」的备份</span>${btn('folder', '打开', 'data-dl-act="open-dir" title="打开当前项目的备份文件夹"')}</div>
+    <p class="hint">程序运行时，关闭网页也会继续备份。“删除”会将这次备份的文件移到${trashName()}。</p>
+    <b>传输记录</b>
+    <div class="hint">“移除”只去掉一条记录，“清空”作用于所有项目已结束的记录。已完成的文件保留，未传完的部分会删除。</div>
     <div id="dl-list" class="dl-list"></div>
-    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清空', 'data-dl-act="clear" title="清掉所有项目里已结束的记录，文件保留"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
+    <div class="modal-actions"><span class="error" id="dl-err"></span>${btn('clear', '清空', 'data-dl-act="clear" title="移除所有项目已结束的记录和未传完的部分"')}${btn('x', '关闭', 'class="primary" id="dl-close"')}</div>`);
   $('#dl-close').onclick = closeModal;
   $('#modal-box').onclick = dlAction;
   renderDownloadList();
@@ -240,7 +243,7 @@ function dlNotes(d) {
   if (d.state === 'retrying') return [['warn', d.err]];
   if (d.state === 'checking') return [['muted', '正在核对内容，大文件可能要几分钟']];
   if (d.state === 'removing') return [['muted', `正在核对内容，好了就移到${trashName()}。大文件可能要几分钟`]];
-  if (d.state === 'canceled') return [['muted', dlPart(d) && '没传完的部分还留着，点“重试”接着传，点“清除”才删掉']];
+  if (d.state === 'canceled') return [['muted', dlPart(d) && '没传完的部分还留着，点“重试”接着传，点“移除”才删掉']];
   if (!dlBad(d)) return [];
   const failed = d.failed || [];
   const more = d.err ? 0 : (d.failedN || 0) - failed.length; // 整个停下的，原因就是 err 那一条
@@ -256,7 +259,7 @@ function dlButtons(d) {
   if (dlBad(d) || d.state === 'canceled') out.push(act('retry', '重试', 'retry', '没传完的接着传'));
   if (d.done > 0 || d.state === 'done') out.push(act('open', '打开', 'reveal', showIn(d)));
   if (dlEnded(d) && d.saved > 0 && !d.restore) out.push(act('trash', '删除', 'delete', `把这次备份来的文件移到${trash}，还能找回`, 'danger'));
-  if (dlEnded(d)) out.push(act('clear', '清除', 'drop', dlPart(d) ? '去掉这条记录，没传完的部分也删掉' : '只去掉这条记录，文件保留'));
+  if (dlEnded(d)) out.push(act('clear', '移除', 'drop', dlPart(d) ? '去掉这条记录，没传完的部分也删掉' : '只去掉这条记录，文件保留'));
   return out.join('');
 }
 
@@ -296,7 +299,7 @@ function renderDownloadList() {
   dlDrawn = rows;
   if (!old || rows.map((r) => r.id).join() !== old.map((r) => r.id).join()) {
     box.innerHTML = rows.map(dlHTML).join('')
-      || '<div class="muted pad">还没有备份过。在左边选中同事的文件，点下面的“备份”；要整个文件夹的话，到“成员”里点他的“文件”来选。</div>';
+      || '<div class="muted pad">暂无传输记录。选中同事的文件后点“备份”。要备份整个文件夹，请在“成员”里点对方名字旁的“文件”。</div>';
     return;
   }
   rows.forEach((r, i) => {
@@ -344,24 +347,24 @@ async function clearRecords(list) {
     `共 ${list.length} 条已结束的记录${some.length ? `，其中 ${some.join('、')}` : ''}。备份好的文件都保留。${lost ? '没传完的部分会删掉，清空以后不能再点“重试”。' : ''}`,
     '清空', 'clear', '清掉所有项目里已结束的记录')) return;
   await post('/api/downloads/clear', { ids: list.map((d) => d.id) });
-  toast(`已清空 ${list.length} 条记录，文件保留`);
+  toast(`已清空 ${list.length} 条记录，已完成的文件保留`);
 }
 
-// dropRecord 只去掉一条记录。有没传完的部分时先问一句：清除以后就要从头传了
+// dropRecord 只去掉一条记录。有没传完的部分时先问一句：移除以后就要从头传了
 async function dropRecord(d) {
-  if (!d || (dlPart(d) && !await askConfirm(`清除「${d.name}」的记录？`,
-    `没传完的部分会删掉，以后要从头备份。${d.done > 0 ? '已经备份好的文件保留。' : ''}`, '清除', 'clear', '去掉这条记录'))) return;
+  if (!d || (dlPart(d) && !await askConfirm(`移除「${d.name}」的记录？`,
+    `没传完的部分会删掉，以后要从头备份。${d.done > 0 ? '已经备份好的文件保留。' : ''}`, '移除', 'clear', '去掉这条记录'))) return;
   await post('/api/downloads/clear', { ids: [d.id] });
-  toast(d.done > 0 ? '已清除记录，文件保留' : '已清除记录');
+  toast(d.done > 0 ? '已移除记录，文件保留' : '已移除记录');
 }
 
 // movedText 说清楚删除的结果。在访达里改过名、挪走的文件程序找不到，不能说成已经移走了
 function movedText({ moved, missing, note }) {
   const out = [];
   if (moved) out.push(`${moved > 1 ? `${moved} 个文件` : ''}已移到${trashName()}`);
-  if (missing) out.push(moved ? `另外 ${missing} 个不在原来的位置，没有动` : '文件不在原来的位置了，只清除了记录');
+  if (missing) out.push(moved ? `另外 ${missing} 个不在原来的位置，没有动` : '文件不在原来的位置了，只移除了记录');
   if (note) out.push(note);
-  return out.join('。') || '已清除记录，文件保留';
+  return out.join('。') || '已移除记录，文件保留';
 }
 
 // deleteDownload 把一项备份来的文件移到废纸篓（Windows 是回收站），这条记录也拿掉。
@@ -370,7 +373,7 @@ async function deleteDownload(d) {
   if (!d) return;
   const trash = trashName();
   if (!await askConfirm(`删除「${d.name}」？`,
-    `${d.dir ? `这次备份来的 ${d.saved} 个文件` : '这个文件'}会移到${trash}，还能找回，这条记录也会清除。在本机改过的会保留。\n原主人不在线时，同事就不能再从你这里看了。${d.auto ? '以后也不再自动备份它。' : ''}\n\n${d.location}`,
+    `${d.dir ? `这次备份来的 ${d.saved} 个文件` : '这个文件'}会移到${trash}，还能找回，这条记录和未传完的部分也会移除。本机改过或无法核对的文件会保留。\n原主人不在线时，同事就不能再从你这里看了。${d.auto ? '以后也不再自动备份它。' : ''}\n\n${d.location}`,
     '删除', 'trash', `移到${trash}`)) return;
   const now = (S.downloads || []).find((x) => x.id === d.id);
   if (now) now.state = 'removing'; // 不等下一次轮询，马上看得出已经开始了
@@ -380,13 +383,13 @@ async function deleteDownload(d) {
   toast(movedText(r), r.missing || r.note ? 6000 : 2500);
 }
 
-// cancelText 是“取消备份”确认窗口里的话：[特别提醒, 说明]。原主人那里还有、确认不要了、还没回答，后果不一样
+// cancelText 是“移除备份”确认窗口里的话：[特别提醒, 说明]。原主人那里还有、确认不要了、还没回答，后果不一样
 function cancelText(v, owner, ownerName) {
   const who = personName(owner, ownerName) || '原主人';
   const online = !!(S.peers || []).find((p) => p.id === owner)?.online;
   const others = (v.holders || []).filter((name) => name !== '本机').join('、'); // 只有在线的
   const it = `这个${noun(v)}`;
-  const after = `你的备份会移到${trashName()}，还能找回，以后不再自动备份它。批注会保留。`;
+  const after = `只将这台电脑上的副本移到${trashName()}，原文件和批注保留。此文件将停止自动备份。`;
   if (!v.backup && !v.old) {
     return ['', `${online ? `${who} 那里还有${it}，以后想要可以再点“备份”。他不在线时，` : `${who} 现在不在线。他上线之前，`}${others ? `只能从 ${others} 那里看` : `大家就看不了${it}了`}。\n${after}`];
   }
@@ -400,7 +403,7 @@ function cancelText(v, owner, ownerName) {
   return [`${why}${last}删掉以后，他要是误删的，就没法从程序里恢复了。`, after];
 }
 
-// cancelBackup 是备份过的文件上的“取消备份”：问清楚以后，把本机的这一份移到废纸篓
+// cancelBackup 是备份过的文件上的“移除备份”：问清楚以后，把本机的这一份移到废纸篓
 let canceling = false;
 async function cancelBackup() {
   if (!cur || canceling) return;
@@ -409,7 +412,7 @@ async function cancelBackup() {
   const { v, ownerName } = findVideo(file.owner, file.fp);
   if (!v?.local) return;
   const [warn, body] = cancelText(v, file.owner, ownerName);
-  if (!await askConfirm(`取消备份「${versionedName(v)}」？`, body, '删除', 'trash', `移到${trashName()}`, { warn, keep: true })) return;
+  if (!await askConfirm(`移除本机备份「${versionedName(v)}」？`, body, '移除', 'trash', `移到${trashName()}`, { warn, keep: true })) return;
   canceling = true;
   try {
     letGo(project, [file.fp]);

@@ -133,6 +133,17 @@ func (l *VideoLib) Written(path string) {
 	l.written[path] = true
 }
 
+// Recheck 发现索引和磁盘内容不一致。即使文件大小和修改时间相同也要重新查。
+func (l *VideoLib) Recheck(root, path string) {
+	rel, err := filepath.Rel(root, path)
+	if err != nil {
+		return
+	}
+	l.scanMu.Lock()
+	defer l.scanMu.Unlock()
+	delete(l.known, rel)
+}
+
 // takeWritten 查一个文件有没有这个记号，用过就去掉：以后再改动它，照样要等写完。
 func (l *VideoLib) takeWritten(path string) bool {
 	l.mu.Lock()

@@ -48,11 +48,11 @@ function openGone({ kind, list }) {
     <span class="muted">${fmtBytes(v.size)} · ${esc(lost ? `备份在 ${v.holders.join('、')}` : `${goneOwner(v)} 的`)}</span></label>`;
   openModal('gone', `<h2>${lost ? '是误删的吗？' : '要清理这些备份吗？'}</h2>
     <p class="muted">${lost
-    ? '这些文件你分享过，现在不在你的电脑上了，同事那里还有备份。误删的点“恢复”，会放回“分享”文件夹。不是误删的点“不用”，以后不再问，存着备份的同事会收到提示，可以清理他的那一份。批注都会保留。'
+    ? '在“分享”中找不到这些原文件，同事那里还有备份。点“恢复”可放回“分享”文件夹。点“放弃”后不再询问，系统会通知存有备份的同事，由他们决定是否清理。还没决定请点“关闭”。'
     : `原主人删除了这些文件，并且确认不是误删、不用恢复。点“清理”，你的备份会移到${trashName()}，批注会保留；没有别人存着的话，就只能看批注和截图了。点“保留”，以后不再问。`}</p>
     <div class="gone-list">${list.map(row).join('')}</div>
     <div class="modal-actions"><span class="error" id="gone-err"></span>${btn('x', '关闭', 'data-gone="close" title="先不处理，提示还留着"')}${lost
-    ? btn('check', '不用', 'data-gone="drop" title="不是误删，勾选的不用恢复"') + btn('undo', '恢复', 'class="primary" data-gone="restore" title="把勾选的从同事的备份里拿回来"')
+    ? btn('x', '放弃', 'data-gone="drop" title="放弃恢复并通知存有备份的同事"') + btn('undo', '恢复', 'class="primary" data-gone="restore" title="把勾选的从同事的备份里拿回来"')
     : btn('save', '保留', 'data-gone="keep" title="勾选的备份继续留着，以后不再问"') + btn('trash', '清理', `class="danger-solid" data-gone="clean" title="把勾选的备份移到${trashName()}"`)}</div>`,
   { dirty: () => false });
   const err = $('#gone-err');
@@ -67,11 +67,13 @@ function openGone({ kind, list }) {
     err.textContent = '';
     try {
       if (act === 'clean') letGo(project, fps);
-      const { n } = await post(inP(`/gone/${act}`, project), { fps });
+      const result = await post(inP(`/gone/${act}`, project), { fps });
+      const { n } = result;
       if (err.isConnected) closeModal();
-      toast({
+      if (act === 'clean') showCleanResult(result, fps.length);
+      else toast({
         restore: `开始恢复 ${n} 个文件，点左上角“传输”看进度`, drop: '记下了，会告诉存着备份的同事',
-        clean: `${n} 个备份已移到${trashName()}`, keep: '备份会继续留着',
+        keep: '备份会继续留着',
       }[act], 4000);
     } catch (e2) {
       showError(err, e2);
@@ -88,21 +90,29 @@ function openGone({ kind, list }) {
 
 // sweepWhy 说明一个备份为什么列在这里，和还有谁存着
 function sweepWhy(v) {
-  const why = { disowned: v.kept ? '他确认不要了，你说过要留着' : '他确认不要了', old: `${fmtTime(v.modTime)} 的旧导出，他后来换成了新的`, lost: '他还没确认是不是误删' }[v.why] || '他不在线，还不知道是不是删了';
+  const why = { disowned: v.kept ? '他确认不要了，你说过要留着' : '他确认不要了', old: `${fmtTime(v.modTime)} 的旧导出，他后来换成了新的`, lost: '他还没确认是不是误删' }[v.why] || '对方离线或文件清单尚未载入，暂时无法确认';
   return `${why}；${v.others.length ? `${v.others.join('、')} 那里也有` : '没看到别人有备份'}`;
 }
 const sweepRisky = (v) => (v.why === 'lost' || v.why === 'unknown') && !v.others.length; // 可能是最后一份，原主人还可能要
 
+function showCleanResult({ n, changed = 0, missing = 0, note }, selected) {
+  if (n === selected && !note) { toast(`${n} 个备份已移到${trashName()}`, 4000); return; }
+  const other = Math.max(0, selected - n - changed - missing);
+  tell(`已移到${trashName()} ${n} 个，已变动并保留 ${changed} 个，找不到 ${missing} 个，其余未处理 ${other} 个。${note ? '\n' + note : other ? '原件可能已恢复，或项目状态有变化。' : ''}`);
+}
+
 async function openSweep() {
+  const modal = modalId, project = pid;
   const order = ['disowned', 'old', 'lost', 'unknown'];
   const list = (await api('/api/leftovers')).sort((a, b) => !!a.kept - !!b.kept || order.indexOf(a.why) - order.indexOf(b.why));
-  if (!list.length) { toast('没有要清理的，备份过的文件原主人那里都还有'); return; }
+  if (modalId !== modal || project !== pid || dialog) return;
+  if (!list.length) { toast('暂时没有可清理的媒体备份。'); return; }
   const row = (v, i) => `<label class="gone-row"><input type="checkbox" data-i="${i}" ${v.why === 'disowned' && !v.kept ? 'checked' : ''}>
     <span class="name" title="${esc(v.name)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}<span class="why${sweepRisky(v) ? ' warn' : ''}">${esc(sweepWhy(v))}</span></span>
     <span class="muted">${fmtBytes(v.size)} · ${esc(personName(v.owner, v.ownerName))} 的${S.projects.length > 1 ? ` · ${esc(projectName(v.project))}` : ''}</span></label>`;
   const back = () => { if (S.project) openDownloads(); else closeModal(); };
   openModal('sweep', `<h2>清理备份</h2>
-    <p class="muted">这些备份，原主人那边已经没有了。勾选的会移到${trashName()}，还能找回，以后不再自动备份。批注会保留。这里只列视频、图片和音频。</p>
+    <p class="muted">这里列出原文件已删除、被替换或暂时无法确认的媒体备份。请逐项核对。勾选后点“清理”，只将本机副本移到${trashName()}，停止自动备份这些文件。批注保留。</p>
     <div class="row sweep-top"><label class="toggle"><input type="checkbox" id="sw-all">全选</label><span class="spacer"></span><span class="muted" id="sw-sum"></span></div>
     <div class="gone-list">${list.map(row).join('')}</div>
     <p class="sweep-warn" id="sw-warn"></p>
@@ -135,9 +145,9 @@ async function openSweep() {
     update();
     try {
       for (const id of new Set(now.map((v) => v.project))) letGo(id, now.filter((v) => v.project === id).map((v) => v.fp));
-      const { n } = await post('/api/leftovers/clean', now.map((v) => ({ project: v.project, fp: v.fp })));
+      const result = await post('/api/leftovers/clean', now.map((v) => ({ project: v.project, fp: v.fp })));
       if (err.isConnected) back();
-      toast(`${n} 个备份已移到${trashName()}`, 4000);
+      showCleanResult(result, now.length);
     } catch (e2) {
       showError(err, e2);
     }

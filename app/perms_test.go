@@ -5,6 +5,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,7 +16,7 @@ import (
 	"lanreview/internal/platform"
 )
 
-// 第一次打开时只在本机监听、什么都不看；点"允许"后换成对局域网开放的监听，按顺序触发，之后不再问。
+// 第一次打开时只在本机监听、什么都不看；点"开始"后换成对局域网开放的监听，按顺序触发，之后不再问。
 func TestAskPerms(t *testing.T) {
 	if len(platform.PermKinds) == 0 {
 		t.Skip("这个系统没有要问的权限")
@@ -136,5 +138,41 @@ func TestInboundMeansFirewallOpen(t *testing.T) {
 		if it.ID == platform.PermFirewall && it.State != platform.PermOK {
 			t.Fatalf("防火墙应该算开着：%+v", it)
 		}
+	}
+}
+
+func TestRetryPermsSave(t *testing.T) {
+	if len(platform.PermKinds) == 0 {
+		t.Skip("当前平台没有权限引导")
+	}
+	a, err := newApp(t.TempDir(), 0)
+	regressionCheck(t, err)
+	a.perms.check = func(string) platform.PermState { return platform.PermOK }
+	ask := func() map[string]any {
+		t.Helper()
+		a.askPerms()
+		for until := time.Now().Add(2 * time.Second); time.Now().Before(until); {
+			if state := a.permsView(); state["asking"] == false {
+				return state
+			}
+			time.Sleep(time.Millisecond)
+		}
+		t.Fatal("权限检查没有结束")
+		return nil
+	}
+	dir := a.dataDir
+	a.dataDir = filepath.Join(t.TempDir(), "blocked")
+	regressionCheck(t, os.WriteFile(a.dataDir, []byte("temporary"), 0o644))
+	if state := ask(); state["saveFailed"] != true || state["need"] != true {
+		t.Fatalf("应允许重试保存：%v", state)
+	}
+	select {
+	case <-a.perms.asked:
+	default:
+		t.Fatal("已询问系统，应允许后台任务继续")
+	}
+	a.dataDir = dir
+	if state := ask(); state["saveFailed"] != false || state["need"] != false {
+		t.Fatalf("重试后仍卡在权限流程：%v", state)
 	}
 }

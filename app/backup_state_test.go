@@ -245,7 +245,7 @@ func TestAutoBackupSavesInBatches(t *testing.T) {
 	}
 }
 
-// 退出前最后两秒传完、没来得及记下来的：重启后认得出来，不重传成“(1)”，也还能移到废纸篓。
+// 退出前最后两秒传完、没来得及记下来的：重启后认得出来，不重传成“(1)”。没有原始校验值的文件保留。
 func TestFinishedJustBeforeCrash(t *testing.T) {
 	quick(t)
 	a, b := newTestApp(t, "A"), newTestApp(t, "B")
@@ -273,8 +273,8 @@ func TestFinishedJustBeforeCrash(t *testing.T) {
 		t.Errorf("不应该多出副本：%s", got)
 	}
 	trashed := stubTrash(t)
-	if res, err := b2.deleteDownload(v.ID); err != nil || res.Moved != 3 || len(*trashed) != 1 {
-		t.Errorf("认出来的也算这项备份写下的，能一起移走：%+v %v %v", res, err, *trashed)
+	if res, err := b2.deleteDownload(v.ID); err != nil || res.Moved != 1 || len(*trashed) != 1 || !strings.Contains(res.Note, "2 个文件缺少原始校验值") || tree(b2.pj()) != "A/素材/0.txt A/素材/1.txt" {
+		t.Errorf("缺少校验值的两个文件要保留，只移走重新传的文件：%+v %v %v", res, err, *trashed)
 	}
 }
 

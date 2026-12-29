@@ -59,7 +59,7 @@ func normalizeCode(code string) (string, error) {
 		return r
 	}, code))
 	if n := utf8.RuneCountInString(s); n < codeMinLen || n > codeMaxLen {
-		return "", fmt.Errorf("验证码至少 %d 位，最多 %d 位（空格不算）", codeMinLen, codeMaxLen)
+		return "", fmt.Errorf("加入码至少 %d 位，最多 %d 位（空格不算）", codeMinLen, codeMaxLen)
 	}
 	return s, nil
 }
@@ -301,12 +301,6 @@ type replyError struct {
 }
 
 func (e *replyError) Error() string { return fmt.Sprintf("%s 返回 %d", e.what, e.code) }
-
-// isReply 判断对方是不是回应了这个状态码。
-func isReply(err error, code int) bool {
-	var e *replyError
-	return errors.As(err, &e) && e.code == code
-}
 
 func readBody(resp *http.Response, what string, limit int64) ([]byte, error) {
 	defer resp.Body.Close()

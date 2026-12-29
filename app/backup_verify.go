@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"lanreview/internal/media"
+	"lanreview/internal/store"
 )
 
 // 完整性检查只用于备份，播放、列目录和扫描仍然不需要通读大文件。
@@ -292,22 +293,74 @@ func fingerprintOf(path, name string, size int64) (string, error) {
 	return media.Fingerprint(path, media.KindOf(name), size)
 }
 
-// changedLocally 判断本次备份写下的一个文件后来有没有在本机改过。改过的是用户自己的东西了，不能移走。
-// 不在原来的位置时返回 os.ErrNotExist。
-func changedLocally(f *dlFile) (bool, error) {
+var errUnverified = errors.New("缺少原始校验值，已保留文件")
+
+// checkBackupPath 要求从“备份”到文件的每一层都仍是本项目的普通目录，不能通过链接移走别处的文件。
+func checkBackupPath(root, path string) error {
+	if root == path || filepath.Clean(path) != path {
+		return errors.New("文件不在本项目的备份文件夹内")
+	}
+	return checkBackupDir(root, filepath.Dir(path))
+}
+
+func checkBackupDir(root, dir string) error {
+	rel, err := filepath.Rel(root, dir)
+	if err != nil || !filepath.IsLocal(rel) || filepath.Clean(dir) != dir {
+		return errors.New("文件不在本项目的备份文件夹内")
+	}
+	for ; ; dir = filepath.Dir(dir) {
+		st, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			return errors.New("备份文件夹已被替换，请核对路径")
+		}
+		if dir == root {
+			return nil
+		}
+		if dir == filepath.Dir(dir) {
+			return errors.New("无法确认备份路径")
+		}
+	}
+}
+
+// checkedCopy 供传输记录删除、移除备份和批量清理共用。旧记录只有指纹时，必须能覆盖整个文件。
+func checkedCopy(root string, f *dlFile) (os.FileInfo, error) {
+	if err := checkBackupPath(root, f.Local); err != nil {
+		return nil, err
+	}
 	st, err := os.Lstat(f.Local)
 	if err != nil {
-		return false, err
-	}
-	if f.Digest == "" { // 退出前最后两秒写好的，没来得及记下内容，看大小和时间
-		return !sameFile(st, f.Size, f.MTime), nil
+		return nil, err
 	}
 	if !st.Mode().IsRegular() || st.Size() != f.Size {
-		return true, nil
+		return nil, nil
 	}
-	sum, err := localDigest(context.Background(), f.Local)
+	var sum string
+	want := f.Digest
+	if want != "" {
+		sum, err = localDigest(context.Background(), f.Local)
+	} else if kind := media.KindOf(f.Local); kind != "" && media.ValidFP(f.FP) && !media.Sampled(kind, f.Size) {
+		want = f.FP
+		sum, err = fingerprintOf(f.Local, f.Local, f.Size)
+	} else {
+		return nil, errUnverified
+	}
 	if err != nil {
-		return false, fmt.Errorf("「%s」没能核对，没有移走任何文件：%v", filepath.Base(f.Local), explain(err))
+		return nil, fmt.Errorf("「%s」没能核对，已保留：%v", filepath.Base(f.Local), explain(err))
 	}
-	return sum != f.Digest, nil
+	if sum != want {
+		return nil, nil
+	}
+	return st, nil
+}
+
+// stillChecked 核对大文件和等待文件解除占用都可能耗时，真正移走前再检查位置和身份。
+func (pj *Project) stillChecked(root, path string, before os.FileInfo) bool {
+	if pj.app.project(pj.id) != pj || filepath.Join(pj.config().ShareDir, store.BackupDirName) != root || checkBackupPath(root, path) != nil {
+		return false
+	}
+	after, err := os.Lstat(path)
+	return err == nil && os.SameFile(before, after) && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
 }

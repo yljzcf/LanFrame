@@ -461,7 +461,7 @@ func TestJoinFromNearby(t *testing.T) {
 		return w.Code, strings.TrimSpace(w.Body.String())
 	}
 	for _, bad := range []string{"别的验证码 9", "太短", ""} {
-		if code, msg := join(bad, ref); code != 400 || msg != "验证码不对，请核对后再试" {
+		if code, msg := join(bad, ref); code != 400 || msg != "加入码不对，请核对后再试" {
 			t.Errorf("验证码 %q 对不上：%d %s", bad, code, msg)
 		}
 	}

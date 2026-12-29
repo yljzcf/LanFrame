@@ -44,7 +44,7 @@ func loadConfig(dataDir string) (c Config, notice string, err error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return Config{}, "", nil
 	case errors.Is(err, store.ErrDamaged):
-		return Config{}, "设置的记录坏了，只能从头设置：用原来的验证码和共享文件夹重新加入项目就行，批注和文件都在共享文件夹里，没有丢。", nil
+		return Config{}, "设置的记录坏了，只能从头设置：用原来的加入码和共享文件夹重新加入项目就行，批注和文件都在共享文件夹里，没有丢。", nil
 	case err != nil:
 		return Config{}, "", err
 	case restored:

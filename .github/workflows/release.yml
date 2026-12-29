@@ -78,7 +78,7 @@ jobs:
         env:
           UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: >
-          go run ./tools/signupdate -version "${GITHUB_REF_NAME#v}" -o dist/update.json
+          go run ./tools/signupdate -version "${GITHUB_REF_NAME#v}" -notes packaging/release-notes.md -o dist/update.json
           "dist/lan-video-review-${GITHUB_REF_NAME#v}-windows.exe" "dist/lan-video-review-${GITHUB_REF_NAME#v}-mac.zip"
       - name: 发布
         env:

@@ -10,7 +10,7 @@ const web = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
 const scripts = [...web('index.html').matchAll(/<script src="\/static\/([^"]+)"><\/script>/g)]
   .map(([, filename]) => new vm.Script(web(filename), { filename }));
 
-function load(storage = new Map()) {
+function load(storage = new Map(), session = new Map()) {
   const elements = new Map();
   const output = {};
   const classes = () => {
@@ -38,10 +38,11 @@ function load(storage = new Map()) {
   const browser = vm.createContext({
     document: { ...element(), createElement: element, querySelector: el, body: element(), hidden: false, hasFocus: () => true },
     window: element(), navigator: {}, HTMLVideoElement: class {}, ResizeObserver: class { observe() {} },
+    sessionStorage: { getItem: (k) => session.get(k) ?? null, setItem: (k, v) => session.set(k, String(v)), removeItem: (k) => session.delete(k), key: (i) => [...session.keys()][i], get length() { return session.size; } },
     localStorage: { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k), key: (i) => [...storage.keys()][i], get length() { return storage.size; } },
     location: { hash: '', reload() { output.reload = true; } },
     setInterval() {}, setTimeout() {}, clearTimeout() {}, structuredClone, innerWidth: 1440, innerHeight: 790,
-    URLSearchParams, Blob, AbortController: globalThis.AbortController, URL: { createObjectURL(blob) { output.blob = blob; return 'blob:test'; } },
+    URLSearchParams, Blob, atob, AbortController: globalThis.AbortController, URL: { createObjectURL(blob) { output.blob = blob; return 'blob:test'; } },
     fetch: async () => { throw Error('未连接服务'); },
   });
   scripts.forEach((s) => s.runInContext(browser));
@@ -50,7 +51,7 @@ function load(storage = new Map()) {
     formats: { image: ['png'], audio: ['oga', 'opus'], video: ['mp4'] },
     project: { id: pid, name: '甲', peers: [{ id: 'b', name: '小乙', online: true,
       videos: [{ name: '片段.mp4', fp: 'fp', group: 'g', version: 1, kind: 'video' }] }] } });`);
-  return { el, output, run };
+  return { el, output, run, session };
 }
 
 test('文件大小、格式和文件名的版本后缀使用统一规则', () => {
@@ -123,14 +124,14 @@ test('导出期间切项目，截图、名称和帧率仍取原文件，已删�
 
 test('正在写批注、回复，或者草稿没能存进浏览器时，更新后不自动刷新；存好的草稿不挡，刷新后还在', () => {
   const storage = new Map();
-  const { run, output } = load(storage);
+  const { run, output, session } = load(storage);
   run(`seenVersion='0.7.3'; S.version='0.7.4'; editor={ strokes:[{}] }; renderUpdate();
     editor=null; replyDraft={ root:'a', text:'', atts:['img'] }; renderUpdate();
-    const setItem=localStorage.setItem; localStorage.setItem=()=>{throw Error('存满了')}; stashReply(); renderUpdate()`);
+    const setItem=sessionStorage.setItem; sessionStorage.setItem=()=>{throw Error('存满了')}; stashReply(); renderUpdate()`);
   assert.equal(output.reload, undefined);
-  run(`localStorage.setItem=setItem; takeReply('a',{}); stashReply(); renderUpdate()`);
+  run(`sessionStorage.setItem=setItem; takeReply('a',{}); stashReply(); renderUpdate()`);
   assert.equal(output.reload, true);
-  assert.deepEqual([...load(storage).run("takeReply('a',{}); replyDraft.atts")], ['img']);
+  assert.deepEqual([...load(storage, session).run("takeReply('a',{}); replyDraft.atts")], ['img']);
 });
 
 // picker 换掉选文件夹那一块：它要真的页面才画得出来
@@ -221,11 +222,11 @@ test('加入时码不对就地说明；这里有旧文件夹时先问；新建�
     const fail=(status,text)=>()=>{throw Object.assign(Error(text),{status})}; openPick(); openJoin({ref:'r1',name:'品牌商单',online:['小张']})`);
   assert.match(el('#pk-form').innerHTML, /请 小张 发邀请链接给你/);
   await run('submitForm()');
-  assert.equal(el('#pf-err').textContent, '填上验证码');
+  assert.equal(el('#pf-err').textContent, '填上加入码');
   el('#pf-code').value = '错的';
-  run(`answer=fail(400,'验证码不对，请核对后再试')`);
+  run(`answer=fail(400,'加入码不对，请核对后再试')`);
   await run('submitForm()');
-  assert.equal(el('#pf-err').textContent, '验证码不对，请核对后再试');
+  assert.equal(el('#pf-err').textContent, '加入码不对，请核对后再试');
   assert.equal(el('#pf-ok').disabled, false);
   el('#pf-code').value = '春天 0001';
   run(`answer=fail(412,'/片子/品牌商单')`);
@@ -245,9 +246,9 @@ test('加入时码不对就地说明；这里有旧文件夹时先问；新建�
   run('openCreate()');
   el('#pf-name').value = '新片子';
   el('#pf-code').value = '春天 0001';
-  run(`answer=fail(409,'刚刚发现有人在用这个验证码')`);
+  run(`answer=fail(409,'刚刚发现有人在用这个加入码')`);
   await run('submitForm()');
-  assert.match(el('#pf-used').innerHTML, /这个验证码是「<b>品牌商单<\/b>」的，小张 在线[^]*加入/);
+  assert.match(el('#pf-used').innerHTML, /这个加入码是「<b>品牌商单<\/b>」的，小张 在线[^]*加入/);
   assert.equal(el('#pf-ok').disabled, true);
   run(`answer=()=>({id:'乙'}); submitForm('',form.used)`);
   await flush();
@@ -258,7 +259,7 @@ test('左边先出成员再出文件：打开、检查、读取都写到哪一�
   const { run, el } = load();
   const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
   run(`enteredAt=0; S.people=[{id:'b',name:'小乙'}]; S.peers=[{id:'b',name:'小乙',online:true,videos:null},{id:'c',name:'小丙',online:true,videos:null,scanning:true},{id:'d',name:'小丁',online:false,videos:null}]; S.project.opening=true`);
-  assert.match(list(), /正在打开共享文件夹…[^]*小乙[^]*正在读取文件…[^]*小丙[^]*正在整理文件，稍等…[^]*小丁（离线）[^]*还没看到过他的文件/);
+  assert.match(list(), /正在打开共享文件夹…[^]*小丙[^]*正在整理文件，稍等…[^]*小乙[^]*正在读取文件…[^]*小丁（离线）[^]*还没看到过他的文件/);
   assert.match(el('#empty-hint').innerHTML, /正在打开共享文件夹/);
   run(`delete S.project.opening; S.project.scan={done:0,total:0}`);
   assert.match(list(), /正在检查文件…/);
@@ -269,7 +270,7 @@ test('左边先出成员再出文件：打开、检查、读取都写到哪一�
   const html = list();
   assert.match(html, /放进“分享”文件夹[^]*data-side="open"/);
   assert.match(html, /还有 5 个视频这里放不了（甲\.mkv、&lt;乙&gt;\.avi、丙\.mxf等）[^]*有 240 张连号的图片是序列帧[^]*1 个文件夹没有读取权限[^]*私密/);
-  assert.match(html, /同事都不在线[^]*data-side="invite"/);
+  assert.match(html, /同事都不在线/);
   run('S.people=[]');
   assert.match(list(), /还没有同事加入/);
   run('enteredAt=Date.now()');
@@ -348,7 +349,9 @@ test('分享页在 Mac 和 Windows 各提供一个默认选择，可切换，识
     const { nodes } = guide(nav);
     assert.equal(nodes.mac.hidden, false);
     assert.equal(nodes.windows.hidden, true);
+    assert.match(nodes['switch-target'].textContent, /Windows 版/);
     nodes['switch-os'].onclick();
+    assert.match(nodes['switch-target'].textContent, /Mac 版/);
     assert.equal(nodes.windows.hidden, false);
     assert.equal(nodes.mac.hidden, true);
   }
@@ -376,7 +379,9 @@ test('复制安装提示词不带项目信息，剪贴板不可用时保留手�
   assert.match(copied, /https:\/\/github.com\/yljzcf\/LanFrame\/releases\/latest/);
   assert.match(copied, /SHA-256/);
   assert.equal(nodes['prompt-full'].textContent, copied);
-  assert.match(nodes.next.textContent, /一般会自动跳过去。没跳的话，点“加入项目”/);
+  assert.match(nodes.next.textContent, /没有自动跳转，请点“加入”/);
+  assert.equal(nodes['open-label'].textContent, '加入');
+  assert.equal(guide({}, '#v=abc').nodes['open-label'].textContent, '打开');
   assert.doesNotMatch(copied, /ABCDEF|小陈|保密项目|localhost|192\.168/);
   const plain = guide({}, hash).nodes;
   await plain.copy.onclick();
@@ -439,18 +444,18 @@ test('发布中离开文件并开启新编辑器，原批注不得套用新文�
 
 test('附件完成时已经更换草稿，不应插入新批注',async()=>{
   const {run}=setup();
-  run(`editor=edit(0); const task=addAttachments([{type:'image/png'}]);
+  run(`stageImage=()=>new Promise(r=>waiters.push(r));editor=edit(0); const task=addAttachments([{type:'image/png'}]);
     $('#ed-cancel').onclick(); editor=edit(9);`);
-  await run("waiters[0]({name:'之前的图.png'}); task");
+  await run("waiters[0]('draft-image:之前的图'); task");
   assert.equal(run("editor.attachments.join()"),'');
 });
 
 test('回复上传多张图后换项目，不能把余图上传到新项目',async()=>{
   const {run}=setup();
-  run(`replyDraft=draft('a','甲'); const upload=addReplyImages([{type:'image/png'},{type:'image/png'}]);
-    stashReply(); pid='乙'; replyDraft=draft('b','乙');waiters[0]({name:'A.png'});`);
+  run(`stageImage=()=>new Promise(r=>waiters.push(r));replyDraft=draft('a','甲'); const upload=addReplyImages([{type:'image/png'},{type:'image/png'}]);
+    stashReply(); pid='乙'; replyDraft=draft('b','乙');waiters[0]('draft-image:A');`);
   await new Promise(setImmediate);
-  if (run('waiters.length>1')) await run("waiters[1]({name:'B.png'});upload");
+  if (run('waiters.length>1')) await run("waiters[1]('draft-image:B');upload");
   assert.equal(run("sent.map(x=>x[0]).filter(p=>p.includes('/乙/')).length"),0,run("sent.map(x=>x[0]).join(' → ')"));
   assert.equal(run("replyDraft.atts.join()"),'');
 });
@@ -502,7 +507,7 @@ test('备份准备中关窗再打开设置，较早的请求完成时不能关�
   assert.equal(run('modalKind'),'setup');
 });
 
-test('同一项目切换到邀请链接时，当前验证码不能被塞入安装提示词',async()=>{
+test('同一项目切换到邀请链接时，当前加入码不能被塞入安装提示词',async()=>{
   const g=guide({platform:'MacIntel'},'#c=DEMO_CODE&n=私有片名');
   assert.doesNotMatch(g.nodes.prompt.value,/DEMO_CODE|私有片名/);
   assert.equal(g.nodes.windows.hidden,true);
@@ -869,8 +874,8 @@ test('批注栏分清正在读取、没读出来和还没有批注；读过一�
 // ---------- 批注草稿 ----------
 
 // 打开一个视频，停在某一帧，画面已经出来。画布记下截的是哪一帧，上传时能看出来
-function player(storage, { frame = 100, fp = 'fp', kind = 'video', size = 10 } = {}) {
-  const app = load(storage);
+function player(storage, { frame = 100, fp = 'fp', kind = 'video', size = 10, session } = {}) {
+  const app = load(storage, session);
   app.shots = [];
   app.run('document').createElement = () => {
     let at = null;
@@ -887,7 +892,7 @@ function player(storage, { frame = 100, fp = 'fp', kind = 'video', size = 10 } =
 }
 const typed = (app) => app.run(`JSON.stringify([$('#ed-text').value, editor?.frame, editor?.strokes.length])`);
 
-test('写了内容的批注按 Esc、点取消、换文件都收成草稿，不问；刷新后接着写；按项目和文件分开', async () => {
+test('写了内容的批注按 Esc、点收起、换文件都收成草稿，不问；刷新后接着写；按项目和文件分开', async () => {
   const storage = new Map();
   let app = player(storage);
   app.run(`openEditor('create'); $('#ed-text').value='第一段意见'; editor.strokes.push({kind:'pen',points:[[0,0]]})`);
@@ -897,12 +902,12 @@ test('写了内容的批注按 Esc、点取消、换文件都收成草稿，不�
   assert.match(app.el('#toast').textContent, /草稿已留着，再点“批注”接着写/);
   assert.equal(app.el('#btn-annotate').classList.contains('has-draft'), true);
 
-  app = player(storage, { frame: 300 }); // 刷新了网页，停在别的位置
+  app = player(storage, { frame: 300, session: app.session }); // 刷新了网页，停在别的位置
   app.run(`openEditor('create')`);
   assert.equal(typed(app), '["第一段意见",100,1]');
   app.run(`$('#ed-text').value='第一段意见，补了一句'`);
   app.el('#ed-cancel').onclick();
-  assert.match([...storage.values()].join(), /补了一句/);
+  assert.match([...app.session.values()].join(), /补了一句/);
 
   app.show(0, 'fp2');
   app.run(`openEditor('create')`);
@@ -938,7 +943,7 @@ test('什么都没写就直接关，不留草稿也不提示；修改旧批注�
   const old = `{id:'a1',content:{text:'原来的意见',frame:40,strokes:[{kind:'pen',points:[]}]}}`;
   app.run(`openEditor('edit',${old})`);
   press(app.run, 'Escape');
-  assert.equal([...storage.keys()].filter((k) => k.startsWith('draft:')).length, 0);
+  assert.equal([...app.session.keys()].filter((k) => k.startsWith('draft:')).length, 0);
   app.run(`openEditor('edit',${old}); $('#ed-text').value='改到一半'`);
   press(app.run, 'Escape');
   assert.match(app.el('#toast').textContent, /再点“修改”接着写/);
@@ -962,7 +967,7 @@ test('有没发布的内容时，刷新和关网页之前浏览器要问；程�
   app.run('reloadPage()');
   assert.equal(app.output.reload, true);
   assert.equal(asks(), false);
-  assert.match([...storage.values()].join(), /写到一半/);
+  assert.match([...app.session.values()].join(), /写到一半/);
   const reply = load();
   reply.run(`replyDraft={root:'a',text:'回复写了一半',atts:[],mentions:[]}`);
   let asked = false;
@@ -972,14 +977,14 @@ test('有没发布的内容时，刷新和关网页之前浏览器要问；程�
 
 test('收起的回复草稿刷新后还在，发出去以后不留', async () => {
   const storage = new Map();
-  const { run, el } = load(storage);
+  const { run, el, session } = load(storage);
   run(`cur={fp:'fp',kind:'video'}; renderComments=loadAnns=()=>{}; takeReply('r1',{root:'r1',edit:null,text:'',atts:[],mentions:[]}); replyDraft.text='稍后改'; closeReply()`);
   assert.match(el('#toast').textContent, /再点“回复”接着写/);
-  const next = load(storage);
+  const next = load(storage, session);
   next.run(`cur={fp:'fp',kind:'video'}; renderComments=loadAnns=()=>{}; api=async()=>({}); takeReply('r1',{text:''})`);
   assert.equal(next.run('replyDraft.text'), '稍后改');
   await next.run('sendReply()');
-  assert.equal([...storage.keys()].some((k) => k.startsWith('draft:')), false);
+  assert.equal([...session.keys()].some((k) => k.startsWith('draft:')), false);
 });
 
 // ---------- 批注的截图和附图 ----------
@@ -1027,30 +1032,35 @@ test('正在写批注时，对方回来了也不重新加载，收起以后再�
   assert.equal(app.run('loads'), 1);
 });
 
-test('附图传上去以后被清掉了：网页里还有原图就自动重传，刷新过网页的请用户重新添加', async () => {
+test('草稿附图在当前会话中刷新可用，点击发布才上传，成功后清掉临时图片', async () => {
   const storage = new Map();
-  const setup = (a) => a.run(`const sent=[]; let stored=new Set();
-    rawApi=async(p)=>({ok:stored.has(p.split('/').pop())}); loadAnns=async()=>{};
-    api=async(p,o)=>{ sent.push(p.split('/').pop()); if(p.endsWith('/images')){stored.add(o.body.hash);return {name:o.body.hash};} return {id:'x'}; }`);
   let app = player(storage);
-  setup(app);
-  app.run(`openEditor('create'); editor.shot=null; $('#ed-text').value='见图'`);
-  await app.run(`addAttachments([{type:'image/png',hash:'参考.png'}])`);
-  app.run('stored.clear(); sent.length=0'); // 放了很久，程序当成没人用的清掉了
-  await app.run('publish()');
-  assert.equal(app.run('sent.join()'), 'images,annotations');
-
-  app.run(`openEditor('create'); editor.shot=null; $('#ed-text').value='见图二'`);
-  await app.run(`addAttachments([{type:'image/png',hash:'参考.png'}])`);
+  app.run(`fileDataURL=async ()=>'data:image/png;base64,YWJj'; api=()=>{throw Error('不能提前上传')};
+    openEditor('create'); editor.shot=null; $('#ed-text').value='见图'`);
+  await app.run("addAttachments([{type:'image/png',size:3}])");
   app.run('stashEditor()');
-  app = player(storage);
-  setup(app);
-  app.run(`openEditor('create'); editor.shot=null`);
+  const key = app.run('readDraft(newDraftKey()).attachments[0]');
+  assert.match(app.session.get(key), /^data:image/);
+  assert.equal(storage.has(key), false);
+  app = player(storage, { session: app.session });
+  app.run(`const sent=[]; loadAnns=async()=>{};
+    api=async(p,o)=>{ sent.push([p,o.body]); return p.endsWith('/images') ? {name:'参考.png'} : {id:'x'}; };
+    openEditor('create'); editor.shot=null`);
   await app.run('publish()');
-  assert.equal(app.run('sent.length'), 0);
+  assert.equal(await app.run('sent[0][1].text()'), 'abc');
+  assert.equal(app.run('JSON.parse(sent[1][1]).content.attachments[0]'), '参考.png');
+  assert.equal(app.session.has(key), false);
+  assert.equal(app.run('readDraft(newDraftKey())'), null);
+});
+
+test('旧稿附图已过期时停止提交，文字保留，提示重新添加', async () => {
+  const app = player(new Map());
+  app.run(`rawApi=async()=>({ok:false}); openEditor('create'); editor.shot=null;
+    editor.attachments=['参考.png']; $('#ed-text').value='见图二'`);
+  await app.run('publish()');
   assert.equal(app.el('#ed-error').textContent, '这张图片已经过期，请移除后重新添加');
   assert.match(app.el('#ed-attachments').innerHTML, /att gone/);
-  assert.equal(app.run(`$('#ed-text').value`), '见图二');
+  assert.equal(app.el('#ed-text').value, '见图二');
 });
 
 test('一条最多 5000 字，快满时提示，超了说要删多少；附图最多 20 张', async () => {
@@ -1077,7 +1087,7 @@ test('一条最多 5000 字，快满时提示，超了说要删多少；附图�
 
 test('粘贴同时带着文字和图片时两样都留，访达里复制的图片文件不把文件名当文字', () => {
   const app = player(new Map());
-  app.run(`let added=0; openEditor('create'); uploadImages=(f)=>{added+=f.length}`);
+  app.run(`let added=0; openEditor('create'); stageImages=(f)=>{added+=f.length}`);
   const paste = (text, ...names) => {
     let kept = true;
     app.el('#ed-text').fire('paste', { preventDefault() { kept = false; }, clipboardData: { getData: () => text, files: names.map((name) => ({ name, type: name.endsWith('.pdf') ? 'application/pdf' : 'image/png' })) } });
@@ -1517,12 +1527,12 @@ test('传输里每种状态都说清楚在等什么、为什么没成功、能�
   assert.match(row(`job('waiting',{wait:'在等 小王 上线'})`), /等待中[^]*在等 小王 上线，上线后自动接着备份[^]*取消/);
   assert.match(row(`job('checking',{got:100})`), /核对中[^]*正在核对内容/);
   assert.match(row(`job('removing',{done:1,saved:1})`), /正在删除[^]*移到废纸篓/);
-  assert.match(row(`job('failed',{err:'「片子.mov」已经被替换或删除',failedN:1})`), /没备份成功[^]*已经被替换或删除[^]*重试[^]*清除/);
+  assert.match(row(`job('failed',{err:'「片子.mov」已经被替换或删除',failedN:1})`), /没备份成功[^]*已经被替换或删除[^]*重试[^]*移除/);
   const part = row(`job('partial',{dir:true,files:9,done:2,saved:2,got:10,failedN:7,failed:['甲：没有权限','<b>乙：没有了']})`);
-  assert.match(part, /7 个没备份成功[^]*甲：没有权限[^]*另外还有 5 个没备份成功[^]*重试 打开 删除 清除/);
-  assert.match(row(`job('canceled',{got:50})`), /已取消[^]*没传完的部分还留着，点“重试”接着传，点“清除”才删掉/);
+  assert.match(part, /7 个没备份成功[^]*甲：没有权限[^]*另外还有 5 个没备份成功[^]*重试 打开 删除 移除/);
+  assert.match(row(`job('canceled',{got:50})`), /已取消[^]*没传完的部分还留着，点“重试”接着传，点“移除”才删掉/);
   assert.doesNotMatch(row(`job('canceled')`), /没传完/);
-  assert.match(row(`job('done',{done:1,saved:0,got:100})`), /手动[^|]*\|\|[^|]*没有重复备份\|\| *打开 清除/); // 不是这次备份来的，不给“删除”
+  assert.match(row(`job('done',{done:1,saved:0,got:100})`), /手动[^|]*\|\|[^|]*没有重复备份\|\| *打开 移除/); // 不是这次备份来的，不给“删除”
   assert.doesNotMatch(run(`dlHTML(dlRow(job('failed',{name:'<img onerror=1>',err:'<script>'})))`), /<img|<script/);
 });
 
@@ -1548,12 +1558,12 @@ test('备份结束提示一次；没成功的不被后来成功的盖掉，重�
   assert.equal(bar.hidden, false);
 });
 
-test('删除、清除的结果照实说：移走几个、有几个不在原来的位置', () => {
+test('删除、移除的结果照实说：移走几个、有几个不在原来的位置', () => {
   const { run } = load();
   const said = (r) => run(`movedText(${r})`);
   assert.equal(said('{moved:1,missing:0}'), '已移到废纸篓');
   assert.equal(said('{moved:3,missing:2}'), '3 个文件已移到废纸篓。另外 2 个不在原来的位置，没有动');
-  assert.equal(said('{moved:0,missing:1}'), '文件不在原来的位置了，只清除了记录');
+  assert.equal(said('{moved:0,missing:1}'), '文件不在原来的位置了，只移除了记录');
   assert.equal(said("{moved:0,missing:0,note:'在本机改过，保留了'}"), '在本机改过，保留了');
   run(`S.os='windows'`);
   assert.equal(said('{moved:1}'), '已移到回收站');
@@ -1583,6 +1593,42 @@ test('更新：点“稍后”照常能用；要更新才能继续同步时提�
   assert.doesNotMatch(el('#update-actions').innerHTML, /data-act="apply"/);
 });
 
+test('更新说明：提示条、弹窗、“设置”里都有“说明”，叠在窗口上面显示；清单里没写说明的不出现', () => {
+  const { run, el } = load();
+  run(`api=async()=>({}); S.version='0.8.0'; S.update={supported:true,ready:true,latest:'0.9.0',by:['小王']}; $('#video').paused=true`);
+  const click = (id, act) => run(`$('${id}').onclick({target:{closest:()=>({dataset:{${act}:'notes'}})}})`);
+  run('renderUpdate()');
+  assert.doesNotMatch(el('#update-actions').innerHTML, /说明/);
+  run(`S.update.notes=[{version:'0.9.0',groups:[{title:'新功能',items:['列表能换<升序>','能看说明']},{title:'修复',items:['不再中断']}]}]; renderUpdate()`);
+  assert.match(el('#update-actions').innerHTML, /说明[^]*更新[^]*稍后/);
+  click('#update-actions', 'act');
+  assert.match(el('#dialog-box').innerHTML, /0\.9\.0 更新了什么[^]*<h3>新功能<\/h3><ul><li>列表能换&lt;升序&gt;<\/li><li>能看说明<\/li><\/ul><h3>修复<\/h3><ul><li>不再中断<\/li>/);
+  assert.doesNotMatch(el('#dialog-box').innerHTML, /note-dot/, '只有一版时没有圆点');
+  run('closeDialog(true)');
+
+  // 跳过了几版：先显示最新的；圆点从左到右由旧到新，点了切换
+  run(`S.update.notes.push({version:'0.8.1',groups:[{title:'改进',items:['旧的改进']}]}); showNotes()`);
+  const html = el('#dialog-box').innerHTML;
+  assert.deepEqual([...html.matchAll(/class="note-(page|dot)( on)?" data-ver="([^"]*)"/g)].map((m) => m.slice(1).join('')), ['page on0.9.0', 'pageundefined0.8.1', 'dotundefined0.8.1', 'dot on0.9.0'].map((t) => t.replace('undefined', '')));
+  run(`var parts=['0.9.0','0.8.1'].map((ver)=>({...document.createElement(),dataset:{ver}})); document.querySelectorAll=()=>parts`);
+  el('#dialog-box').fire('click', { target: { closest: (s) => (s === '.note-dot' ? { dataset: { ver: '0.8.1' } } : null) } });
+  assert.equal(el('#dialog-box h2').textContent, '0.8.1 更新了什么');
+  assert.equal(run(`parts.map((p)=>p.classList.contains('on')).join()`), 'false,true');
+  run('document.querySelectorAll=()=>[]; closeDialog(true)');
+
+  run('document.hidden=false; S.update.urge=true; urgeUpdate()');
+  assert.match(el('#modal-box').innerHTML, /data-urge="notes"/);
+  click('#modal-box', 'urge');
+  assert.equal(run('modalKind + !!dialog'), 'urgetrue', '看说明不会关掉弹窗');
+  run('closeDialog(true); closeModal()');
+
+  // 已经是最新时，“设置”里看到的是正在用的这一版的
+  run(`S.update={supported:true,ready:false,checked:1,notes:[{version:'0.8.0',groups:[{title:'新功能',items:['能看说明']}]}]}; renderUpdateSettings()`);
+  assert.match(el('#su-update').innerHTML, /看看 0\.8\.0 更新了什么[^]*说明[^]*检查/);
+  run('renderUpdate()');
+  assert.equal(el('#update-bar').hidden, true);
+});
+
 test('点“更新”马上显示正在更新；没换成时说原因，程序照常用', async () => {
   const { run, el } = load();
   run(`let end; api=()=>new Promise((ok,no)=>{end={ok,no}}); S.version='0.8.0'; S.update={supported:true,ready:true,latest:'0.9.0'}; const going=applyUpdate()`);
@@ -1595,7 +1641,11 @@ test('点“更新”马上显示正在更新；没换成时说原因，程序�
 });
 
 test('按钮都是图标加两个字，网页里没有已经去掉的功能和旧说法', () => {
-  const files = fs.readdirSync(__dirname).filter((f) => /\.(js|html)$/.test(f) && !f.startsWith('guide'));
+  const guidePage = web('guide.html');
+  for (const label of ['下载', '前往', '复制', '切换']) assert.ok(guidePage.includes('</svg>' + label), label);
+  assert.match(guidePage, /点“开始”/);
+  assert.doesNotMatch(guidePage, /都点“允许”/);
+  const files = fs.readdirSync(__dirname).filter((f) => /\.(js|html)$/.test(f));
   for (const f of files) {
     const text = web(f);
     const labels = [...text.matchAll(/\bbtn\((?:'[\w-]+'|[^,()]+), '([^']*)'/g), ...text.matchAll(/<use href="#i-[\w-]+"\/><\/svg><span>([^<$]*)<\/span>/g)].map((m) => m[1]);
@@ -1647,7 +1697,7 @@ test('上传一个接一个，进度写在“我的分享”下面；换到别�
   run(`sent[3].reply(400,'这种格式这里放不了')`);
   await run('task');
   assert.equal(run('uploads.size'), 0);
-  assert.match(el('#dialog-box').innerHTML, />已上传 2 个文件到“分享”。\n\n二 #1\.mp4：存成了 二 #1 \(1\)\.mp4\n三\.mp4：已经有了，就是 旧的三\.mp4，没有再存一份\n四\.mkv：这种格式这里放不了</);
+  assert.match(el('#dialog-box').innerHTML, />已上传 2 个文件到「甲」的“分享”文件夹。\n\n二 #1\.mp4：存成了 二 #1 \(1\)\.mp4\n三\.mp4：已经有了，就是 旧的三\.mp4，没有再存一份\n四\.mkv：这种格式这里放不了</);
 });
 
 test('上传可以取消，传的时候再选的接在后面，关网页之前要问', async () => {
@@ -1665,7 +1715,7 @@ test('上传可以取消，传的时候再选的接在后面，关网页之前�
   assert.equal(run('sent.length'), 2, '取消以后后面的不再传');
   assert.equal(run('sent[1].aborted'), true);
   assert.equal(run('dialog'), null);
-  assert.equal(run('toasts.join()'), '已取消，前面传好的 1 个留着');
+  assert.equal(run('toasts.join()'), '「甲」已取消上传，已传好的 1 个文件保留');
   assert.equal(run('leave()'), 0);
 });
 
@@ -1717,29 +1767,29 @@ test('传输里恢复自己的文件说“恢复”，没有“删除”', () =>
   assert.match(row({ ...job, restore: false }), /title="已备份"[^]*data-dl-act="delete"/);
 });
 
-test('备份过的按钮能点，鼠标移上去是“取消备份”；自己的、正在备份的没有', () => {
+test('备份过的按钮能点，鼠标移上去是“移除本机备份”；自己的、正在备份的没有', () => {
   const { run } = load();
   const html = (v, owner = 'b') => run(`S.downloads=[]; backupButton(${JSON.stringify({ fp: 'x', name: '片子.mp4', kind: 'video', ...v })}, '${owner}')`);
-  assert.match(html({ local: true }), /^<button class="swap" data-vtool="unbackup" aria-label="取消备份"[^>]*><span class="was">[^]*#i-check[^]*<span>备份<\/span><\/span><span class="then">取消备份<\/span><\/button>$/);
+  assert.match(html({ local: true }), /aria-label="移除本机备份"[^]*#i-check[^]*<span>已存<\/span>[^]*#i-trash[^]*<span>移除<\/span>/);
   assert.doesNotMatch(html({ local: true }), /disabled/);
   assert.match(html({}), /data-vtool="backup"/);
   assert.equal(html({ local: true }, 'me'), '');
 });
 
-test('取消备份的说明：原主人还有、确认不要了、还没回答，说的不一样；可能是最后一份时特别提醒', () => {
+test('移除本机备份的说明：原主人还有、确认不要了、还没回答，说的不一样；可能是最后一份时特别提醒', () => {
   const { run } = load();
   run(`S.people=[]; S.peers=[{id:'b',name:'小乙',online:true,videos:[]}]; S.project.disowned=[]`);
   const say = (v) => JSON.parse(run(`JSON.stringify(cancelText(${JSON.stringify({ fp: 'x', name: '片子.mp4', kind: 'video', local: true, holders: ['本机'], ...v })}, 'b', '小乙'))`));
   let [warn, body] = say({});
   assert.equal(warn, '');
-  assert.match(body, /^小乙 那里还有这个视频，以后想要可以再点“备份”。他不在线时，大家就看不了这个视频了。\n你的备份会移到废纸篓，还能找回，以后不再自动备份它。批注会保留。$/);
+  assert.match(body, /^小乙 那里还有这个视频，以后想要可以再点“备份”。他不在线时，大家就看不了这个视频了。\n只将这台电脑上的副本移到废纸篓，原文件和批注保留。此文件将停止自动备份。$/);
   assert.match(say({ holders: ['本机', '小丙'] })[1], /他不在线时，只能从 小丙 那里看。/);
   run(`S.peers[0].online=false`);
   assert.match(say({})[1], /^小乙 现在不在线。他上线之前，大家就看不了这个视频了。/);
   run(`S.peers[0].online=true`);
   [warn, body] = say({ backup: true });
   assert.match(warn, /还没确认是不是误删。现在没看到别人有备份，你这份可能是最后一份。删掉以后，他要是误删的，就没法从程序里恢复了。$/);
-  assert.match(body, /^你的备份会移到废纸篓/);
+  assert.match(body, /^只将这台电脑上的副本移到废纸篓/);
   [warn, body] = say({ backup: true, holders: ['本机', '小丙'] });
   assert.equal(warn, '', '别人还有的不用特别提醒');
   assert.match(body, /还没确认是不是误删。小丙 那里也有备份。/);
@@ -1751,7 +1801,7 @@ test('取消备份的说明：原主人还有、确认不要了、还没回答�
   assert.match(say({ old: true })[1], /^这是更早那次导出的，小乙 后来换成了新的。/);
 });
 
-test('取消备份：不同意什么都不做；同意以后先放开正在看的文件再删，失败了说原因', async () => {
+test('移除本机备份：不同意什么都不做；同意以后先放开正在看的文件再删，失败了说原因', async () => {
   const { run } = load();
   run(`const log=[]; api=async(p,o)=>{log.push('发 '+p+' '+o.body);if(fail)throw Error('没能移到废纸篓');return{ok:true}}; let fail=false; refresh=async()=>log.push('刷新');
     toast=(t)=>log.push('提示 '+t); showDialog=async(h)=>log.push('弹出 '+h.replace(/<[^>]*>/g,'').trim().split('\\n')[0]); clearMedia=()=>log.push('放开'); showSavedShot=()=>{};
@@ -1760,8 +1810,8 @@ test('取消备份：不同意什么都不做；同意以后先放开正在看�
     cur={fp:'x',owner:'b',kind:'image',name:'片子_v01.mp4'}`);
   await run('cancelBackup()');
   assert.equal(run('log.join()'), '');
-  assert.match(run('asked[0]'), /^取消备份「.*片子.*」？$/);
-  assert.equal(run('asked[2]+asked[5].keep'), '删除true', '不同意的按钮叫“保留”，不能两个都是取消');
+  assert.match(run('asked[0]'), /^移除本机备份「.*片子.*」？$/);
+  assert.equal(run('asked[2]+asked[5].keep'), '移除true', '不同意的按钮叫“保留”，不能两个都是取消');
   run('yes=true');
   await run('cancelBackup()');
   assert.equal(run('log.join("|")'), '放开|发 /api/p/甲/backup/remove {"owner":"b","fp":"x"}|提示 备份已移到废纸篓|刷新');
@@ -1786,7 +1836,7 @@ test('清理备份：只有原主人确认不要了的默认勾上，别的写�
   const order = [...html.matchAll(/<input type="checkbox" data-i="(\d)" (checked)?>[^]*?title="([^"]*)\.mp4"[^]*?class="why( warn)?">([^<]*)</g)].map((m) => [m[3], !!m[2], !!m[4], m[5]]);
   assert.deepEqual(order.map((x) => x.slice(0, 3)), [['不要', true, false], ['旧的', false, false], ['&lt;误删&gt;', false, true], ['离线', false, false], ['留着', false, false]]);
   assert.match(order[2][3], /还没确认是不是误删；没看到别人有备份/);
-  assert.match(order[3][3], /不在线，还不知道是不是删了；小丙 那里也有/);
+  assert.match(order[3][3], /离线或文件清单尚未载入，暂时无法确认；小丙 那里也有/);
   assert.match(order[4][3], /你说过要留着/);
   assert.doesNotMatch(html, /<误删>/);
   run('boxes=[0,1,2,3,4].map((i)=>({checked:i===0,dataset:{i}})); $("#modal-box").onchange({target:{id:""}})');
@@ -1806,7 +1856,7 @@ test('清理备份：只有原主人确认不要了的默认勾上，别的写�
   assert.equal(run('freed.join()+back+toasts.join()'), '甲不要,离线12 个备份已移到废纸篓');
   run('given=[]');
   await run('openSweep()');
-  assert.match(run('toasts.at(-1)'), /没有要清理的/);
+  assert.match(run('toasts.at(-1)'), /暂时没有可清理的媒体备份/);
 });
 
 test('传输里每一项：第一行是自动还是手动、文件名、状态，第二行是大小和来源；长文件名省掉中间', () => {
@@ -1838,7 +1888,7 @@ test('不按用户分组：所有人的排在一起，写着是谁的；旧版�
   run(`let asks=0; refresh=async()=>{asks++}; S.project.folded={b:3}; S.peers[0].videos=[];
     S.mine=[${JSON.stringify(file('第10集_v01.mp4', 'm', 1, t0))}]`);
   const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
-  const rows = (html) => [...html.matchAll(/<div class="video-item (sub)?[^]*?<use href="#i-\w+"><\/use><\/svg>([^<]*)<\/span>\s*(?:<span class="sub-note">([^]*?)<\/span><\/span>)?/g)].map((m) => [m[2], !!m[1], (m[3] || '').replace(/<[^>]*>/g, '')]);
+  const rows = (html) => [...html.matchAll(/<button type="button" class="video-item (sub)?[^]*?<use href="#i-\w+"><\/use><\/svg>([^<]*)<\/span>\s*(?:<span class="sub-note">([^]*?)<\/span><\/span>)?/g)].map((m) => [m[2], !!m[1], (m[3] || '').replace(/<[^>]*>/g, '')]);
   assert.match(list(), /member-toggle/);
   assert.match(run('viewQuery()'), /fold=b/);
 
@@ -1877,24 +1927,65 @@ test('不按用户分组：所有人的排在一起，写着是谁的；旧版�
   assert.match(run('viewQuery()'), /fold=b/);
 });
 
+test('升序、降序：每种排法各记各的方向；刚点完显示新的方向，鼠标移开再回来才预览', async () => {
+  const storage = new Map();
+  const { run, el } = load(storage);
+  const file = (name, modTime) => ({ name, fp: name, group: name, version: 1, fileVer: 1, kind: 'video', modTime, size: 1 });
+  run(`refresh=async()=>{}; S.mine=${JSON.stringify([file('第2集_v01.mp4', 3000), file('第10集_v01.mp4', 1000)])};
+    S.peers=[{id:'c',name:'王五',online:true,videos:[]},{id:'b',name:'阿明',online:true,videos:[]},{id:'d',name:'安安',online:false,videos:[]}]`);
+  const dir = el('#sort-dir');
+  const people = () => [...el('#video-list').innerHTML.matchAll(/class="group-name">([^<]*)</g)].map((m) => m[1]);
+  const files = () => [...el('#video-list').innerHTML.matchAll(/<\/use><\/svg>(第[^<]*)</g)].map((m) => m[1]);
+  const pick = (mode) => { el('#sort-files').value = mode; return el('#sort-files').listeners.change(); };
+
+  run('renderVideos()');
+  assert.equal(dir.classList.contains('desc'), false);
+  assert.match(dir.title, /现在是升序。点一下改成降序/);
+  assert.deepEqual(people(), ['我的分享', '阿明', '王五', '安安（离线）']);
+  dir.listeners.click();
+  assert.deepEqual(people(), ['我的分享', '王五', '阿明', '安安（离线）'], '自己的在最上面、在线的在前，方向只管名字');
+  assert.equal(dir.classList.contains('desc'), true);
+  assert.equal(dir.classList.contains('still'), true, '鼠标还在上面，先不预览');
+  dir.listeners.pointerleave();
+  assert.equal(dir.classList.contains('still'), false);
+
+  await pick('name');
+  assert.equal(dir.classList.contains('desc'), false);
+  assert.deepEqual(files(), ['第2集_v01', '第10集_v01']);
+  dir.listeners.click();
+  assert.deepEqual(files(), ['第10集_v01', '第2集_v01']);
+
+  await pick('time');
+  assert.equal(dir.classList.contains('desc'), true, '更新时间默认新的在前');
+  assert.match(dir.title, /现在是降序，新的在前。点一下改成升序，旧的在前/);
+  assert.deepEqual(files(), ['第2集_v01', '第10集_v01']);
+  dir.listeners.click();
+  assert.deepEqual(files(), ['第10集_v01', '第2集_v01']);
+
+  assert.deepEqual(JSON.parse(storage.get('fileSortDir')), { owner: -1, name: -1, time: 1 });
+  assert.equal(load(storage).run('JSON.stringify(sortDirs)'), '{"owner":-1,"name":-1,"time":1}');
+  assert.equal(load(new Map([['fileSortDir', '{"owner":5,"time":"x"}']])).run('JSON.stringify(sortDirs)'), '{"owner":1,"name":1,"time":-1}');
+});
+
 test('不按用户分组、一个文件都没有时，照样说怎么放文件；共享文件夹打不开的说明还在', () => {
   const { run, el } = load();
   el('#sort-files').value = 'time';
   const list = () => { run('lastListKey=""; renderVideos()'); return el('#video-list').innerHTML; };
   run('S.mine=[]; S.peers[0].videos=[]');
   const html = list();
-  assert.equal(html.split('data-side="upload"').length - 1, 1, '“上传”只出现一次');
+  assert.doesNotMatch(html, /data-side="upload"|data-side="invite"/);
+  assert.match(el('#empty-hint').innerHTML, /data-side="upload"[^]*data-side="invite"/);
   assert.match(html, /data-side="open"/);
   run(`S.peers[0].videos=[{name:'片段.mp4',fp:'fp',group:'g',version:1,kind:'video'}]; S.shareError='打不开'`);
   assert.match(list(), /共享文件夹打不开/);
   assert.doesNotMatch(list(), /data-side="upload"/);
 });
 
-test('设置里每个项目一块：项目名、负责人、验证码、总共占用，再是自动备份的开关和备份占用', () => {
+test('设置里每个项目一块：项目名、负责人、加入码、总共占用，再是自动备份的开关和备份占用', () => {
   const { run } = load();
   run(`S.people=[]; indexPeople?.()`);
-  const card = run(`setupCard({id:'乙',name:'牛仔裤',code:'验证码<1>',shareDir:'/片子/牛仔裤',lead:'x',leadName:'小丙',error:true,auto:{on:false,limitMB:300}})`);
-  assert.match(card, /项目名[^]*牛仔裤[^]*负责人[^]*小丙[^]*验证码[^]*验证码&lt;1&gt;[^]*总共占用[^]*data-su-size="total"[^]*data-su-auto >自动备份[^]*data-su-limit[^>]*value="300"[^]*备份占用<\/span><b data-su-size="backups"[^]*\/片子\/牛仔裤[^]*打不开[^]*data-su-act="open"[^]*data-su-act="change"/);
+  const card = run(`setupCard({id:'乙',name:'牛仔裤',code:'加入码<1>',shareDir:'/片子/牛仔裤',lead:'x',leadName:'小丙',error:true,auto:{on:false,limitMB:300}})`);
+  assert.match(card, /项目名[^]*牛仔裤[^]*负责人[^]*小丙[^]*项目加入码[^]*加入码&lt;1&gt;[^]*总共占用[^]*data-su-size="total"[^]*data-su-auto >自动备份[^]*data-su-limit[^>]*value="300"[^]*备份占用<\/span><b data-su-size="backups"[^]*\/片子\/牛仔裤[^]*打不开[^]*data-su-act="open"[^]*data-su-act="change"/);
   assert.match(run(`setupCard({id:'甲',name:'歌后',code:'1',shareDir:'/歌后',auto:{on:true,limitMB:500}})`), /暂无[^]*data-su-auto checked>/);
 });
 
@@ -1964,8 +2055,8 @@ function inboxScene({ here = true, hidden = false, notify = 'ok', web = 'granted
     await run('checkInbox()');
   };
   let n = 0;
-  const arrive = (extra = '') => run(`items = [{ id: 'n${++n}', ann: 'a${n}', root: 'a${n}', kind: 'comment', time: ${n}, author: 'b', authorName: '小乙', text: '第${n}条',
-    frame: 1, video: { fp: 'fp', name: '片段.mp4', owner: 'me' } ${extra}}, ...items]; Object.assign(S.projects[0], { unread: items.length, newest: 'n${n}', inboxVersion: ${n + 1} });`);
+  const arrive = (extra = '') => run(`items = [{ id: 'n${++n}', ann: 'a${n}', root: 'a${n}', kind: 'comment', label: '批注了你的视频', time: ${n}, author: 'b', authorName: '小乙', text: '第${n}条',
+    frame: 1, video: { fp: 'fp', name: '片段.mp4', owner: 'me' } ${extra}}, ...items]; annVersion = S.annVersion = ${n + 1}; anns.items = items.map(it => ({id:it.ann})); Object.assign(S.projects[0], { unread: items.length, newest: 'n${n}', inboxVersion: ${n + 1} });`);
   return { run, el, poll, arrive, here, said: () => JSON.parse(run('JSON.stringify(said)')) };
 }
 
@@ -2040,7 +2131,7 @@ test('点系统通知直接跳到那一条，找不到了就打开提醒窗口',
 
 test('提醒窗口说明为什么弹不了通知、怎么开；能弹的时候什么都不说', () => {
   for (const [notify, web, says, button] of [
-    ['ok', 'denied', /^$/, /^$/], ['denied', 'granted', /系统没有允许/, /设置/], ['unknown', 'default', /请点“允许”/, /^$/],
+    ['ok', 'denied', /^$/, /^$/], ['denied', 'granted', /系统通知未开启/, /设置/], ['unknown', 'default', /请点“允许”/, /^$/],
     ['', 'default', /开启通知/, /通知/], ['', 'denied', /地址栏左边/, /^$/], ['', 'granted', /^$/, /^$/],
   ]) {
     const { run } = inboxScene({ notify, web });
@@ -2063,4 +2154,152 @@ test('同事新放的文件名字加粗，打开过就不加粗；收起来时�
   assert.deepEqual(s.said().opened, [{ owner: 'b', fp: 'fp' }]);
   s.run(`cur = null; selectVideo('b', 'fp')`);
   assert.equal(s.said().opened.length, 1, '打开过的不用再记');
+});
+
+test('同一个文件和讨论在两个标签页各自保存，刷新可恢复，新会话没有草稿', () => {
+  const storage = new Map();
+  const a = player(storage), b = player(storage);
+  for (const [app, text] of [[a, '声音'], [b, '画面']]) {
+    app.run("openEditor('create'); takeReply('r',{root:'r',text:'',atts:[],mentions:[]})");
+    app.el('#ed-text').value = text;
+    app.run("replyDraft.text=$('#ed-text').value; keepDrafts()");
+  }
+  a.run("window.fire('pagehide'); forgetProjectDrafts(pid)");
+  assert.equal(a.run('hasProjectDrafts(pid)'), false);
+  const restored = player(storage, { session: b.session });
+  assert.equal(restored.run('readDraft(newDraftKey()).text'), '画面');
+  assert.equal(restored.run("takeReply('r',{}); replyDraft.text"), '画面');
+  assert.equal(player(storage).run('hasProjectDrafts(pid)'), false);
+  assert.equal([...storage.keys()].some((k) => k.startsWith('draft')), false);
+});
+
+test('旧草稿确认写入本标签页后才移除原件，容量不足或同名冲突时保留原件', () => {
+  const key = 'draft:甲:new:fp', raw = JSON.stringify({ text: '旧稿', frame: 1 });
+  const storage = new Map([[key, raw], ['annSort', 'old']]);
+  const blocked = new Map();
+  blocked.set = () => { throw Error('没有可用空间'); };
+  assert.match(load(storage, blocked).run('draftNotice'), /原件已保留/);
+  assert.equal(storage.get(key), raw);
+  const conflict = new Map([[key, '{"text":"本页"}']]);
+  assert.equal(player(storage, { session: conflict }).run('readDraft(newDraftKey()).text'), '本页');
+  assert.equal(storage.get(key), raw);
+  const a = player(storage);
+  assert.equal(a.run('readDraft(newDraftKey()).text'), '旧稿');
+  assert.match(a.run('draftNotice'), /关页前/);
+  assert.equal(storage.has(key), false);
+  assert.equal(storage.get('annSort'), 'old');
+});
+
+test('超出会话存储限制的附图只保留在本页，提示风险，丢弃时释放', async () => {
+  const { run, el, session } = player();
+  run("let released=''; URL.revokeObjectURL=(url)=>released=url; openEditor('create'); $('#ed-text').value='附图'");
+  await run("addAttachments([{size:4<<20,type:'image/png'}])");
+  assert.equal(run('draftFiles.size'), 1);
+  assert.equal(el('#draft-warning').hidden, false);
+  assert.equal([...session.keys()].some((k) => k.startsWith('draft-image:')), false);
+  const restored = player(new Map(), { session: new Map(session) });
+  restored.run("openEditor('create')");
+  assert.equal(restored.el('#ed-text').value, '附图');
+  assert.match(restored.el('#ed-attachments').innerHTML, /重新添加/);
+  await run('askConfirm=async()=>true; dropEditor()');
+  assert.equal(run('released'), 'blob:test');
+  assert.equal(run('draftFiles.size + draftMem.size'), 0);
+  assert.equal(el('#draft-warning').hidden, true);
+});
+
+test('提交时的草稿与随后修改的版本分开清理，旧请求完成不删新稿', () => {
+  const { run } = player();
+  run("const key=newDraftKey(); saveDraft(key,{text:'提交'}); const sent=draftRaw(key); saveDraft(key,{text:'后写'}); clearSentDraft(key,sent)");
+  assert.equal(run('readDraft(key).text'), '后写');
+  run('clearSentDraft(key,draftRaw(key))');
+  assert.equal(run('readDraft(key)'), null);
+});
+
+test('正在上传时延后版本刷新和手动更新，任务结束后再自动刷新', async () => {
+  const { run, output } = load();
+  run(`uploads.set(pid,{files:[{name:'a.mp4'}],at:0}); seenVersion='0.8.6'; S.version='0.8.7';
+    S.update={latest:'0.8.8',ready:true}; let called=false; api=async()=>{called=true}; renderUpdate()`);
+  await run('applyUpdate()');
+  assert.equal(output.reload, undefined);
+  assert.equal(run('called'), false);
+  run('uploads.clear(); closeDialog(); renderUpdate()');
+  assert.equal(output.reload, true);
+});
+
+test('窗口遮挡、版本不同或卡片没显示时不报已读，恢复后只发已出现的 ID，失败再试', async () => {
+  const s = inboxScene();
+  await s.poll(true);
+  s.arrive(); s.arrive();
+  s.run(`const calls=[], old=api; api=async(path,opts)=>{
+    if(!path.endsWith('/inbox/read'))return old(path,opts);
+    calls.push(JSON.parse(opts.body)); if(calls.length===1) throw Error('连接中断'); return {};
+  }; modalKind='setup'`);
+  await s.poll(true);
+  s.run("modalKind=''; annVersion=1");
+  await s.poll(true);
+  s.run('annVersion=S.annVersion; anns.items=[]');
+  await s.poll(true);
+  assert.equal(s.run('calls.length'), 0);
+  s.run("anns.items=[{id:'a1'}]");
+  await s.poll(true); await flush();
+  assert.ok(!s.run('inboxItems()[1].read'));
+  await s.poll(true); await flush();
+  assert.equal(s.run('JSON.stringify(calls)'), '[{"ids":["n1"]},{"ids":["n1"]}]');
+  assert.ok(s.run('inboxItems()[1].read && !inboxItems()[0].read'));
+});
+
+test('同一批提醒标记已读后，翻到首页的旧消息不再提示为新消息', async () => {
+  const s = inboxScene({ open: '' });
+  s.arrive(); await s.poll(true);
+  s.run("items=[{...items[0],id:'older',ann:'earlier'}]; S.projects[0].unread=2");
+  await s.poll(true);
+  assert.deepEqual(s.said().toast, []);
+});
+
+test('权限请求未送达和设置未保存都提供重试，保存失败时说明原因', async () => {
+  const {run, el} = load();
+  run(`S.me.name=''; S.perms={need:true,asking:false,items:[{id:'network',state:'unknown'}]};
+    api=async()=>{throw Error('连接中断')}; openPerms()`);
+  assert.match(el('#pm-actions').innerHTML, /开始/);
+  await run("$('#modal-box').onclick({target:{closest:()=>({dataset:{pm:'ask'}})}})");
+  run('pollPerms()');
+  assert.match(el('#pm-actions').innerHTML, /重试/);
+  assert.doesNotMatch(el('#pm-actions').innerHTML, /disabled/);
+  run('S.perms.saveFailed=true; pollPerms()');
+  assert.match(el('#pm-lead').innerHTML, /设置没能保存/);
+  assert.match(el('#pm-actions').innerHTML, /重试/);
+});
+
+test('切走后忽略迟到的清理结果，自动备份只统计本项目受影响的未完成任务', async () => {
+  const {run} = load();
+  run(`let reply; api=()=>new Promise(r=>reply=r); modalKind='downloads'; const waiting=openSweep();
+    closeModal(); openModal('setup','设置'); reply([{why:'unknown',others:[],name:'a.mp4'}]);
+    const dl={project:pid,auto:true,state:'queued',size:10<<20};
+    S.downloads=[dl,{...dl,size:100<<20},{...dl,project:'乙'},{...dl,auto:false},{...dl,state:'done'}]`);
+  await run('waiting');
+  assert.equal(run('modalKind'), 'setup');
+  assert.equal(run('affectedBackups(pid,false,500).length'), 2);
+  assert.equal(run('affectedBackups(pid,true,10).length'), 1);
+  assert.match(run('autoImpact(2)'), /停止 2 项自动备份.*删除未传完的部分/);
+});
+
+test('从其他项目复制邀请只取目标项目概况，文件提示按实际来源说明', async () => {
+  const {run, el} = load();
+  run(`S.projects=[{id:'乙',name:'演示',code:'abcdef'}]; let copied=null,requests=0;
+    api=async()=>{requests++}; copyLink=async p=>copied=p; renderVideos()`);
+  await run("shareProject('乙')");
+  assert.equal(run('requests'), 0);
+  assert.equal(run('copied.n+" "+copied.c'),'演示 abcdef');
+  assert.match(el('#video-list').innerHTML, /<button type="button" class="video-item/);
+  assert.match(el('#video-list').innerHTML, /来自小乙的分享/);
+});
+
+test('图片按批注时间排列，换回音频后恢复之前的时间码偏好', () => {
+  const {run, el} = load();
+  run("preferredSort='tc'; cur={kind:'image'}; syncAnnSort()");
+  assert.equal(el('#sort-anns').value, 'new');
+  assert.equal(el('#sort-anns option[value="tc"]').hidden, true);
+  run("cur.kind='audio'; syncAnnSort()");
+  assert.equal(el('#sort-anns').value, 'tc');
+  assert.equal(el('#sort-anns option[value="tc"]').hidden, false);
 });

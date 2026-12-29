@@ -18,7 +18,7 @@ import (
 
 // 系统权限：Mac 的本地网络、文件夹访问，和防火墙。询问框都由系统一个个弹，程序只能触发、看结果、打开对应的设置。
 //
-// 第一次打开时先只在本机监听，也不找同事，系统什么都不会问；用户在引导页上点了"允许"，再集中触发。
+// 第一次打开时先只在本机监听，也不找同事，系统什么都不会问；用户在引导页上点了“开始”，再集中触发。
 // 之后定时看有没有哪一项没开，没开的话网页顶部会提示。
 
 // lanHost 是给同事连的监听地址，空的是所有网卡。开发时用 -ldflags "-X main.lanHost=127.0.0.1" 换成只在本机，
@@ -41,12 +41,13 @@ type perms struct {
 	check func(id string) platform.PermState // 看一项，测试里换掉
 	next  chan net.Listener                  // 换成对局域网开放的监听，见 serve
 
-	mu      sync.Mutex
-	asking  bool
-	busy    map[string]bool
-	state   map[string]platform.PermState
-	inbound bool         // 有别的电脑连进来过，防火墙一定是通的
-	ln      net.Listener // 现在的监听
+	mu         sync.Mutex
+	asking     bool
+	saveFailed bool // 本次运行已经问过，只需重试写配置
+	busy       map[string]bool
+	state      map[string]platform.PermState
+	inbound    bool         // 有别的电脑连进来过，防火墙一定是通的
+	ln         net.Listener // 现在的监听
 }
 
 func newPerms(a *App) *perms {
@@ -119,32 +120,36 @@ func (a *App) openLAN() error {
 func (a *App) askPerms() {
 	p := a.perms
 	p.mu.Lock()
-	first := !p.asking && a.config().needPerms()
-	p.asking = p.asking || first
+	start := !p.asking && a.config().needPerms()
+	retry := p.saveFailed
+	p.asking = p.asking || start
 	p.mu.Unlock()
-	if !first {
+	if !start {
 		a.checkPerms()
 		return
 	}
 	go func() {
-		done := make(chan struct{})
-		go func() {
-			a.updatePerm(platform.PermFolder)
-			close(done)
-		}()
-		select {
-		case <-done:
-		case <-time.After(permAskFolder):
+		if !retry {
+			done := make(chan struct{})
+			go func() {
+				a.updatePerm(platform.PermFolder)
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-time.After(permAskFolder):
+			}
+			if err := a.openLAN(); err != nil {
+				log.Printf("没能对局域网开放：%v", err)
+			}
+			close(p.asked)
 		}
-		if err := a.openLAN(); err != nil {
-			log.Printf("没能对局域网开放：%v", err)
-		}
-		if err := a.editConfig(func(c *Config) { c.PermsAsked = true }); err != nil {
+		err := a.editConfig(func(c *Config) { c.PermsAsked = true })
+		if err != nil {
 			log.Printf("保存设置失败：%v", err)
 		}
-		close(p.asked)
 		p.mu.Lock()
-		p.asking = false
+		p.asking, p.saveFailed = false, err != nil
 		p.mu.Unlock()
 		a.checkPerms()
 	}()
@@ -284,8 +289,9 @@ func (a *App) permsView() map[string]any {
 	a.perms.mu.Lock()
 	// 问过以后，还有哪一项没看出结果的，也算还在问
 	asking := a.perms.asking || (!need && len(a.perms.state) < len(platform.PermKinds))
+	failed := a.perms.saveFailed
 	a.perms.mu.Unlock()
-	return map[string]any{"need": need, "asking": asking, "items": a.permItems()}
+	return map[string]any{"need": need, "asking": asking, "saveFailed": failed, "items": a.permItems()}
 }
 
 // apiPerms：ask 触发系统的询问，check 重新看一遍，open 打开系统设置里对应的那一页。

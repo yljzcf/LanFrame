@@ -40,10 +40,11 @@ type updateKick struct {
 }
 
 type updater struct {
-	cache  *update.Cache
-	lan    *http.Client // 找同事要：直接连，不跟着跳转
-	github *http.Client // 从 GitHub 下载：先走代理，不行再直接连
-	signal chan struct{}
+	uploads int // 正在接收的上传，和 applying 共用 mu
+	cache   *update.Cache
+	lan     *http.Client // 找同事要：直接连，不跟着跳转
+	github  *http.Client // 从 GitHub 下载：先走代理，不行再直接连
+	signal  chan struct{}
 
 	mu       sync.Mutex
 	pending  updateKick
@@ -176,6 +177,8 @@ type updateState struct {
 	Download  string `json:"download,omitempty"` // 不能原地替换时，手动下载新版本的地址
 	Checked   int64  `json:"checked,omitempty"`  // 上次查 GitHub 的时间
 	Applying  bool   `json:"applying,omitempty"` // 正在换新版本、重启
+	// 更新说明，新的在前。有新版本时只列比正在运行的新的，就是更新会跳过的那几版；没有时是这一版和之前的
+	Notes []update.Notes `json:"notes,omitempty"`
 	// 在线的同事里有人换了新的互通版本（protocol），这台的新版本也下载好了：更新后才能继续和他同步。
 	// 只是同步停着，程序照样能用
 	Must bool `json:"must,omitempty"`
@@ -197,11 +200,19 @@ func (a *App) updateState() updateState {
 	if update.Newer(latest, version) {
 		s.Latest = latest
 	}
+	_, m := u.cache.Manifest()
+	if m != nil {
+		for _, n := range m.Notes {
+			if s.Latest == "" || update.Newer(n.Version, version) {
+				s.Notes = append(s.Notes, n)
+			}
+		}
+	}
 	if !u.checked.IsZero() {
 		s.Checked = u.checked.UnixMilli()
 	}
 	if !ready {
-		if _, m := u.cache.Manifest(); s.Latest != "" && m != nil && u.lostLocked(m.Files[runtime.GOOS]) {
+		if s.Latest != "" && m != nil && u.lostLocked(m.Files[runtime.GOOS]) {
 			s.Error = fmt.Sprintf("新版本 %s 的安装包刚下载好就不见了，可能被杀毒软件删除。请把“局域网审片”加入信任，再点“检查”；也可以到 GitHub 手动下载", latest)
 		}
 		return s
@@ -584,6 +595,10 @@ func (a *App) applyUpdate() error {
 	if u.applying {
 		u.mu.Unlock()
 		return errors.New("正在更新")
+	}
+	if u.uploads > 0 {
+		u.mu.Unlock()
+		return errors.New("还有文件正在上传，请等上传完成后再更新")
 	}
 	u.applying = true
 	u.mu.Unlock()

@@ -243,3 +243,38 @@ func TestLeftoversOthers(t *testing.T) {
 		t.Errorf("挪到别处用着的不列：%+v", got[0].VideoEntry)
 	}
 }
+
+func TestCleanupPreservesChangedCopyAfterClearingHistory(t *testing.T) {
+	a, b, fp := gonePair(t)
+	trashed := stubTrash(t)
+	pj := b.pj()
+	path := pj.videos.Get(fp).Path()
+	info, err := os.Stat(path)
+	regressionCheck(t, err)
+	clearAll(t, b)
+	if pj.getBackups().Digest(fp) == "" {
+		t.Fatal("移除记录后仍应能核对原始内容")
+	}
+	changed := strings.Repeat("a", int(info.Size()))
+	regressionCheck(t, os.WriteFile(path, []byte(changed), 0o644))
+	setTime(t, path, info.ModTime())
+	var result cleanResult
+	pj.cleanLeftovers([]string{fp}, &result)
+	if result.Changed != 1 || result.Moved != 0 {
+		t.Fatalf("清理应保留内容变化的文件：%+v", result)
+	}
+	err = pj.removeBackup(a.me().ID, fp)
+	if err == nil || !strings.Contains(err.Error(), "改过") || len(*trashed) != 0 || readFile(t, path) != changed {
+		t.Fatalf("移除备份应保留改过的文件：%v，移走 %v", err, *trashed)
+	}
+}
+
+func TestBackupPathRejectsRedirectedFolder(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	if err := os.Symlink(other, filepath.Join(root, "folder")); err != nil {
+		t.Skip(err)
+	}
+	if checkBackupPath(root, filepath.Join(root, "folder", "test.png")) == nil {
+		t.Fatal("不能沿链接移走其他目录里的文件")
+	}
+}

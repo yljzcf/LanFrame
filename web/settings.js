@@ -8,8 +8,8 @@ const PERMS = {
   firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你分享的文件', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
   network: { name: '本地网络', why: '找到同事，看他们的文件和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的文件和新批注' },
 };
-const permPath = (id) => (S.os === 'windows' ? '控制面板 → Windows 防火墙 → 允许应用通过防火墙，专用和公用两项都勾上' : `系统设置 → ${PERMS[id].path}`);
-let permsAsked = false; // 引导页上点过"允许"了
+const permPath = (id) => (S.os === 'windows' ? '控制面板 → Windows 防火墙 → 允许应用通过防火墙，只勾选正在使用的可信网络类型' : `系统设置 → ${PERMS[id].path}`);
+let permRequest = false, permRetry = false;
 
 function renderPermBar() {
   const off = S.perms.items.filter((p) => p.state === 'denied');
@@ -22,7 +22,7 @@ $('#btn-perms').onclick = () => openPerms();
 
 // openPerms 是权限的引导页：第一次打开时先出现，之后有没开的权限时从顶部的提示打开
 function openPerms() {
-  permsAsked = !S.perms.need || S.perms.asking;
+  permRequest = permRetry = false;
   openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用局域网审片'}</h2>
     <p class="muted" id="pm-lead"></p>
     <div id="pm-list"></div>
@@ -38,11 +38,22 @@ function openPerms() {
         await refresh();
         return;
       }
-      if (act.pm === 'ask') permsAsked = true;
-      S.perms = await post(`/api/perms/${act.pm}`, { id: act.id });
+      if (permRequest) return;
+      const modal = modalId;
+      permRequest = act.pm === 'ask';
+      renderPerms();
+      const state = await post(`/api/perms/${act.pm}`, { id: act.id });
+      if (modal !== modalId) return;
+      S.perms = state;
+      permRequest = permRetry = false;
       renderPerms();
     } catch (err) {
-      showError(errEl, err);
+      if (!errEl.isConnected) return;
+      permRequest = false;
+      permRetry = act.pm === 'ask';
+      if (permRetry) errEl.textContent = '没能发起系统权限请求。请确认程序还在运行，然后点“重试”。';
+      else showError(errEl, err);
+      renderPerms();
     }
   };
   pollPerms();
@@ -51,23 +62,26 @@ function openPerms() {
 // pollPerms：引导页开着时，每次轮询都让程序重新看一遍，用户在系统设置里一打开，这里就变
 function pollPerms() {
   renderPerms();
-  if (permsAsked) post('/api/perms/check').catch(() => {});
+  if (!S.perms.need || S.perms.asking) post('/api/perms/check').catch(() => {});
 }
 
 function renderPerms() {
   if (!$('#pm-list')) return;
-  const { need, asking, items } = S.perms;
-  const waiting = permsAsked && (need || asking); // 系统的询问还没走完
+  const { need, asking, items, saveFailed } = S.perms;
+  const waiting = permRequest || asking;
+  const permsAsked = !need || waiting || saveFailed;
+  if (!need || asking) $('#pm-err').textContent = '';
   const left = items.filter((p) => p.state !== 'ok');
   const denied = items.some((p) => p.state === 'denied');
   const put = (sel, html) => { const el = $(sel); if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
-  put('#pm-lead', !permsAsked ? `程序要用下面 ${items.length} 项权限。点“允许”后，系统会依次询问，每一个都点“允许”就行。`
-    : waiting ? '系统正在询问，请在弹出来的窗口里点“允许”。没看到的话，可能被浏览器挡住了。'
-      : denied ? '还有没开的。系统弹出了询问的，点“允许”；没弹出的，点“设置”，把“局域网审片”打开。开了以后这里会自动变。'
-        : left.length ? '没有发现被关掉的权限。' : '需要的权限都开了。');
+  put('#pm-lead', waiting ? '请查看系统弹窗，按需要选择是否允许。弹窗可能在浏览器后面。'
+    : saveFailed ? '权限已检查，但设置没能保存。请检查磁盘空间和配置文件夹的写入权限，然后点“重试”。'
+      : need ? '点“开始”后，系统会逐项询问。请根据下面的用途决定是否允许。没看到弹窗时，可稍后点“设置”检查。是否接收通知可单独选择。'
+        : denied ? '部分权限未开启。可点“设置”手动开启，也可以先继续。'
+          : left.length ? '部分权限暂时无法确认。' : '需要的权限都已开启。');
   put('#pm-list', items.map((p) => {
     const ask = !permsAsked || (waiting && p.state !== 'ok');
-    const [cls, icon, word] = ask ? ['', 'clock', permsAsked ? '等待允许' : '还没问']
+    const [cls, icon, word] = ask ? ['', 'clock', permsAsked ? '检查中' : '还没问']
       : { ok: ['ok', 'check', '已允许'], denied: ['denied', 'x', '没开'], unknown: ['', 'help', '没法确认'] }[p.state];
     let tip = '';
     if (!ask && p.state === 'unknown' && p.id === 'network') tip = '这台电脑现在没连局域网，连上以后再看。';
@@ -75,8 +89,8 @@ function renderPerms() {
     return `<div class="perm"><div class="p-what"><b>${PERMS[p.id].name}</b> <span class="muted">${PERMS[p.id].why}</span>${tip ? `<div class="hint">${tip}</div>` : ''}</div>
       <span class="p-state ${cls}">${ico(icon)}${word}</span>${tip ? btn('settings', '设置', `data-pm="open" data-id="${p.id}" title="打开系统设置"`) : ''}</div>`;
   }).join(''));
-  put('#pm-actions', !permsAsked ? btn('check', '允许', 'class="primary" data-pm="ask" title="让系统依次询问这几项权限"')
-    : waiting ? btn('spinner', '等待', 'disabled')
+  put('#pm-actions', waiting ? btn('spinner', '等待', 'disabled')
+    : need ? btn(saveFailed || permRetry ? 'retry' : 'start', saveFailed || permRetry ? '重试' : '开始', 'class="primary" data-pm="ask"')
       : S.me.name ? btn('x', '关闭', 'data-pm="next"') : btn('start', '继续', 'class="primary" data-pm="next" title="填用户名，加入项目"'));
 }
 
@@ -84,7 +98,7 @@ function renderPerms() {
 const trayPlace = () => (S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏');
 
 // ---------- 设置 ----------
-// 上面列出所有项目，每个一块：第一行是项目名、负责人、验证码、总共占用，第二行是自动备份的开关和备份占用，下面是共享文件夹。
+// 上面列出所有项目，每个一块：第一行是项目名、负责人、加入码、总共占用，第二行是自动备份的开关和备份占用，下面是共享文件夹。
 // 只有自动备份和共享文件夹是每个项目各设各的，别的都是这台电脑的，写在下面的框里和最后一行。
 
 const setupLead = (p) => (p.lead ? personName(p.lead, p.leadName) : '暂无');
@@ -92,13 +106,13 @@ const setupCard = (p) => {
   const field = (label, value) => `<span class="su-field"><span class="muted">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
   const size = (label, key) => `<span class="su-size"><span class="muted">${label}</span><b data-su-size="${key}">…</b></span>`;
   return `<div class="su-pj" data-su="${esc(p.id)}">
-    ${field('项目名', p.name)}${field('负责人', setupLead(p))}${field('验证码', p.code)}${size('总共占用', 'total')}
+    ${field('项目名', p.name)}${field('负责人', setupLead(p))}${field('项目加入码', p.code)}${size('总共占用', 'total')}
     <span class="su-auto"><label class="toggle" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅"><input type="checkbox" data-su-auto ${p.auto.on ? 'checked' : ''}>自动备份</label>
       <label>单个不超过 <input type="text" inputmode="numeric" data-su-limit maxlength="7" value="${p.auto.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB</label></span>
     ${size('备份占用', 'backups')}
     <div class="hint su-note"></div>
     <div class="su-dir-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(p.shareDir)}</span>${p.error ? '<span class="su-bad">打不开</span>' : ''}
-      ${btn('folder', '打开', 'class="mini" data-su-act="open" title="打开“分享”文件夹，要给同事看的放进去"')}
+      <span class="muted">分享文件夹</span>${btn('folder', '打开', 'class="mini" data-su-act="open" title="打开“分享”文件夹，要给同事看的放进去"')}
       ${btn('swap', '更换', 'class="mini" data-su-act="change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')}</div>
     <div class="su-pick"></div></div>`;
 };
@@ -118,7 +132,7 @@ function sizePair(u) {
 function autoNote(p, staged) {
   if (staged) return '点“保存”后生效。';
   const ab = p.auto;
-  if (ab.on && ab.low) return `磁盘只剩 ${fmtBytes(ab.free)}，自动备份先停下了。至少要留 20 GB，腾出空间后会自动接着备份。可以到“传输”里点“清理”，删掉原主人那边已经没有的。`;
+  if (ab.on && ab.low) return `${lowText(ab)}可在“传输”里点“清理”，逐项核对本机备份。`;
   const tasks = (S.downloads || []).filter((d) => d.project === p.id && d.auto);
   const waiting = tasks.filter((d) => d.state === 'waiting');
   const active = tasks.filter(dlActive).length - waiting.length;
@@ -147,6 +161,11 @@ function diskNote(list) {
   return `${text && `${text}。`}磁盘剩余少于 20 GB 时，自动备份会先停下。`;
 }
 
+function affectedBackups(id, on, limitMB) {
+  return (S.downloads || []).filter((d) => d.project === id && d.auto && dlActive(d) && (!on || d.size > limitMB * (1 << 20)));
+}
+const autoImpact = (n) => `保存后将停止 ${n} 项自动备份，删除未传完的部分。已完成的文件会保留，以后如需备份要从头传。`;
+
 // renderSetupProjects 更新“设置”里会变的：占了多少、自动备份的情况。窗口开着时每次轮询都会刷新，正在改的不动
 function renderSetupProjects() {
   if (modalKind !== 'setup' || !$('#su-disk')) return;
@@ -163,8 +182,9 @@ function renderSetupProjects() {
     card.querySelector('[data-su-size=total]').parentElement.title = u ? `整个共享文件夹：备份 ${fmtBytes(u.backups)}，分享 ${fmtBytes(u.shares)}，批注和其他 ${fmtBytes(u.total - u.shares - u.backups)}` : why;
     card.querySelector('[data-su-size=backups]').parentElement.title = u ? '从同事那里备份来的，自动的和自己点的都算。总共占用减去它，就是你自己分享的，加上批注' : why;
     const note = card.querySelector('.su-note');
-    put(note, autoNote(p, staged));
-    note.classList.toggle('warn', !!(!staged && p.auto.on && p.auto.low));
+    const n = staged && affectedBackups(p.id, auto.checked, Number(card.querySelector('[data-su-limit]').value)).length;
+    put(note, n ? autoImpact(n) : autoNote(p, staged));
+    note.classList.toggle('warn', !!(n || (!staged && p.auto.on && p.auto.low)));
   }
   put($('#su-disk'), diskNote(S.projects));
 }
@@ -178,7 +198,7 @@ function openSetup(folder) {
     <h2>设置</h2>
     <div class="su-list">${list.map(setupCard).join('')}</div>
     <p class="hint" id="su-disk"></p>
-    <p class="hint">自动备份只存同事最新的视频、图片和音频，同一个片子有几个版本时只存最新的一版。同项目的人能看到并备份整个共享文件夹，不只是“分享”里的，别放私人文件。</p>
+    <p class="hint">自动备份只保存同事分享的视频、图片和音频的最新版本。${shareScope}</p>
     <div class="su-pj su-mine">
       <label class="su-field"><span class="muted">用户名</span><input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label>
       <span class="su-field" title="重名时用来区分"><span class="muted">设备码</span><b>${esc(S.me.code)}</b></span>
@@ -237,6 +257,14 @@ function openSetup(folder) {
     const bad = autos.find(({ limitMB }) => !Number.isInteger(limitMB) || limitMB < 1 || limitMB > 1048576);
     if (!nickname) { err.textContent = '请输入用户名'; return; }
     if (bad) { err.textContent = `${list.length > 1 ? `「${bad.p.name}」的自动备份：` : ''}请填写 1 至 1048576 之间的整数，单位为 MB`; return; }
+    const impacts = [];
+    for (const row of autos) {
+      const { p, on, limitMB } = row;
+      if (on === p.auto.on && limitMB === p.auto.limitMB) continue;
+      row.confirmed = affectedBackups(p.id, on, limitMB).map((d) => d.id);
+      if (row.confirmed.length) impacts.push(`「${p.name}」${autoImpact(row.confirmed.length)}`);
+    }
+    if (impacts.length && !await askConfirm('停止未完成的自动备份？', impacts.join('\n'), '保存', 'save')) return;
     if (move && !await checkFolder(picker, moving.error ? '原来的文件夹现在打不开，里面的批注可能带不过去，同事那里有的以后会同步回来。'
       : '批注和版本记录会一起带过去，原来的文件夹留着不动。里面的文件不会搬，要接着分享的，请自己放进新文件夹的“分享”里。')) return;
     if (saving || !save.isConnected) return; // 确认的时候窗口已经关了
@@ -248,9 +276,9 @@ function openSetup(folder) {
       const r = move ? await post(inP('/folder', moving.id), { dir: picker.path }) : {};
       applied = !!move;
       if (nickname !== S.me.name) { await post('/api/setup', { nickname }); applied = true; }
-      for (const { p, on, limitMB } of autos) {
+      for (const { p, on, limitMB, confirmed } of autos) {
         if (on === p.auto.on && limitMB === p.auto.limitMB) continue;
-        await post(inP('/autobackup', p.id), on === p.auto.on ? { limitMB } : { limitMB, on });
+        await post(inP('/autobackup', p.id), { limitMB, confirmed, ...(on === p.auto.on ? {} : { on }) });
         applied = true;
       }
       for (const change of changes) { await post('/api/toggle', change); applied = true; }

@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -167,18 +168,36 @@ func (pj *Project) autoBackup() bool {
 }
 
 // setAutoBackup 改自动备份的设置，nil 的不改。
-func (pj *Project) setAutoBackup(on *bool, limitMB *int) error {
+func (pj *Project) setAutoBackup(on *bool, limitMB *int, confirmed *[]string) error {
 	if limitMB != nil && (*limitMB < 1 || *limitMB > autoLimitMax) {
 		return errors.New("大小要在 1 MB 以上")
 	}
-	if err := pj.editConfig(func(c *ProjectConfig) {
+	// 和后台排队互斥，用户确认后又出现的任务不能在不知情时被清掉。
+	pj.auto.run.Lock()
+	defer pj.auto.run.Unlock()
+	apply := func(c *ProjectConfig) {
 		if on != nil {
 			c.NoAutoBackup = !*on
 		}
 		if limitMB != nil {
 			c.AutoBackupMB = *limitMB
 		}
-	}); err != nil {
+	}
+	c := pj.config()
+	apply(&c)
+	cancel := func(j *dlJob) bool {
+		return j.Project == pj.id && j.Auto && !j.finished() && (c.NoAutoBackup || j.tallyLocked().size > c.autoLimit())
+	}
+	d := pj.app.dl
+	if confirmed != nil {
+		d.mu.Lock()
+		newTask := slices.ContainsFunc(d.jobs, func(j *dlJob) bool { return cancel(j) && !slices.Contains(*confirmed, j.ID) })
+		d.mu.Unlock()
+		if newTask {
+			return errors.New("待停止的自动备份有变化，请重新确认后保存")
+		}
+	}
+	if err := pj.editConfig(apply); err != nil {
 		return err
 	}
 	var err error
@@ -186,9 +205,8 @@ func (pj *Project) setAutoBackup(on *bool, limitMB *int) error {
 		err = pj.auto.forget() // 重新打开，以前取消过的也算上
 	}
 	// 关掉了，或者改小了：没传完的不要了
-	c := pj.config()
-	return unsaved(cmp.Or(err, pj.app.dl.drop(func(j *dlJob) bool {
-		return j.Project == pj.id && j.Auto && !j.finished() && (c.NoAutoBackup || j.tallyLocked().size > c.autoLimit())
+	return unsaved(cmp.Or(err, d.drop(func(j *dlJob) bool {
+		return cancel(j) && (confirmed == nil || slices.Contains(*confirmed, j.ID))
 	})))
 }
 
@@ -223,14 +241,15 @@ func (pj *Project) autoView() autoView {
 
 func (pj *Project) apiAutoBackup(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		On      *bool
-		LimitMB *int
+		On        *bool
+		LimitMB   *int
+		Confirmed *[]string
 	}
 	if err := readJSON(r, &body); err != nil {
 		httpErr(w, errors.New("请求不对"), http.StatusBadRequest)
 		return
 	}
-	reply(w, pj.setAutoBackup(body.On, body.LimitMB))
+	reply(w, pj.setAutoBackup(body.On, body.LimitMB, body.Confirmed))
 }
 
 func (a *App) autoPath(id string) string { return filepath.Join(a.projectDir(id), "autobackup.json") }

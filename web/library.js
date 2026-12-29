@@ -10,8 +10,33 @@ try {
 } catch { /* 浏览器不让存，就用默认的 */ }
 const sortMode = () => sortBox.value || 'owner';
 const flatList = () => sortMode() !== 'owner';
+// 每种排法各记各的方向：1 升序，-1 降序。更新时间默认降序，新的在前
+const sortDirs = { owner: 1, name: 1, time: -1 };
+try {
+  const saved = JSON.parse(localStorage.getItem('fileSortDir')) || {};
+  for (const mode of Object.keys(sortDirs)) if (Math.abs(saved[mode]) === 1) sortDirs[mode] = saved[mode];
+} catch { /* 用默认的方向 */ }
+const sortDir = () => sortDirs[sortMode()];
+const dirBtn = $('#sort-dir');
+function renderSortDir() {
+  const word = (d) => (d > 0 ? '升序' : '降序') + (sortMode() === 'time' ? (d > 0 ? '，旧的在前' : '，新的在前') : '');
+  dirBtn.classList.toggle('desc', sortDir() < 0);
+  dirBtn.title = `现在是${word(sortDir())}。点一下改成${word(-sortDir())}`;
+  dirBtn.setAttribute('aria-label', dirBtn.title);
+}
+renderSortDir();
+dirBtn.addEventListener('click', () => {
+  sortDirs[sortMode()] *= -1;
+  try { localStorage.setItem('fileSortDir', JSON.stringify(sortDirs)); } catch { /* 不影响排序 */ }
+  dirBtn.classList.add('still');
+  renderSortDir();
+  renderVideos();
+  $('#video-list').scrollTop = 0;
+});
+dirBtn.addEventListener('pointerleave', () => dirBtn.classList.remove('still'));
 sortBox.addEventListener('change', async () => {
   try { localStorage.setItem('fileSort', sortBox.value); } catch { /* 不影响排序 */ }
+  renderSortDir();
   resetSearchFold();
   lastListKey = '';
   renderVideos();
@@ -64,19 +89,22 @@ function videoRow(v, ownerId, sub, counts, unread, from = '') {
   const active = cur && cur.fp === v.fp && cur.owner === ownerId;
   const unopened = S.unopened.get(ownerId)?.has(v.fp);
   const path = v.dir && v.dir !== '.' ? `${v.dir}/${v.name}` : v.name;
+  const peer = S.peers?.find((p) => p.id === ownerId);
+  const source = ownerId === S.me.id ? `本机分享${v.missing ? '（原文件已不在）' : '，' + path}`
+    : `来自${personName(ownerId, peer?.name || v.originName) || '同事'}的分享${v.local ? '，本机已备份' : ''}`;
   const holders = v.holders?.length ? `，备份在${v.holders.join('、')}` : '';
   const notes = [from && `<span title="${esc(from)}">${esc(from)}</span>`,
     v.old ? `<span title="原主人后来用同名文件换掉了它，这是更早那次导出的备份${esc(holders)}">旧导出 · ${fmtTime(v.modTime)}</span>`
       : v.backup && `<span title="原主人那边现在看不到这个文件，可能删了，也可能他的电脑还没连上。这是同事存着的备份${esc(holders)}">备份版</span>`].filter(Boolean);
-  return `<div class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''} ${unopened ? 'unopened' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}">
-    <span class="name-col"><span class="name" title="${unopened ? '新文件，还没打开过。' : ''}${NOUN[kindOfV(v)]}，本地文件：${esc(path)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
+  return `<button type="button" class="video-item ${sub ? 'sub' : ''} ${active ? 'active' : ''} ${v.missing ? 'missing' : ''} ${unopened ? 'unopened' : ''}" data-owner="${esc(ownerId)}" data-fp="${esc(v.fp)}" aria-pressed="${!!active}">
+    <span class="name-col"><span class="name" title="${unopened ? '新文件，还没打开过。' : ''}${NOUN[kindOfV(v)]}，${esc(source)}${esc(holders)}">${ico(KIND_ICON[kindOfV(v)], 'kind-ico')}${esc(versionedName(v))}</span>
       ${notes.length ? `<span class="sub-note">${notes.join(' · ')}</span>` : ''}</span>
     ${v.missing ? '<span class="ver">文件已不在</span>' : ''}${tooBig(v, ownerId) ? `<span class="ver" title="超过 ${S.project.autoBackup.limitMB} MB，不自动备份；要的话选中它，点“备份”">${fmtBytes(v.size)}</span>` : ''}
     ${v.suggest ? '<span class="tag">新版本？</span>' : ''}
-    ${fresh ? `<span class="new-dot" title="${fresh} 条新提醒，打开就算看过"></span>` : ''}
-    ${n ? `<span class="badge count" title="${n} 条批注和回复">${n}</span>` : ''}</div>
+    ${fresh ? `<span class="new-dot" title="${fresh} 条未读提醒，显示对应批注后标为已读"></span>` : ''}
+    ${n ? `<span class="badge count" title="${n} 条批注和回复">${n}</span>` : ''}</button>
     ${active ? `<div class="video-tools">${backupButton(v, ownerId)}
-      ${btn('share', '分享', `data-vtool="share" title="分享${noun(v)}：复制一个直接打开这个${noun(v)}的链接"`)}
+      ${btn('share', '链接', 'data-vtool="share" title="复制当前版本的文件链接，供项目成员打开。新成员请先发邀请链接。"')}
       ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
 }
 
@@ -87,10 +115,10 @@ function tooBig(v, ownerId) {
 }
 
 // backupButton 是同事的视频下面的"备份"：存一份到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
-// 自己的视频没有这个按钮；正在备份（转圈）时按钮变灰。已经备份过的打对勾，鼠标移上去变成“取消备份”，见 cancelBackup。
+// 自己的视频没有这个按钮；正在备份（转圈）时按钮变灰。已经备份过的打对勾，鼠标移上去变成“移除备份”，见 cancelBackup。
 function backupButton(v, ownerId) {
   if (ownerId === S.me.id || v.missing) return '';
-  if (v.local) return `<button class="swap" data-vtool="unbackup" aria-label="取消备份" title="已经备份在你的“备份”文件夹里。点“取消备份”，把它移到${trashName()}"><span class="was">${ico('check')}<span>备份</span></span><span class="then">取消备份</span></button>`;
+  if (v.local) return `<button class="swap" data-vtool="unbackup" aria-label="移除本机备份" title="已备份到本机。点“移除”并确认后，将本机副本移到${trashName()}"><span class="was">${ico('check')}<span>已存</span></span><span class="then">${ico('trash')}<span>移除</span></span></button>`;
   if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“传输”看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
   return btn('backup', '备份', `data-vtool="backup" title="把这个${noun(v)}存一份到你的“备份”文件夹。原主人不在线时，大家也能从你这里看，批注是同一套"`);
 }
@@ -118,7 +146,7 @@ const searchBox = $('#media-search');
 let searchCatalog = null;
 const searchFolded = new Set();
 const searchTerm = () => searchBox.value.trim().toLocaleLowerCase();
-// foldedNow 是现在收起的成员。不按用户分组时没有收起这回事，选回“按用户”还是原来的样子
+// foldedNow 是现在收起的成员。不按用户分组时没有收起这回事，选回“按用户名称”还是原来的样子
 const noneFolded = new Set();
 const foldedNow = () => (flatList() ? noneFolded : collapsedFor(pid));
 function resetSearchFold() {
@@ -170,16 +198,20 @@ function catalogList(project, owner) {
 
 const stillLooking = (ms) => Date.now() - enteredAt < ms;
 const sideBtn = {
-  upload: () => btn('upload', '上传', 'class="mini" data-side="upload" title="选视频、图片或音频，复制一份到“分享”文件夹，同事就能看到"'),
+  upload: () => btn('upload', '上传', 'class="mini" data-side="upload" title="选择文件后会复制到本机“分享”文件夹，原文件保留。上传时请保持网页打开。"'),
   open: () => btn('folder', '打开', 'class="mini" data-side="open" title="打开“分享”文件夹，要给同事看的放进去"'),
-  invite: () => btn('users', '邀请', 'class="mini" data-side="invite" title="复制邀请链接（含验证码），只发给要加入的人"'),
+  invite: () => btn('users', '邀请', 'class="mini" data-side="invite" title="复制邀请链接（含加入码），只发给要加入的人"'),
 };
+
+function hasReviewFiles(p = S?.project) {
+  return [S?.mine, ...(S?.peers || []).map((x) => x.videos)].some((l) => l?.length) || Object.values(p?.folded || {}).some((n) => n > 0);
+}
 
 function mineNote() {
   const { opening, scan } = S.project;
   if (S.shareError) return { empty: '共享文件夹打不开，先按页面顶部的提示处理' };
   const busy = opening ? '正在打开共享文件夹…' : !scan ? '' : scan.total ? `正在检查文件 ${scan.done} / ${scan.total}` : '正在检查文件…';
-  return { busy, empty: `点“上传”选 MP4、MOV、图片或音频，也可以自己放进“分享”文件夹，十几秒后会出现在这里。<div class="row">${sideBtn.upload()}${sideBtn.open()}</div>` };
+  return { busy, empty: `也可以把文件放进“分享”文件夹，稍后会自动列出。<div class="row">${hasReviewFiles() ? sideBtn.upload() : '<span>分享文件夹</span>'}${sideBtn.open()}</div>` };
 }
 
 function peerNote(p) {
@@ -201,19 +233,20 @@ function skipNotes() {
 // aloneNote 是一个同事都没看到时，列表最下面写的
 function aloneNote() {
   if (stillLooking(6000)) return '正在找这个项目里的同事…';
-  if (S.people.length) return `同事都不在线。他们打开程序以后，会出现在这里。${sideBtn.invite()}`;
-  return `还没有同事加入。把邀请链接发给他们，加入以后会出现在这里。${sideBtn.invite()}`;
+  const invite = hasReviewFiles() ? sideBtn.invite() : '';
+  return S.people.length ? `同事都不在线。${invite}` : `还没有同事加入。${invite}`;
 }
 
 // renderHint 是没打开文件时，中间写的话：有文件就请他选一个，没有就说现在到哪一步了、接下来能做什么
 function renderHint() {
   const el = $('#empty-hint');
   const p = S?.project;
-  const files = [S?.mine, ...(S?.peers || []).map((x) => x.videos)].some((l) => l?.length) || Object.values(p?.folded || {}).some((n) => n > 0);
-  const waiting = p && (mineNote().busy || (S.peers.some((x) => peerNote(x).busy) && '正在读取同事的文件…') || (!S.peers.length && stillLooking(6000) && '正在找这个项目里的同事…'));
+  const files = hasReviewFiles(p);
+  const waiting = p && (mineNote().busy || (S.peers.some((x) => peerNote(x).busy) && '正在读取同事的文件…'));
   const html = files ? '从左边选一个视频、图片或音频开始审片' : !p ? '' : S.shareError ? '共享文件夹打不开，先按页面顶部的提示处理' : waiting
-    || `<p>还没有可以看的文件。把片子放进“分享”文件夹，或者请同事加入。</p>${skipNotes().map((t) => `<p>${esc(t)}</p>`).join('')}
-      <div class="row">${sideBtn.open()}${sideBtn.invite()}</div>`;
+    || `<p>上传素材，或邀请同事加入</p>
+      <div class="row">${sideBtn.upload()}${sideBtn.invite()}</div>
+      <p class="hint">文件会复制到本机“分享”文件夹，原文件保留。上传时请保持网页打开。</p>`;
   if (el.dataset.html === html) return;
   el.innerHTML = html;
   el.dataset.html = html;
@@ -269,11 +302,14 @@ function renderVideos() {
     groups.push({ id, name, mine, online, folded, current, videos, unread, unopened, total, matched, loading, skipped, upload, sending: mine && uploads.has(pid), note: folded ? {} : note });
   }
   addGroup(S.me.id, '我的分享', true, S.mine || [], mineNote(), true);
-  for (const p of S.peers || []) addGroup(p.id, personName(p.id, p.name), p.online, p.videos || [], peerNote(p));
+  // “我的分享”总在最上面，在线的总在离线的前面，方向只管名字
+  const people = (S.peers || []).map((p) => ({ p, name: personName(p.id, p.name) }));
+  if (!flatList()) people.sort((a, b) => b.p.online - a.p.online || sortDir() * a.name.localeCompare(b.name, 'zh', { numeric: true }));
+  for (const { p, name } of people) addGroup(p.id, name, p.online, p.videos || [], peerNote(p));
   const alone = !query && !(S.peers || []).length ? aloneNote() : '';
   const backing = (S.downloads || []).filter((d) => d.project === pid && d.fp && dlActive(d)).map((d) => d.fp);
   const key = JSON.stringify([groups, [...S.unopened].map(([id, fps]) => [id, ...fps]), counts, fresh.map((it) => it.video.fp), query, searchCatalog?.loading, alone,
-    cur?.fp, cur?.owner, backing, tourDemo, sortMode(), S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
+    cur?.fp, cur?.owner, backing, tourDemo, sortMode(), sortDir(), S.project.autoBackup?.on, S.project.autoBackup?.limitMB]);
   if (key === lastListKey) return;
   lastListKey = key;
   const say = (html, cls = '') => `<div class="empty-group${cls}">${html}</div>`;
@@ -305,7 +341,9 @@ function renderVideos() {
   } else if (alone) {
     html += say(alone, ' alone');
   }
+  const focus = document.activeElement?.closest?.('.video-item')?.dataset;
   $('#video-list').innerHTML = html;
+  if (focus) [...document.querySelectorAll('.video-item')].find((b) => b.dataset.fp === focus.fp && b.dataset.owner === focus.owner)?.focus({ preventScroll: true });
 }
 
 // flatHTML 是不按用户分组的列表。同一个片子的几个版本仍然在一起，旧版本跟在最新的下面。
@@ -315,7 +353,8 @@ function flatHTML(groups, query, say, counts, unread) {
   const from = (g, v, sub) => [sub ? '' : g.mine ? '我的分享' : `来自 ${g.name}${g.online ? '' : '（离线）'}`, byTime && !v.old && v.modTime ? fmtTime(v.modTime) : ''].filter(Boolean).join(' · ');
   const newest = (vs) => Math.max(...vs.map((v) => v.modTime || 0));
   const all = groups.flatMap((g) => groupVersions(g.videos).map((vs) => ({ g, vs, at: newest(vs) })));
-  all.sort((a, b) => (byTime && b.at - a.at) || byName(a.vs[0], b.vs[0]) || a.g.name.localeCompare(b.g.name, 'zh'));
+  const dir = sortDir();
+  all.sort((a, b) => (byTime ? dir * (a.at - b.at) || byName(a.vs[0], b.vs[0]) : dir * byName(a.vs[0], b.vs[0])) || a.g.name.localeCompare(b.g.name, 'zh'));
   const pinned = groups.filter((g) => g.current).map((g) => videoRow(g.current, g.id, false, counts, unread, from(g, g.current))); // 正在看的，搜索时没搜到也留着
   const mine = groups.find((g) => g.mine);
   const count = (id, list) => S.project.folded?.[id] ?? (list || []).length; // 搜索时没搜到的人不在 groups 里，总数要另外算
@@ -352,7 +391,7 @@ $('#video-list').addEventListener('click', (e) => {
     [...document.querySelectorAll('.member-toggle')].find((b) => b.dataset.groupOwner === owner)?.focus({ preventScroll: true });
     return;
   }
-  // 当前视频名下面的"备份"（备份过的是"取消备份"）"分享""导出"
+  // 当前视频名下面的"备份"（备份过的是"移除备份"）"链接""导出"
   const tool = e.target.closest('[data-vtool]')?.dataset.vtool;
   if (tool === 'share') { shareVideo(); return; }
   if (tool === 'export') { exportAnnotations(); return; }

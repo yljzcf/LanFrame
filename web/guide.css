@@ -24,17 +24,19 @@ body { display: block; height: auto; }
 }
 .choice { gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
 .choice span, #guide section p, #guide details, #resume { font-size: 14px; }
+.choice span b { color: var(--text); }
 .choice span { color: var(--secondary); line-height: 1.5; }
 .install-link {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
   background: #126cdb; color: #fff; text-decoration: none; font-weight: 600;
-  padding: 10px 18px; min-width: 165px; border-radius: 8px;
+  padding: 10px 18px; min-width: 100px; border-radius: 8px;
 }
 .install-link:hover { background: #1476eb; }
 .install-link svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .package:not([hidden]) + .package { border-top: 1px solid var(--line); padding-top: 20px; margin-top: 20px; }
 #switch-os, #guide summary { color: #77baff; font-size: 14px; cursor: pointer; }
-#switch-os { float: right; padding: 0; margin-top: 12px; border: none; background: none; }
+#switch-row { display: flex; align-items: center; gap: 8px; margin: 12px 0; font-size: 14px; color: var(--secondary); }
+#switch-os { padding: 3px 8px; }
 #guide details { margin-top: 12px; }
 #guide details p { clear: both; margin-top: 8px; }
 .copy-row { margin-top: 12px; gap: 8px; }
@@ -52,6 +54,5 @@ body { display: block; height: auto; }
   #guide #install { padding: 18px; }
   .choice { gap: 10px; }
   .install-link { width: 100%; }
-  #switch-os { float: none; }
   #guide #copy, #open-app { padding-inline: 10px; }
 }

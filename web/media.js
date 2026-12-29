@@ -176,7 +176,7 @@ async function openNext() {
   const draft = readDraft(from);
   if (!draft || readDraft(to)) return;
   saveDraft(to, draft);
-  dropDraft(from);
+  dropDraft(from, true);
   renderAnnotate();
   toast('写了一半的批注跟到了新的一版，点“批注”接着写', 4000);
 }
@@ -184,6 +184,7 @@ async function openNext() {
 // applyKind 按当前文件的类型切换播放区（见 style.css 里的 #player[data-kind]）和按钮说明
 function applyKind() {
   $('#player').dataset.kind = cur.kind;
+  syncAnnSort();
   wave = null;
   renderAnnotate();
   $('#btn-play').title = cur.kind === 'audio' ? '播放 / 暂停（空格）；← → 前后 1 秒，按住 Shift 一次 10 秒' : '播放 / 暂停（空格）；← → 逐帧，按住 Shift 一次 10 帧';
@@ -681,7 +682,7 @@ document.addEventListener('keydown', (e) => {
     return;
   }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === ' ' && e.target.closest('.member-toggle, #tab-menu')) return;
+  if (e.key === ' ' && e.target.closest('button, a, [role=button], #tab-menu')) return;
   // 视频一次一帧（Shift 10 帧），音频一次 1 秒（Shift 10 秒），图片没有
   const step = (cur.kind === 'audio' ? AUDIO_FPS : 1) * (e.shiftKey ? 10 : 1);
   if (e.key === ' ') { e.preventDefault(); togglePlay(); }

@@ -1,15 +1,23 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"lanreview/internal/store"
 )
+
+func (pj *Project) inboxItems() []store.InboxItem {
+	pj.inbox.mu.Lock()
+	defer pj.inbox.mu.Unlock()
+	return slices.Clone(pj.inbox.itemsLocked(pj.getStore(), pj.app.me().ID))
+}
 
 // 已读：点过的、打开过的视频、全部已读；重启以后还记得。
 func TestInboxRead(t *testing.T) {
@@ -195,5 +203,63 @@ func TestReadMarksSurviveAbsence(t *testing.T) {
 	readAll()
 	if n := len(in.st.Read); n != 4 || unread() != 0 {
 		t.Errorf("早就不在了的应该清掉，在列表里的留着：还有 %d 条", n)
+	}
+}
+
+func TestInboxPagesAndLateRead(t *testing.T) {
+	pj, comment, readAll, unread := inboxFixture(t)
+	now := time.Now()
+	first := comment(now)
+	for i := 1; i < inboxLimit; i++ {
+		comment(now.Add(time.Duration(i) * time.Second))
+	}
+	readAll()
+	late := comment(now.Add(-time.Hour))
+	page := func(q string) []inboxRow {
+		t.Helper()
+		w := localDo(pj.app, "GET", "/api/p/"+pj.id+"/inbox"+q, "")
+		var data struct{ Items []inboxRow }
+		regressionCheck(t, json.Unmarshal(w.Body.Bytes(), &data))
+		return data.Items
+	}
+	if got := page(""); len(got) != inboxLimit || got[0].ID != late || got[0].Read || got[0].Label != whatHappened(got[0].InboxItem) {
+		t.Fatalf("离线晚到的提醒应在最前面，返回 %d 项", len(got))
+	}
+	for _, query := range []string{fmt.Sprintf("?offset=%d", inboxLimit), "?id=" + first} {
+		if got := page(query); len(got) != 1 || got[0].ID != first || !got[0].Read {
+			t.Fatalf("无法找到第二页的提醒 %s：%+v", query, got)
+		}
+	}
+	comment(now.Add(-2 * time.Hour))
+	body := fmt.Sprintf(`{"ids":[%q]}`, late)
+	in := pj.inbox
+	path := in.path
+	in.path = path + "/blocked" // 已读文件本身不能作为父目录
+	if w := localPost(t, pj.app, "/inbox/read", body); w.Code == 200 || unread() != 2 || page("")[0].Read {
+		t.Fatal("保存失败后应保留未读状态")
+	}
+	in.path = path
+	if w := localPost(t, pj.app, "/inbox/read", body); w.Code != 200 || unread() != 1 || page("")[0].Read {
+		t.Fatal("重试应只标记已经呈现的 ID")
+	}
+}
+
+func TestCachedInboxSummary(t *testing.T) {
+	pj := newTestApp(t, "A").pj()
+	in := pj.inbox
+	in.mu.Lock()
+	in.itemsLocked(pj.getStore(), pj.app.me().ID)
+	in.cache = make([]store.InboxItem, 10000)
+	in.cache[0].ID = "newest"
+	in.unread = len(in.cache)
+	in.mu.Unlock()
+	n := testing.AllocsPerRun(100, func() {
+		count, id := pj.inboxSummary()
+		if count != 10000 || id != "newest" {
+			t.Fatal("缓存的概况不正确")
+		}
+	})
+	if n != 0 {
+		t.Fatalf("读取提醒概况每次分配 %g 次，预期为 0", n)
 	}
 }

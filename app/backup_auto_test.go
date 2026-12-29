@@ -174,7 +174,13 @@ func TestAutoBackupStops(t *testing.T) {
 	if len(b.downloadsView()) != 1 {
 		t.Fatal("重新打开以后，取消过的也应该算上")
 	}
-	localPost(t, b, "/autobackup", `{"on":false}`)
+	if w := localPost(t, b, "/autobackup", `{"on":false,"confirmed":[]}`); w.Code == 200 || !b.pj().autoView().On || len(b.downloadsView()) != 1 {
+		t.Fatalf("新排入、没确认的任务应该保留：%d %s", w.Code, w.Body.String())
+	}
+	id := b.downloadsView()[0].ID
+	if w := localPost(t, b, "/autobackup", `{"on":false,"confirmed":["`+id+`"]}`); w.Code != 200 {
+		t.Fatal(w.Body.String())
+	}
 	if v := b.downloadsView(); len(v) != 0 {
 		t.Errorf("关掉以后，没下完的不要了：%+v", v)
 	}

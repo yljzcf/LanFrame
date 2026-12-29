@@ -13,8 +13,8 @@ let pendingInbox = '';      // 从托盘的"N 条新提醒"、系统通知打开
 const newAnns = new Set();  // 正在看的文件里刚算成看过的批注和回复，卡片上写着“新”。换文件时清掉
 const newTag = (id) => (newAnns.has(id) ? '<span class="tag new">新</span>' : '');
 
-const kindText = (it) => (it.kind === 'mention' ? (it.isReply ? '在回复里 @了你' : '@了你')
-  : it.kind === 'reply' ? '回复了你' : it.isReply ? `在你的${NOUN[kindOf(it.video.name)]}里回复了` : `批注了你的${NOUN[kindOf(it.video.name)]}`);
+// 和系统通知共用服务端生成的说明。
+const kindText = (it) => it.label || '发来了新提醒';
 
 // inboxVideoName 是提醒里的视频名称：优先用现在列表里的（带版本号），找不到用批注里记的文件名
 function inboxVideoName(it) {
@@ -43,7 +43,15 @@ async function checkInbox() {
   if (!pendingInbox || covered()) return;
   const [project, id] = pendingInbox.split('/');
   pendingInbox = '';
-  const it = inboxes.get(project)?.items.find((x) => x.id === id);
+  let it = inboxes.get(project)?.items.find((x) => x.id === id);
+  if (!it && id && activeProjects().some((p) => p.id === project)) {
+    const start = modalId, here = pid;
+    try {
+      const result = await api(inP(`/inbox?id=${encodeURIComponent(id)}`, project));
+      it = result.items?.find((x) => x.id === id);
+    } catch { /* 取不到时仍可打开列表 */ }
+    if (start !== modalId || here !== pid || covered() || pendingInbox) return;
+  }
   if (it) { openInboxItem(it, project); return; }
   // 从托盘来的，或者那一条已经删了、太早了没列出来：打开提醒窗口。这个项目没有新提醒的话，换到有新提醒的那个
   const to = id && activeProjects().some((p) => p.id === project) ? project
@@ -58,11 +66,16 @@ async function loadInbox(p) {
   if (key === ib.key) return [];
   ib.key = key;
   inboxes.set(p.id, ib);
-  let items;
-  try { items = (await api(`/api/p/${p.id}/inbox`)).items || []; } catch { if (ib.key === key) ib.key = ''; return []; }
+  let page;
+  try { page = await api(inP('/inbox', p.id)); } catch { if (ib.key === key) ib.key = ''; return []; }
   if (inboxes.get(p.id) !== ib || ib.key !== key) return [];
+  const items = page.items || [];
   ib.items = items;
-  const fresh = ib.known ? items.filter((it) => !ib.known.has(it.id)) : [];
+  ib.total = page.total ?? items.length;
+  const previous = ib.version;
+  ib.version = page.version ?? p.inboxVersion;
+  ib.unread = page.unread ?? p.unread;
+  const fresh = ib.known && previous !== ib.version ? items.filter((it) => !it.read && !ib.known.has(it.id)) : [];
   ib.known ||= new Set();
   items.forEach((it) => ib.known.add(it.id));
   if (p.id === pid) {
@@ -96,12 +109,37 @@ function announce(fresh) {
 function notifyHint() {
   if (S.notify === 'ok') return ['', ''];
   if (S.notify === 'denied') {
-    return ['系统没有允许“局域网审片”发通知，网页关着时看不到新提醒。', btn('settings', '设置', 'data-ib="settings" title="打开系统设置里的通知，允许“局域网审片”"')];
+    return ['系统通知未开启。关闭网页后，请重新打开“提醒”查看新消息。', btn('settings', '设置', 'data-ib="settings" title="打开系统设置里的通知，允许“局域网审片”"')];
   }
-  if (S.notify === 'unknown') return ['系统会问要不要让“局域网审片”发通知，请点“允许”。点了以后，网页关着也能看到新提醒。', ''];
+  if (S.notify === 'unknown') return ['系统可能会询问是否接收通知。想在程序运行、网页关闭时收到提醒，请点“允许”。', ''];
   const web = 'Notification' in window ? Notification.permission : 'granted';
   if (web === 'default') return ['开启通知后，网页在后台时，新提醒会弹出来。', btn('bell', '通知', 'data-ib="notify" title="让浏览器弹出新提醒"')];
   return [web === 'denied' ? '浏览器关掉了这个网页的通知。点地址栏左边的图标，把“通知”改成允许。' : '', ''];
+}
+
+function notificationGuide() {
+  if (S.notify === 'ok') return '程序运行期间，关掉网页也能收到系统通知。点通知可打开对应的批注或提醒列表。';
+  if (window.Notification?.permission === 'granted') return '请保持网页打开，切到后台也能收到浏览器通知。';
+  return '随时可点“提醒”查看本项目的批注、回复和提及。' + notifyHint()[0];
+}
+
+async function moreInbox() {
+  const ib = inboxes.get(pid);
+  if (!ib || ib.loading || ib.items.length >= ib.total) return;
+  const start = modalId, key = ib.key, project = pid;
+  ib.loading = true;
+  try {
+    const page = await api(inP(`/inbox?offset=${ib.items.length}`));
+    if (pid !== project || start !== modalId || ib.key !== key || inboxes.get(pid) !== ib) return;
+    if (ib.version !== page.version || ib.total !== page.total || ib.unread !== page.unread) { ib.key = ''; await refresh(); return; }
+    const first = ib.items.length;
+    for (const it of page.items || []) {
+      ib.items.push(it);
+      ib.known.add(it.id);
+    }
+    renderInboxList();
+    $('#inbox-list').children?.[first]?.focus();
+  } finally { ib.loading = false; }
 }
 
 function openInbox() {
@@ -109,8 +147,7 @@ function openInbox() {
     <div class="row"><span class="muted">我分享的文件收到的批注、@ 我的、回复我的</span><span class="spacer"></span><span id="ib-actions" class="row"></span></div>
     <div id="ib-notify" class="row" hidden></div>
     <div id="inbox-list" class="inbox-list"></div>
-    <div class="hint">只显示最近 100 条。点“已读”，这个项目的提醒全部标为已读，没列出来的也算。</div>
-    <div class="modal-actions"><span class="error" id="ib-err"></span>${btn('x', '关闭', 'id="ib-close"')}</div>`);
+    <div class="modal-actions"><span class="row" id="ib-pages"></span><span class="error" id="ib-err"></span>${btn('x', '关闭', 'id="ib-close"')}</div>`);
   $('#ib-close').onclick = closeModal;
   const errEl = $('#ib-err');
   $('#modal-box').onclick = async (e) => {
@@ -120,6 +157,8 @@ function openInbox() {
       if (act === 'all') {
         await post(inP('/inbox/read'), { all: true });
         await refresh();
+      } else if (act === 'more') {
+        await moreInbox();
       } else if (act === 'notify') {
         await Notification.requestPermission();
         renderInboxList();
@@ -141,27 +180,32 @@ function renderInboxList() {
   if (!box) return;
   const unread = S.projects.find((p) => p.id === pid)?.unread || 0;
   const put = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
-  put($('#ib-actions'), btn('check-all', '已读', `data-ib="all" title="把这个项目的提醒全部标为已读" ${unread ? '' : 'disabled'}`));
+  put($('#ib-actions'), unread ? `<span class="hint">将本项目全部 ${unread} 条未读提醒标为已读，含未列出的提醒</span>${btn('check-all', '已读', 'data-ib="all" title="本项目全部标为已读"')}` : '<span class="hint">已全部读完</span>');
+  const count = inboxItems().length, total = inboxes.get(pid)?.total || count;
+  put($('#ib-pages'), count < total ? `<span class="hint">未读优先，已显示 ${count} / ${total} 条</span>${btn('more', '更多', 'data-ib="more" title="加载下一页提醒"')}` : '');
   const [why, button] = notifyHint();
   $('#ib-notify').hidden = !why;
   put($('#ib-notify'), why && `<span>${why}</span><span class="spacer"></span>${button}`);
-  const html = inboxItems().map((it) => `<div class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
-      <div class="ib-head"><b>${esc(personName(it.author, it.authorName))}</b><span>${kindText(it)}</span><span class="muted" title="${fmtTime(it.time)}">${fmtAgo(it.time)}</span></div>
-      <div class="ib-text">${esc(it.text)}</div>
-      <div class="muted ib-where">${esc(inboxWhere(it))}</div>
-    </div>`).join('') || '<div class="muted pad">还没有提醒。同事批注你分享的文件、@ 你、回复你时会出现在这里。</div>';
+  const html = inboxItems().map((it) => `<button type="button" class="inbox-item ${it.read ? '' : 'unread'}" data-id="${esc(it.id)}">
+      <span class="ib-head"><b>${esc(personName(it.author, it.authorName))}</b><span>${esc(kindText(it))}</span><span class="muted" title="${fmtTime(it.time)}">${fmtAgo(it.time)}</span></span>
+      <span class="ib-text">${esc(it.text)}</span>
+      <span class="muted ib-where">${esc(inboxWhere(it))}</span>
+    </button>`).join('') || '<div class="muted pad">还没有提醒。同事批注你分享的文件、@ 你、回复你时会出现在这里。</div>';
   put(box, html);
 }
 
 // openInboxItem 打开提醒对应的视频，批注加载完后跳到那一条（applyPendingFocus）
 async function openInboxItem(it, project = pid) {
   if (!await switchProject(project, false)) return;
-  post(inP('/inbox/read'), { ids: [it.id] }).then(refresh).catch(() => {});
+  // 先定位，实际显示后再记已读。通知可能来自尚未加载的分页。
+  const ib = inboxes.get(project);
+  if (ib && !ib.items.some((x) => x.id === it.id)) ib.focus = it;
   if (modalKind === 'inbox') closeModal();
   const v = it.video;
   pendingFocus = { fp: v.fp, root: it.root, id: it.ann };
   if (cur && cur.fp === v.fp) {
     applyPendingFocus();
+    readCurrentVideo();
     return;
   }
   // 原主人的列表里有就打开他的；没有的话找任何有这个视频的人（比如存着备份的同事）
@@ -171,17 +215,17 @@ async function openInboxItem(it, project = pid) {
 
 function applyPendingFocus() {
   const p = pendingFocus;
-  if (!p || !cur || cur.fp !== p.fp || annVersion === null) return;
+  if (!p || !cur || cur.fp !== p.fp || annVersion === null || renderLate || (S.annVersion != null && S.annVersion !== annVersion)) return;
   pendingFocus = null;
   const root = anns.items.find((a) => a.id === p.root);
-  if (!root) {
+  if (!root && !anns.items.some((a) => a.id === p.id)) {
     toast('这条批注已经被作者删除了');
     return;
   }
-  expanded.add(root.id);
-  focusAnn(root.id);
+  expanded.add(p.root);
+  if (root) focusAnn(root.id);
   renderComments();
-  const card = $(`.card[data-id="${root.id}"]`);
+  const card = $(root ? `.card[data-id="${p.root}"]` : `.card[data-orphan="${p.root}"]`);
   const target = (p.id !== p.root && card?.querySelector(`.reply[data-id="${p.id}"]`)) || card;
   if (!target) return;
   target.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -190,17 +234,34 @@ function applyPendingFocus() {
   target.classList.add('flash');
 }
 
-// readCurrentVideo 打开了一个视频、批注也加载出来了，这个视频的提醒就算看过，那几条批注上写着“新”。
-// 人不在时来的先留着，每次轮询再看一眼，等他回来才算
-function readCurrentVideo() {
-  if (!cur || annVersion === null || !present()) return;
-  const { fp } = cur;
-  const unread = inboxItems().filter((it) => !it.read && it.video.fp === fp);
+// 只提交当前页面已呈现的批注 ID。新到的提醒、还未刷新的修改和被窗口遮住的内容留到下次检查。
+async function readCurrentVideo() {
+  const ib = inboxes.get(pid);
+  if (!cur || !ib || ib.reading || !present() || covered() || tour || !$('#help').hidden || renderLate || annVersion === null) return;
+  if ((S.annVersion != null && S.annVersion !== annVersion) || (ib.version != null && ib.version !== annVersion)) return;
+  const file = cur, project = pid;
+  const list = ib.focus ? [...ib.items, ib.focus] : ib.items;
+  const candidates = list.filter((it) => !it.read && it.video.fp === file.fp);
+  if (!candidates.length) return;
+  const shown = new Set(anns.items.map((a) => a.id));
+  const unread = candidates.filter((it) => shown.has(it.ann));
   if (!unread.length) return;
-  unread.forEach((it) => { it.read = true; newAnns.add(it.ann); });
-  renderVideos();
-  renderComments();
-  post(inP('/inbox/read'), { fp }).then(refresh).catch(() => {});
+  ib.reading = true;
+  try {
+    await post(inP('/inbox/read', project), { ids: unread.map((it) => it.id) });
+    for (const it of unread) it.read = true;
+    if (ib.focus?.read) ib.focus = null;
+    if (pid === project && cur === file) {
+      unread.forEach((it) => newAnns.add(it.ann));
+      renderVideos();
+      renderComments();
+    }
+    ib.readFailed = false;
+    refresh();
+  } catch {
+    if (!ib.readFailed && pid === project) toast('已读状态没能保存，会自动重试。');
+    ib.readFailed = true;
+  } finally { ib.reading = false; }
 }
 
 $('#btn-inbox').onclick = () => S?.project && openInbox();

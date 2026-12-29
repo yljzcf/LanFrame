@@ -16,12 +16,13 @@ import (
 // 不算自己的文件，不进自己的版本组。记录存在批注文件夹的 backups.json，只在自己电脑上，不参与同步。
 
 type Backup struct {
-	Origin     string     `json:"origin"`          // 原主人的设备 ID
-	OriginName string     `json:"originName"`      // 原主人的用户名
-	Entry      VideoEntry `json:"entry"`           // 原主人列表里的这一项（名称、版本组、版本号），原主人在线时会刷新
-	File       string     `json:"file,omitempty"`  // 存在哪：共享文件夹里的相对路径，扫描时会更新
-	Share      string     `json:"share,omitempty"` // 存进的是哪个共享文件夹。换过以后，没搬过来的不是用户删掉的
-	Guess      bool       `json:"guess,omitempty"` // 还没在列表里见过它，先按“从谁那里备份的”记下，等见到了再补全
+	Digest     string     `json:"sha256,omitempty"` // 刚备份时的完整校验值，移除传输记录后仍保留
+	Origin     string     `json:"origin"`           // 原主人的设备 ID
+	OriginName string     `json:"originName"`       // 原主人的用户名
+	Entry      VideoEntry `json:"entry"`            // 原主人列表里的这一项（名称、版本组、版本号），原主人在线时会刷新
+	File       string     `json:"file,omitempty"`   // 存在哪：共享文件夹里的相对路径，扫描时会更新
+	Share      string     `json:"share,omitempty"`  // 存进的是哪个共享文件夹。换过以后，没搬过来的不是用户删掉的
+	Guess      bool       `json:"guess,omitempty"`  // 还没在列表里见过它，先按“从谁那里备份的”记下，等见到了再补全
 }
 
 type Backups struct {
@@ -92,6 +93,30 @@ func (b *Backups) Has(fp string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.m[fp] != nil
+}
+
+// Digest 读取原始校验值。只在完成传输并核对内容后更新，扫描结果不能充当原件。
+func (b *Backups) Digest(fp string) string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rec := b.m[fp]; rec != nil {
+		return rec.Digest
+	}
+	return ""
+}
+
+func (b *Backups) Verified(fp, sum string) {
+	if b == nil || sum == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if rec := b.m[fp]; rec != nil && rec.Digest != sum {
+		rec.Digest, b.dirty = sum, true
+	}
 }
 
 // File 是这份备份记着的位置，没有记录时是空的。
@@ -167,7 +192,7 @@ func (b *Backups) Refresh(peer, peerName string, entries []*VideoEntry) {
 		if rec == nil || e.Missing {
 			continue
 		}
-		fresh := Backup{Origin: peer, OriginName: peerName, Entry: snapshot(*e), File: rec.File, Share: rec.Share}
+		fresh := Backup{Digest: rec.Digest, Origin: peer, OriginName: peerName, Entry: snapshot(*e), File: rec.File, Share: rec.Share}
 		ok := rec.Origin == peer
 		if e.Origin != "" {
 			fresh.Origin, fresh.OriginName = e.Origin, e.OriginName

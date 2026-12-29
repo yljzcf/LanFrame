@@ -18,10 +18,10 @@ import (
 	"lanreview/internal/store"
 )
 
-// 用户自己要删备份：列表上的“取消备份”删一个（removeBackup），“传输”里的“清理”把原主人那边已经没有的列出来，选着一起删（leftovers）。
+// 用户自己要删备份：列表上的“移除备份”删一个（removeBackup），“传输”里的“清理”把原件已不在或暂时无法确认的列出来，选着一起删（leftovers）。
 // 都是移到废纸篓，只动“备份”文件夹里的，以后不再自动备份。
 
-// leftover 是一个原主人那边已经没有的备份。
+// leftover 是一个原件已不在或暂时无法确认的备份。
 type leftover struct {
 	*media.VideoEntry
 	Project   string   `json:"project"`
@@ -79,9 +79,10 @@ func (pj *Project) leftovers() []leftover {
 }
 
 // cleanLeftovers 把选中的移到废纸篓。原主人又放回来的不动。
-func (pj *Project) cleanLeftovers(fps []string) (n int, err error) {
+func (pj *Project) cleanLeftovers(fps []string, res *cleanResult) {
 	if err := pj.checkShare(); err != nil {
-		return 0, err
+		res.warn(err)
+		return
 	}
 	var list []*media.VideoEntry
 	for _, x := range pj.leftovers() {
@@ -89,7 +90,7 @@ func (pj *Project) cleanLeftovers(fps []string) (n int, err error) {
 			list = append(list, x.VideoEntry)
 		}
 	}
-	return pj.trashCopies(list)
+	pj.trashCopies(list, res)
 }
 
 // apiLeftovers 列出所有项目里可以清理的：“传输”窗口本来就不分项目。
@@ -107,7 +108,7 @@ func (a *App) apiCleanLeftovers(w http.ResponseWriter, r *http.Request) {
 		httpErr(w, errors.New("没有选中文件"), http.StatusBadRequest)
 		return
 	}
-	n, err := 0, error(nil)
+	var res cleanResult
 	for _, pj := range a.active() {
 		var fps []string
 		for _, x := range body {
@@ -116,21 +117,26 @@ func (a *App) apiCleanLeftovers(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if len(fps) > 0 {
-			m, e := pj.cleanLeftovers(fps)
-			n, err = n+m, cmp.Or(err, e)
+			pj.cleanLeftovers(fps, &res)
 		}
 	}
-	if err != nil {
-		if n > 0 {
-			err = fmt.Errorf("有 %d 个已经清理了，其余的没成功：%v", n, explain(err))
-		}
-		httpErr(w, err, http.StatusBadRequest)
-		return
-	}
-	writeJSON(w, map[string]int{"n": n})
+	writeJSON(w, res)
 }
 
-// removeBackup 是列表上的“取消备份”：把 owner 的一个文件在本机的备份移到废纸篓，不管原主人那里还有没有。
+type cleanResult struct {
+	Moved   int    `json:"n"`
+	Changed int    `json:"changed,omitempty"`
+	Missing int    `json:"missing,omitempty"`
+	Note    string `json:"note,omitempty"`
+}
+
+func (r *cleanResult) warn(err error) {
+	if err != nil && r.Note == "" {
+		r.Note = explain(err).Error()
+	}
+}
+
+// removeBackup 是列表上的“移除备份”：把 owner 的一个文件在本机的备份移到废纸篓，不管原主人那里还有没有。
 func (pj *Project) removeBackup(owner, fp string) error {
 	if err := pj.checkShare(); err != nil {
 		return err
@@ -143,59 +149,96 @@ func (pj *Project) removeBackup(owner, fp string) error {
 	case !inBackupDir(at.Dir):
 		return fmt.Errorf("「%s」不在“备份”文件夹里，是你自己放到别处的，没有动。不要的话，请自己到「%s」里删", at.Name, cmp.Or(strings.Trim(at.Dir, "./"), "共享文件夹"))
 	}
-	if !fileExists(at.Path()) { // 用户自己已经删了，列表还没跟上
-		pj.auto.skipFP(fp)
-		pj.rescanSoon()
-		return nil
+	var res cleanResult
+	pj.trashCopies(list, &res)
+	if res.Note != "" {
+		return errors.New(res.Note)
 	}
-	_, err := pj.trashCopies(list)
-	return err
+	if res.Changed > 0 {
+		return errors.New("文件在本机改过，已经保留")
+	}
+	if res.Missing > 0 {
+		pj.rescanSoon()
+		return unsaved(pj.auto.skipFP(fp))
+	}
+	return nil
 }
 
-// trashCopies 把几个备份移到废纸篓，不再自动备份它们，返回移走了几个。扫描以后又改动过的不动。
-func (pj *Project) trashCopies(list []*media.VideoEntry) (n int, err error) {
+// 旧版没有把完整校验值记入备份归属，传输记录仍在时可以从那里取。
+func (pj *Project) backupDigest(fp, path string) string {
+	if sum := pj.getBackups().Digest(fp); sum != "" {
+		return sum
+	}
+	d := pj.app.dl
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, j := range d.jobs {
+		if j.Project != pj.id {
+			continue
+		}
+		for _, f := range j.Files {
+			if (j.FP == fp || f.FP == fp) && f.Local == path && f.Done && f.Wrote && f.Digest != "" {
+				return f.Digest
+			}
+		}
+	}
+	return ""
+}
+
+// trashCopies 把核对过的备份移到废纸篓，分别报告变动、找不到和无法确认的文件。
+func (pj *Project) trashCopies(list []*media.VideoEntry, res *cleanResult) {
+	root := filepath.Join(pj.config().ShareDir, store.BackupDirName)
 	var moved []string
 	for _, v := range list {
 		at := pj.videos.Get(v.FP)
 		if at == nil {
+			res.Missing++
 			continue
 		}
-		st, e := os.Lstat(at.Path())
+		f := &dlFile{Local: at.Path(), Size: at.Size, FP: v.FP, Digest: pj.backupDigest(v.FP, at.Path())}
+		before, err := checkedCopy(root, f)
 		switch {
-		case e != nil:
-			err = cmp.Or(err, e)
+		case errors.Is(err, os.ErrNotExist):
+			res.Missing++
 			continue
-		case !sameFile(st, at.Size, at.ModTime):
-			err = cmp.Or(err, fmt.Errorf("「%s」刚刚改动过，没有动", v.Name))
+		case err != nil:
+			res.warn(err)
+			continue
+		case before == nil:
+			res.Changed++
 			continue
 		}
-		if e := trashFreed(at.Path()); e != nil { // 系统给的原因可能是英文
+		if e := pj.trashFreed(root, f.Local, before); e != nil {
 			log.Printf("%s 没能移到%s：%v", at.Path(), platform.TrashName, e)
 			if errors.Is(e, platform.ErrTrashCanceled) {
-				err = cmp.Or(err, fmt.Errorf("你点了取消，「%s」没有动", v.Name))
-				continue
+				res.warn(fmt.Errorf("你点了取消，「%s」没有动", v.Name))
+			} else {
+				res.warn(fmt.Errorf("「%s」没能移到%s，请检查文件是否变化、被占用或没有权限", v.Name, platform.TrashName))
 			}
-			err = cmp.Or(err, fmt.Errorf("「%s」没能移到%s，可能同事正在看，或者被别的程序占用、没有权限", v.Name, platform.TrashName))
 			continue
 		}
 		moved = append(moved, at.Path())
-		pj.auto.skipFP(v.FP)                 // 自己清理掉的，不再自动备份
-		pj.app.dl.drop(func(j *dlJob) bool { // 传输里那一条也不用留着了
+		if err := pj.auto.skipFP(v.FP); err != nil {
+			res.warn(fmt.Errorf("文件已移走，但未能保存停止自动备份的设置：%v", explain(err)))
+		}
+		res.warn(unsaved(pj.app.dl.drop(func(j *dlJob) bool { // 传输里那一条也不用留着了
 			return j.Project == pj.id && j.FP == v.FP && !j.Restore && j.finished() && j.active == 0 && !j.removing
-		})
+		})))
 	}
-	root := filepath.Join(pj.config().ShareDir, store.BackupDirName)
 	removeEmptyDirs(root, root, moved)
 	if len(moved) > 0 {
 		log.Printf("把 %d 个备份移到了%s，比如 %s", len(moved), platform.TrashName, moved[0])
 		pj.rescanSoon()
 	}
-	return len(moved), err
+	res.Moved += len(moved)
 }
 
 // trashFreed 移到废纸篓，文件还被占着时多等一会儿：Windows 上正在播放的文件移不走，网页放开它以后，程序这边要过一下才关上。
-func trashFreed(path string) error {
+func (pj *Project) trashFreed(root, path string, before os.FileInfo) error {
 	for try := 0; ; try++ {
+		if !pj.stillChecked(root, path, before) {
+			return errors.New("文件或备份位置已经变化")
+		}
 		err := trashPath(path)
 		if err == nil || runtime.GOOS != "windows" || try == 10 || errors.Is(err, platform.ErrTrashCanceled) {
 			return err

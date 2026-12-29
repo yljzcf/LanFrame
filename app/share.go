@@ -275,6 +275,7 @@ func (pj *Project) scanSlice(budget time.Duration) (more bool) {
 	pj.claimBackups()
 	pj.regroup(p.Complete())
 	if p.Complete() {
+		pj.uploaded = nil
 		pj.mu.Lock()
 		pj.scanned = st
 		pj.mu.Unlock()

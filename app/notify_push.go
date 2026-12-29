@@ -127,11 +127,14 @@ func (a *App) notesFor(list []arrival) []platform.Note {
 	}
 	var items []found
 	for _, pj := range a.active() {
-		for _, it := range pj.inboxItems() {
+		in := pj.inbox
+		in.mu.Lock()
+		for _, it := range in.itemsLocked(pj.getStore(), pj.app.me().ID) {
 			if !it.Read && slices.ContainsFunc(list, func(x arrival) bool { return x.pj == pj && x.id == it.ID }) {
 				items = append(items, found{pj, it})
 			}
 		}
+		in.mu.Unlock()
 	}
 	slices.SortStableFunc(items, func(x, y found) int { return cmp.Compare(x.Time, y.Time) })
 	out := make([]platform.Note, 0, len(items))

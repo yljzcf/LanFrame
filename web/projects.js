@@ -1,7 +1,7 @@
 'use strict';
 
 // ---------- 项目和标签页 ----------
-// 一个验证码是一个项目，各有自己的文件夹、批注、成员和提醒。所有项目都在后台同步，标签页只切换看哪个。
+// 一个加入码是一个项目，各有自己的文件夹、批注、成员和提醒。所有项目都在后台同步，标签页只切换看哪个。
 
 const views = new Map(); // 项目 -> 离开时在看什么，切回来接着看：{ owner, fp, frame }
 let tabsKey = '';
@@ -43,7 +43,7 @@ function openTabMenu(id, at) {
   if (same) return; // 再点一次收起
   tabMenuFor = id;
   const el = $('#tab-menu');
-  el.innerHTML = btn('users', '邀请', 'role="menuitem" data-menu="share" title="复制邀请链接（含验证码），只发给要加入的人"')
+  el.innerHTML = btn('users', '邀请', 'role="menuitem" data-menu="share" title="复制邀请链接（含加入码），只发给要加入的人"')
     + btn('rename', '改名', 'role="menuitem" data-menu="rename" title="改项目名称，所有成员都会看到"')
     + btn('x', '退出', 'role="menuitem" class="danger" data-menu="remove" title="退出这个项目，电脑上的文件夹保留"');
   el.hidden = false;
@@ -85,7 +85,7 @@ function renameProject(id) {
   openModal('rename-project', `<h2>项目改名</h2>
     <label class="field" for="project-name">项目名称</label>
     <input id="project-name" type="text" maxlength="40" value="${esc(current)}" autocomplete="off">
-    <p class="muted">所有成员都会看到新名称。共享文件夹的名字和验证码不变。</p>
+    <p class="muted">所有成员都会看到新名称。共享文件夹的名字和加入码不变。</p>
     <div class="modal-actions"><span class="error" id="rename-error"></span>${btn('x', '取消', 'id="rename-cancel"')}${btn('save', '保存', 'class="primary" id="rename-save"')}</div>`);
   const input = $('#project-name');
   const save = $('#rename-save');
@@ -169,7 +169,7 @@ async function removeProject(id) {
   const p = S.projects.find((x) => x.id === id);
   if (!p) return;
   const typing = hasProjectDrafts(id);
-  const ok = await askConfirm(`退出项目「${p.name}」？`, `退出后，看不到这个项目里同事分享的内容和批注，也不再分享你的。未完成的备份会取消，成员列表和已读记录会清除。${typing ? '这个项目里还没发布的批注和回复草稿也会丢掉。' : ''}\n\n你电脑上的文件夹不删，里面的视频、批注、备份都留着：\n${p.shareDir}\n\n以后用同一个验证码、选同一个文件夹，能加回来。`, '退出', 'x');
+  const ok = await askConfirm(`退出项目「${p.name}」？`, `退出后，看不到这个项目里同事分享的内容和批注，也不再分享你的。未完成的备份会取消，成员列表和已读记录会清除。${typing ? '这个项目里还没发布的批注和回复草稿也会丢掉。' : ''}\n\n你电脑上的文件夹不删，里面的视频、批注、备份都留着：\n${p.shareDir}\n\n以后用同一个加入码、选同一个文件夹，能加回来。`, '退出', 'x');
   if (!ok) return;
   try {
     await post(`/api/projects/${id}/remove`);

@@ -131,3 +131,47 @@ func TestSweepUploads(t *testing.T) {
 		t.Errorf("只清掉过了一天的：%s", outFiles(a))
 	}
 }
+
+// 扫描还没赶上外部改写，连大小和修改时间都一样。上传仍应保留两个版本。
+func TestUploadRechecksStaleIndex(t *testing.T) {
+	a := newTestApp(t, "A")
+	pj := a.pj()
+	addMedia(t, pj, "first.mp4", "AAAA")
+	path := pj.videos.List()[0].Path()
+	info, err := os.Stat(path)
+	regressionCheck(t, err)
+	regressionCheck(t, os.WriteFile(path, []byte("BBBB"), 0o644))
+	setTime(t, path, info.ModTime())
+	code, body := upload(t, a, "again.mp4", "AAAA", 0)
+	if code != 200 || !strings.Contains(body, `"had":false`) || len(pj.videos.List()) != 2 {
+		t.Fatalf("没保留两个版本，返回 %d %s，列表 %d 项", code, body, len(pj.videos.List()))
+	}
+	if readFile(t, path) != "BBBB" || readFile(t, filepath.Join(filepath.Dir(path), "again.mp4")) != "AAAA" {
+		t.Fatal("文件内容不符")
+	}
+}
+
+func TestUploadBeforeRescan(t *testing.T) {
+	old := rescanDelay
+	rescanDelay = 200 * time.Millisecond
+	t.Cleanup(func() { rescanDelay = old })
+	a := newTestApp(t, "A")
+	first := localPost(t, a, "/upload?name=one.mp4", "same")
+	next := localPost(t, a, "/upload?name=two.mp4", "same")
+	a.dl.bg.Wait()
+	if first.Code != 200 || next.Code != 200 || !strings.Contains(next.Body.String(), `"had":true`) ||
+		outFiles(a) != "one.mp4" || len(a.pj().videos.List()) != 1 {
+		t.Fatalf("连续上传产生了重复项：%s %s %q", first.Body, next.Body, outFiles(a))
+	}
+}
+
+func TestUploadChecksUnsampledBytes(t *testing.T) {
+	a := newTestApp(t, "A")
+	raw := make([]byte, 16<<20)
+	addMedia(t, a.pj(), "original.mp4", string(raw))
+	raw[5<<20] = 1 // 快速指纹不覆盖这一段
+	code, msg := upload(t, a, "new.mp4", string(raw), 0)
+	if code == 200 || !strings.Contains(msg, "内容不同") || outFiles(a) != "original.mp4" {
+		t.Fatalf("不能把新内容报成已有：%d %s，文件 %q", code, msg, outFiles(a))
+	}
+}

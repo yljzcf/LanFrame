@@ -20,32 +20,32 @@
   <section id="install" aria-label="下载程序">
     <div id="mac" class="package">
       <div class="choice">
-        <a class="install-link" {{if .Mac.Name}}href="/download/{{.Mac.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-          {{if .Mac.Name}}下载 Mac 版{{else}}打开 GitHub 发布页{{end}}
+        <a class="install-link" aria-label="{{if .Mac.Name}}下载 Mac 版{{else}}前往 GitHub 发布页下载 Mac 版{{end}}" {{if .Mac.Name}}href="/download/{{.Mac.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
+          {{if .Mac.Name}}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载{{else}}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6M10 14 21 3m-8 0h8v8"/></svg>前往{{end}}
         </a>
-        <span>{{if .Mac.Version}}v{{.Mac.Version}} · {{end}}macOS 13 及以上<br>Apple 芯片和 Intel 通用</span>
+        <span><b>Mac 版</b> · {{if .Mac.Version}}v{{.Mac.Version}} · {{end}}macOS 13 及以上<br>Apple 芯片和 Intel 通用</span>
       </div>
-      <p>{{if not .Mac.Name}}在发布页选择以 <b>mac.zip</b> 结尾的文件。{{end}}解压后双击打开，它会自己装进“应用程序”文件夹。</p>
+      <p>{{if not .Mac.Name}}点“前往”打开 GitHub 发布页，选择以 <b>mac.zip</b> 结尾的文件。{{end}}解压后双击打开，它会自己装进“应用程序”文件夹。</p>
     </div>
     <div id="windows" class="package">
       <div class="choice">
-        <a class="install-link" {{if .Windows.Name}}href="/download/{{.Windows.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
-          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
-          {{if .Windows.Name}}下载 Windows 版{{else}}打开 GitHub 发布页{{end}}
+        <a class="install-link" aria-label="{{if .Windows.Name}}下载 Windows 版{{else}}前往 GitHub 发布页下载 Windows 版{{end}}" {{if .Windows.Name}}href="/download/{{.Windows.Name}}" download{{else}}href="https://github.com/yljzcf/LanFrame/releases/latest" target="_blank" rel="noreferrer"{{end}}>
+          {{if .Windows.Name}}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载{{else}}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 5H4v15h15v-6M10 14 21 3m-8 0h8v8"/></svg>前往{{end}}
         </a>
-        <span>{{if .Windows.Version}}v{{.Windows.Version}} · {{end}}Windows x64</span>
+        <span><b>Windows 版</b> · {{if .Windows.Version}}v{{.Windows.Version}} · {{end}}Windows x64</span>
       </div>
-      <p>{{if not .Windows.Name}}在发布页选择以 <b>windows.exe</b> 结尾的文件。{{end}}把程序存到常用的文件夹，双击运行，不用安装。</p>
+      <p>{{if not .Windows.Name}}点“前往”打开 GitHub 发布页，选择以 <b>windows.exe</b> 结尾的文件。{{end}}把程序存到常用的文件夹，双击运行，不用安装。</p>
     </div>
-    <button id="switch-os" type="button" hidden></button>
+    <div id="switch-row" hidden><span id="switch-target"></span>
+      <button id="switch-os" type="button" hidden><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5"/></svg>切换</button>
+    </div>
     <!-- 程序还没有正式签名，第一次打开都会被拦，所以默认展开 -->
     <details open>
-      <summary>第一次打开时系统会拦一下</summary>
+      <summary>第一次打开时遇到系统提示怎么办</summary>
       <p id="mac-help">提示无法验证开发者时，先把提示关掉，<b>不要点“移到废纸篓”</b>。再打开“系统设置 → 隐私与安全性”，拉到最下面，点“局域网审片”旁边的“<b>仍要打开</b>”。</p>
       <p id="windows-help">弹出“Windows 已保护你的电脑”时，点“更多信息”，再点“<b>仍要运行</b>”。</p>
       <p>这是因为程序还没有正式签名。只对从同事或 GitHub 发布页拿到的安装包这样做。</p>
-      <p>打开以后，网页上会列出要用的系统权限，点“允许”，系统再问的也都点“允许”。</p>
+      <p>首次打开时，在网页上点“开始”。请按用途逐项选择系统权限，只在信任的网络中允许连接。是否接收通知可单独选择。</p>
     </details>
   </section>
 
@@ -56,18 +56,18 @@
 
   <section class="agent" aria-labelledby="ai-title">
     <h2 id="ai-title">让 AI 助手安装</h2>
-    <p>复制后粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自己确认，装好以后回到这个网页。</p>
+    <p>点“复制”获取安装提示词，粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自己确认，装好以后回到这个网页。</p>
     <div class="copy-row">
       <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开局域网审片 LanFrame。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
-      <button id="copy" type="button">复制提示词</button>
+      <button id="copy" type="button" title="复制安装提示词"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>复制</button>
     </div>
     <details><summary>查看提示词全文</summary><p id="prompt-full"></p></details>
     <p id="copy-status" role="status" hidden></p>
   </section>
 
   <footer id="resume">
-    <div><strong>已经装好了？</strong><p id="next">先打开程序，再点右边的按钮。</p></div>
-    <a id="open-app" class="btn" rel="noreferrer" href="http://localhost:{{.Port}}/">打开界面</a>
+    <div><strong>已经装好了？</strong><p id="next">先启动程序，再点“打开”进入审片界面。</p></div>
+    <a id="open-app" class="btn" rel="noreferrer" href="http://localhost:{{.Port}}/"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M14 4h6v16h-6M3 12h12m-5-5 5 5-5 5"/></svg><span id="open-label">打开</span></a>
   </footer>
 </main>
 </body>

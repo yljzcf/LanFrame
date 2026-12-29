@@ -131,9 +131,12 @@ func TestRegressionReDownloadNewName(t *testing.T) {
 	a, b, dest := downloadPair(t, nil)
 	const path = "分享/说明.txt"
 	file := writeShareFile(t, a, path, "AAAA")
+	first := time.Now().Add(-time.Hour).Truncate(time.Second)
+	setTime(t, file, first)
 	for i := 0; i < 3; i++ {
 		if i == 1 {
 			regressionCheck(t, os.WriteFile(file, []byte("BBBB"), 0644))
+			setTime(t, file, first.Add(5*time.Millisecond))
 		}
 		startBackup(t, b, a.me().ID, path)
 		if job := waitDownloads(t, b)[0]; job.State != "done" {

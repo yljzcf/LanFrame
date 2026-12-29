@@ -22,6 +22,9 @@ import (
 func releaseTo(t *testing.T, a *App, priv ed25519.PrivateKey, ver string) map[string][]byte {
 	pkgs := map[string][]byte{runtime.GOOS: []byte("本机系统的新版本 " + ver), "plan9": []byte("另一个系统的新版本 " + ver)}
 	m := update.Manifest{Version: ver, Files: map[string]update.File{}}
+	for _, v := range []string{ver, "0.3.0", "0.2.9"} { // 带着之前几版的更新说明
+		m.Notes = append(m.Notes, update.Notes{Version: v, Groups: []update.NoteGroup{{Title: "修复", Items: []string{v + " 的说明"}}}})
+	}
 	for goos, data := range pkgs {
 		sum := sha256.Sum256(data)
 		m.Files[goos] = update.File{Name: "lan-video-review-" + goos + ".zip", Size: int64(len(data)), SHA256: hex.EncodeToString(sum[:])}
@@ -79,6 +82,14 @@ func TestUpdateFromPeer(t *testing.T) {
 	if !st.Ready || st.Latest != "0.3.1" {
 		t.Fatalf("B 应该已经下载好 0.3.1：%+v", st)
 	}
+	if len(st.Notes) != 1 || st.Notes[0].Version != "0.3.1" || st.Notes[0].Groups[0].Items[0] != "0.3.1 的说明" {
+		t.Fatalf("更新说明应该跟着清单从同事那里拿到，只列比正在运行的新的：%+v", st.Notes)
+	}
+	version = "0.2.9"
+	if st := b.updateState(); len(st.Notes) != 2 || st.Notes[1].Version != "0.3.0" {
+		t.Fatalf("跳过的版本也要列出来：%+v", st.Notes)
+	}
+	version = "0.3.0"
 	for goos, data := range pkgs {
 		path, _, ok := b.upd.cache.Path(goos)
 		got, _ := os.ReadFile(path)
@@ -86,6 +97,16 @@ func TestUpdateFromPeer(t *testing.T) {
 			t.Errorf("B 缓存里 %s 的安装包不对", goos)
 		}
 	}
+	// 安装前还有来自其他标签页的上传时必须等待。更新已经开始后，也不再接收新上传。
+	b.upd.uploads = 1
+	if err := b.applyUpdate(); err == nil || !strings.Contains(err.Error(), "正在上传") || b.upd.applying {
+		t.Fatalf("不应中断上传去更新：%v", err)
+	}
+	b.upd.uploads, b.upd.applying = 0, true
+	if code, msg := upload(t, b, "等待.mp4", "abc", 0); code != 409 || !strings.Contains(msg, "正在更新") {
+		t.Fatalf("更新期间不应接收上传：%d %s", code, msg)
+	}
+	b.upd.applying = false
 	// B 现在也能把新版本给别人
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "http://192.168.1.10:28380/peer/update", nil)
@@ -126,6 +147,9 @@ func TestRelayRunningVersion(t *testing.T) {
 	}
 	if st := b.updateState(); st.Ready || st.Latest != "" || st.Busy != "" || st.Error != "" {
 		t.Fatalf("已经是这个版本了，不应该提示更新：%+v", st)
+	}
+	if st := b.updateState(); len(st.Notes) != 3 || st.Notes[0].Version != version {
+		t.Fatalf("更新以后也要看得到这一版和之前几版的说明：%+v", st.Notes)
 	}
 
 	version = "0.3.2"

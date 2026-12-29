@@ -254,7 +254,7 @@ func (index copyIndex) candidates(local string) []string {
 }
 
 // planFile 定下一个文件要不要传、传到哪。只看本机硬盘，不问对方，几万个文件也很快：
-//   - 大小和修改时间都一样的，就是以前备份过的那一份，直接用；
+//   - 大小和毫秒修改时间都一样的复用。仅粗略对得上的还要验证，避免漏掉短时间内连续保存的同名新版；
 //   - 指纹一样的本机已经有了，只是改过名、换过位置，也直接用；
 //   - 只有大小一样的拿不准，先排队，轮到时再和对方核对内容（见 findAlike）。
 func (pj *Project) planFile(index copyIndex, local, origin string, e fileEntry) *dlFile {
@@ -266,7 +266,7 @@ func (pj *Project) planFile(index copyIndex, local, origin string, e fileEntry) 
 			continue
 		}
 		used = used || i == 0
-		if sameFile(st, e.Size, e.MTime) {
+		if st.Mode().IsRegular() && st.Size() == e.Size && st.ModTime().UnixMilli() == e.MTime {
 			f.use(p)
 			return f
 		}

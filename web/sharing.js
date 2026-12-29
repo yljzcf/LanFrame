@@ -6,23 +6,20 @@
 
 async function shareVideo() {
   if (!cur) return;
-  // n 是项目名称：对方在几个项目里都有这个文件时分得清，还没加入时告诉他是哪个项目（验证码不写在链接里）。k 只给引导页用，标题写"分享了一张图片""一段音频"
+  // n 是项目名称：对方在几个项目里都有这个文件时分得清，还没加入时告诉他是哪个项目（加入码不写在链接里）。k 只给引导页用，标题写"分享了一张图片""一段音频"
   const what = versionedName(cur);
   await copyLink({ v: cur.fp, o: cur.owner, n: S.project.name, p: S.project.linkRef, ...(cur.kind === 'video' ? {} : { k: cur.kind }) },
     `${S.me.name} 分享了${noun()}「${what}」（项目「${S.project.name}」）：`,
     '（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）',
-    (at) => `链接已复制（地址 ${at}），可以直接粘贴到飞书、微信`);
+    (at) => `文件链接已复制（地址 ${at}）。仅供项目成员打开，新成员请先发邀请链接。`);
 }
 
-// shareProject 复制邀请链接：对方点开就填好验证码，确认后加入。验证码写在 # 后面，打开链接时不会发到网络上，
+// shareProject 复制邀请链接：对方点开就填好加入码，确认后加入。加入码写在 # 后面，打开链接时不会发到网络上，
 // 但拿到链接的人都能加入，所以提醒一句
 async function shareProject(id) {
-  let p = S.project;
-  if (p?.id !== id) { // 不是正在看的项目，验证码要另外问
-    try { p = (await api(`/api/state?p=${id}`)).project; } catch (e) { tell(e.message); return; }
-    if (p?.id !== id) return;
-  }
-  const note = '链接里带着验证码，拿到的人都能加入，只发给要加入的人';
+  const p = S.project?.id === id ? S.project : activeProjects().find((item) => item.id === id);
+  if (!p?.code) { tell('未找到这个项目的加入码，请刷新后重试。'); return; }
+  const note = '链接里带着加入码，拿到的人都能加入，只发给要加入的人';
   await copyLink({ c: p.code, n: p.name }, `${S.me.name} 邀请你加入项目「${p.name}」：`,
     '（在同一个局域网里的电脑上打开，确认后就能加入；还没装局域网审片的话，打开链接按提示下载）',
     (at) => `邀请链接已复制（地址 ${at}）。${note}`, note);

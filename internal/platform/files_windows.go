@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"syscall"
@@ -41,3 +42,6 @@ func Reveal(path string) error {
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: `explorer.exe /select,"` + path + `"`}
 	return cmd.Start()
 }
+
+// Clone 见 Mac 版。这里不支持，一律照常复制。
+func Clone(from, to string) error { return errors.ErrUnsupported }

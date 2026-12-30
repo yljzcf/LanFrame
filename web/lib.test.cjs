@@ -1,0 +1,399 @@
+'use strict';
+
+// 资产库网页的测试：按 home.html 里的顺序把脚本载入一个只有几样假浏览器接口的环境，测不碰网页的规则。
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const web = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
+const names = [...web('home.html').matchAll(/<script src="\/static\/([^"]+)"><\/script>/g)].map(([, name]) => name);
+const scripts = names.map((filename) => new vm.Script(web(filename), { filename }));
+
+function load(hash = '#/') {
+  const went = [];
+  const element = () => ({ addEventListener() {}, querySelector: () => null, querySelectorAll: () => [], classList: { add() {}, remove() {} }, style: {}, innerHTML: '' });
+  const observer = class { observe() {} };
+  const browser = vm.createContext({
+    document: { ...element(), createElement: element, body: element(), hidden: false }, addEventListener() {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    location: { hash, replace: (url) => went.push(url) }, history: { replaceState() {} }, sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    ResizeObserver: observer, IntersectionObserver: observer, setInterval() {}, setTimeout() {}, clearTimeout() {}, scrollTo() {},
+    URL, URLSearchParams, AbortSignal, AbortController, fetch: () => new Promise(() => {}),
+  });
+  scripts.forEach((s) => s.runInContext(browser));
+  const run = (code, args = {}) => {
+    Object.assign(browser, args);
+    return vm.runInContext(code, browser);
+  };
+  // 脚本里造出来的数组、对象和这边的不是同一个种类，换成普通的再比
+  const json = (code, args) => JSON.parse(JSON.stringify(run(code, args) ?? null));
+  return { run, json, went };
+}
+
+const file = (hash) => ({ hash, thumb: `t-${hash}`, name: `${hash}.png`, size: 1000, mime: 'image/png', w: 3, h: 4 });
+const slots = (files) => ({ headFront: [], headTurn: [], bodyFront: [], bodyTurn: [], mood: [], ...Object.fromEntries(Object.entries(files).map(([k, v]) => [k, v.map(file)])) });
+const asset = (id, more = {}) => ({ id, name: id, gender: '女', style: '写实', age: 0, voice: '', tags: [], voices: [], owner: 'me', ownerName: '小林', created: 1, updated: 1, canEdit: true, mine: true,
+  cleaned: null, projects: [], holders: [], safe: true, saves: 0, local: 'saved', auto: true, job: null, size: 1000, ...more });
+const look = (id, of, files, more = {}) => ({ id, asset: of, name: id, tags: [], files: slots(files), owner: 'me', ownerName: '小林', created: 1, updated: 1, canEdit: true, mine: true, cleaned: null, score: 0, ratings: 0, myScore: 0, ...more });
+const library = (assets, looks, more = {}) => ({ me: { id: 'me', name: '小林', code: 'AAAA-0001', admin: false }, ready: true, needHome: false, error: '', home: '/库', trash: '废纸篓', os: 'darwin', low: false, adminOnline: true,
+  assets, looks, projects: [], people: [{ id: 'me', name: '小林', code: 'AAAA-0001', online: true }], ...more });
+// 列出来的造型
+const listed = (page, lib, filters = {}, mode = 'headFront') => page.json('catalog(lib, { ...blankFilters, ...filters }, mode).looks.map((l) => l.id)', { lib, filters, mode });
+const pictures = (page, lib, mode = 'headFront') => page.json('galleryImages(catalog(lib, blankFilters, mode), mode).pictures.map(({ l, file }) => `${l.id}:${file.hash}`)', { lib, mode });
+
+test('审片的旧链接转到审片，资产库自己的地址留下', () => {
+  for (const hash of ['#inbox', '#inbox=abc', '#c=加入码&n=项目', '#v=指纹&o=人&p=项目']) assert.deepEqual(load(hash).went, [`/review${hash}`], hash);
+  for (const hash of ['', '#/', '#/?project=abc', '#/c/a-1?look=l-1&image=x', '#/mine']) assert.deepEqual(load(hash).went, [], hash);
+});
+
+test('旧书签仍能打开对应的页面', () => {
+  const page = load();
+  const route = (hash) => page.json('(({ parts, replace, addLook }) => ({ parts, replace, addLook }))(resolveRoute(hash))', { hash });
+  assert.deepEqual(route('#/c/a-1?look=l-1'), { parts: ['c', 'a-1'], replace: '', addLook: false });
+  assert.deepEqual(route('#/new-look?c=a-1'), { parts: ['c', 'a-1'], replace: '#/c/a-1', addLook: true });
+  assert.deepEqual(route('#/looks?project=p'), { parts: [], replace: '#/?project=p', addLook: false });
+});
+
+test('筛选：性别、画风、标签、项目、只看我的和搜索', () => {
+  const page = load();
+  const lib = library([
+    asset('林晚', { tags: ['女主'], projects: ['p1'] }),
+    asset('沈墨', { gender: '男', style: '非写实', owner: 'b', ownerName: '阿哲' }),
+  ], [
+    look('便装', '林晚', { headFront: ['1'] }), look('礼服', '林晚', { mood: ['2'] }, { tags: ['晚宴'] }),
+    look('长衫', '沈墨', { headFront: ['3'] }, { owner: 'b', ownerName: '阿哲' }), look('我补的', '沈墨', { headFront: ['4'] }),
+  ], { projects: [{ ref: 'p1', name: '雾港', pid: 'x', people: [] }] });
+  assert.deepEqual(listed(page, lib), ['便装', '长衫', '我补的']);
+  assert.deepEqual(listed(page, lib, {}, 'mood'), ['礼服']);
+  assert.deepEqual(listed(page, lib, { gender: '男' }), ['长衫', '我补的']);
+  assert.deepEqual(listed(page, lib, { style: '写实' }), ['便装']);
+  assert.deepEqual(listed(page, lib, { tag: '女主' }), ['便装']);
+  assert.deepEqual(listed(page, lib, { tag: '晚宴' }, 'mood'), ['礼服']);
+  assert.deepEqual(listed(page, lib, { project: 'p1' }), ['便装']);
+  assert.deepEqual(listed(page, lib, { project: 'none' }), ['长衫', '我补的']);
+  assert.deepEqual(listed(page, lib, { mine: true }), ['便装', '我补的'], '别人的资产只列我上传的造型');
+  assert.deepEqual(listed(page, lib, { q: '雾港' }), ['便装'], '能搜项目名');
+  assert.deepEqual(listed(page, lib, { q: '阿哲 长衫' }), ['长衫'], '几个词要都对上');
+  assert.deepEqual(listed(page, lib, { q: '写实' }), ['便装'], '搜“写实”不带出“非写实”');
+});
+
+test('排序：最新、最近更新、名称、评分、下载', () => {
+  const page = load();
+  const lib = library([asset('角色 10', { saves: 3 }), asset('角色 2', { saves: 1 })], [
+    look('a', '角色 10', { headFront: ['1'] }, { created: 1, updated: 9, score: 2, ratings: 1 }),
+    look('b', '角色 2', { headFront: ['2'] }, { created: 2, updated: 5, score: 4.5, ratings: 2 }),
+    look('c', '角色 10', { headFront: ['3'] }, { created: 3, updated: 4 }),
+  ]);
+  for (const [sort, want] of [['new', 'cba'], ['updated', 'abc'], ['name', 'bac'], ['score', 'bac'], ['saves', 'acb']]) assert.equal(listed(page, lib, { sort }).join(''), want, sort);
+});
+
+test('沿用的头部只在最早那套下显示一次，别的资产用了同样的图照样显示', () => {
+  const page = load();
+  const lib = library([asset('甲'), asset('乙')], [
+    look('晚宴', '甲', { headFront: ['脸'] }, { created: 5 }), look('造型 1', '甲', { headFront: ['脸'] }, { created: 2 }),
+    look('借用', '乙', { headFront: ['脸'], mood: ['景', '景', '景 2'] }, { created: 3 }),
+  ]);
+  assert.deepEqual(pictures(page, lib), ['借用:脸', '造型 1:脸']);
+  assert.deepEqual(pictures(page, lib, 'mood'), ['借用:景', '借用:景 2'], '同一套里重复的图也只显示一次');
+  assert.deepEqual(page.json('existingHeads(lib.looks.filter((l) => l.asset === "甲")).map((l) => l.id)', { lib }), ['造型 1']);
+});
+
+test('我的资产：我创建的列全部造型，别人的只列我上传的，两张主图都有才不建议补', () => {
+  const page = load();
+  const lib = library([asset('我的'), asset('同事的', { owner: 'b', updated: 9 }), asset('无关的', { owner: 'b' }), asset('清理了', { cleaned: { by: 'me', at: 1 } })], [
+    look('全', '我的', { headFront: ['1'], mood: ['2'] }), look('缺', '我的', { mood: ['3'] }, { owner: 'b' }),
+    look('他的', '同事的', { mood: ['4'] }, { owner: 'b' }), look('我补的', '同事的', { headFront: ['5'] }),
+    look('他的 2', '无关的', { mood: ['6'] }, { owner: 'b' }), look('旧', '清理了', { mood: ['7'] }),
+  ]);
+  assert.deepEqual(page.json('myAssets(lib).map((x) => [x.a.id, x.owner, x.looks.map((l) => l.id), x.suggest.map((s) => [s.look.id, s.slots])])', { lib }), [
+    ['同事的', false, ['我补的'], [['我补的', ['mood']]]],
+    ['我的', true, ['全', '缺'], [['缺', ['headFront']]]],
+    ['清理了', true, ['旧'], []],
+  ]);
+});
+
+test('我下载的：创建人已清理的在前；管理员只列等他清理的', () => {
+  const page = load();
+  const far = { owner: 'b', mine: false, auto: false };
+  const lib = library([asset('自己的'), asset('留着', { ...far, updated: 9 }), asset('没存', { ...far, local: '' }), asset('已清理', { ...far, cleaned: { by: 'b', at: 1 } })], []);
+  assert.deepEqual(page.json('savedAssets(lib).map((a) => a.id)', { lib }), ['已清理', '留着']);
+  lib.me.admin = true;
+  assert.deepEqual(page.json('savedAssets(lib).map((a) => a.id)', { lib }), ['已清理']);
+});
+
+test('主按钮跟着本机的情况变', () => {
+  const page = load();
+  const state = (more) => page.run('keepState(a)', { a: asset('甲', { local: '', auto: false, ...more }) });
+  assert.equal(state({}), 'none');
+  assert.equal(state({ auto: true }), 'soon');
+  assert.equal(state({ job: { got: 1, total: 2 } }), 'busy');
+  assert.equal(state({ job: { got: 1, total: 2, error: '不在线' } }), 'error');
+  assert.equal(state({ local: 'saved' }), 'saved');
+  assert.equal(state({ local: 'old' }), 'old');
+  assert.equal(state({ local: 'old', auto: true }), 'soon');
+  assert.equal(state({ local: 'leaving' }), 'leaving');
+  const drop = (more, admin) => page.run('canDropLocal(a, admin)', { a: asset('甲', more), admin });
+  assert.equal(drop({}, false), true);
+  assert.equal(drop({}, true), false, '管理员的电脑是最后的备份');
+  assert.equal(drop({ cleaned: { by: 'b', at: 1 } }, true), true);
+  assert.equal(drop({ local: '' }, false), false);
+});
+
+test('头部正视图和氛围图至少留一张', () => {
+  const page = load();
+  const rule = (files, slot) => page.run('clearRule(files, slot)', { files: slots(files), slot });
+  assert.equal(rule({ headFront: ['1'] }, 'headFront'), 'blocked');
+  assert.equal(rule({ headFront: ['1'], mood: ['2'] }, 'headFront'), 'confirm');
+  assert.equal(rule({ headFront: ['1'], mood: ['2'] }, 'mood'), 'confirm');
+  assert.equal(rule({ mood: ['1', '2'] }, 'mood'), 'free');
+  assert.equal(rule({ mood: ['1'], bodyTurn: ['2'] }, 'bodyTurn'), 'free');
+});
+
+test('按文件名猜图位', () => {
+  const page = load();
+  const guess = (name) => page.run('guessSlot(name)', { name });
+  for (const [name, want] of [['林晚_头部三视图.png', 'headTurn'], ['头部正视图.jpg', 'headFront'], ['全身三视图.png', 'bodyTurn'], ['full_body.webp', 'bodyFront'], ['氛围图2.png', 'mood'], ['头部场景.png', 'mood'], ['IMG_01.png', null]]) assert.equal(guess(name), want, name);
+});
+
+// plan 按 “资产/造型/文件” 的写法造一批文件
+const plan = (page, paths) => page.run('planBatch(list)', { list: paths.map((p) => ({ path: p.split('/'), file: { name: p.split('/').at(-1), size: 10 } })) });
+const shape = ({ items }) => JSON.parse(JSON.stringify(items.map((x) => [x.name, x.looks.map((l) => [l.name, Object.fromEntries(l.pics.map((p) => [p.file.name, p.slot]))]), x.voices.length])));
+
+test('批量上传：子文件夹是资产，再下一层是造型，图片按文件名归位', () => {
+  const page = load();
+  const got = plan(page, ['林晚/头部正视图.png', '林晚/头像.png', '林晚/全身.png', '林晚/声线.mp3', '林晚/红裙/IMG_2.png', '林晚/红裙/IMG_1.png', '林晚/红裙/氛围.png', '沈墨/a.JPG']);
+  assert.deepEqual(shape(got), [
+    ['林晚', [
+      ['日常', { '头部正视图.png': 'headFront', '全身.png': 'bodyFront', '头像.png': 'mood' }],
+      ['红裙', { 'IMG_1.png': 'headFront', 'IMG_2.png': 'mood', '氛围.png': 'mood' }],
+    ], 1],
+    ['沈墨', [['日常', { 'a.JPG': 'headFront' }]], 0],
+  ]);
+});
+
+test('批量上传：认得出头部时，认不出的不抢头部正视图', () => {
+  const page = load();
+  assert.deepEqual(shape(plan(page, ['甲/1.png', '甲/脸.png'])), [['甲', [['日常', { '脸.png': 'headFront', '1.png': 'mood' }]], 0]]);
+});
+
+test('批量上传：隐藏文件、其他类型和放错地方的跳过，数得出来', () => {
+  const page = load();
+  const got = plan(page, ['甲/头.png', '甲/.DS_Store', '.git/x.png', '甲/Thumbs.db', '甲/说明.txt', '散的.png', '甲/一/二/深.png']);
+  assert.deepEqual(JSON.parse(JSON.stringify(got.skipped)), { hidden: 3, other: 1, loose: 1, deep: 1 });
+  assert.equal(got.items.length, 1);
+});
+
+test('批量上传：有问题的标出来，重名的能自己决定，缺主图的传不了', () => {
+  const page = load();
+  const check = (paths, edit = '') => {
+    const { items } = plan(page, paths);
+    return page.json(`(() => { const x = items[0]; ${edit}; return checkItem(x, new Set(['老资产']), new Map([['重名', 2]])); })()`, { items });
+  };
+  assert.deepEqual(check(['甲/头.png']), { block: [], warn: [] });
+  assert.deepEqual(check(['老资产/头.png']), { block: [], warn: ['资产库里已经有同名的'] });
+  assert.deepEqual(check(['重名/头.png']), { block: [], warn: ['这批里有重名的'] });
+  assert.deepEqual(check(['甲/全身.png']).block, ['缺头部正视图和氛围图']);
+  assert.deepEqual(check(['甲/头.png', '甲/红裙/全身.png']).block, ['造型「红裙」缺头部正视图和氛围图']);
+  assert.deepEqual(check(['甲/头.png', '甲/红裙/全身.png'], "x.looks[1].pics[0].slot = 'skip'").block, [], '整套都不传就不算问题');
+  assert.deepEqual(check(['甲/声线.wav']).block, ['没有图片']);
+  assert.deepEqual(check([`${'长'.repeat(61)}/头.png`]).block, ['资产名最多 60 个字，现在 61 个']);
+  assert.deepEqual(check(['甲/头.png'], "x.name = ' '").block, ['没有资产名']);
+  assert.deepEqual(check(['甲/头.png', ...Array.from({ length: 11 }, (_, i) => `甲/${i}.mp3`)]).block, ['有 11 段音频，最多 10 段']);
+});
+
+test('批量上传：单张的图位已经有图时两张对换', () => {
+  const page = load();
+  const [x] = plan(page, ['甲/头.png', '甲/全身.png', '甲/氛围.png']).items;
+  const move = (name, slot) => page.json('(() => { const l = x.looks[0]; moveSlot(l, l.pics.find((p) => p.file.name === name).key, slot); return Object.fromEntries(l.pics.map((p) => [p.file.name, p.slot])); })()', { x, name, slot });
+  assert.deepEqual(move('全身.png', 'headFront'), { '头.png': 'bodyFront', '全身.png': 'headFront', '氛围.png': 'mood' });
+  assert.deepEqual(move('头.png', 'mood'), { '头.png': 'mood', '全身.png': 'headFront', '氛围.png': 'mood' });
+});
+
+test('重名的人带上设备码，自己写明是我', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], [], { people: [{ id: 'me', name: '小林', code: 'AAAA-0001' }, { id: 'b', name: '小林', code: 'BBBB-0002' }, { id: 'c', name: '阿哲', code: 'CCCC-0003' }] }) });
+  assert.equal(page.run("who('me', '')"), '小林（我）');
+  assert.equal(page.run("who('b', '旧名字')"), '小林（BBBB）');
+  assert.equal(page.run("who('c', '旧名字')"), '阿哲');
+  assert.equal(page.run("who('没见过', '旧名字')"), '旧名字');
+});
+
+test('用户填的内容都转义，不会变成网页', () => {
+  const page = load();
+  const bad = '<img src=x onerror=alert(1)>"\'';
+  const mark = { by: 'b', byName: bad, at: 1, reason: bad };
+  const lib = library([asset('a-1', { name: bad, tags: [bad], gender: bad, style: bad, ownerName: bad, cleaned: mark, projects: ['p1'], voices: [{ ...file('v'), name: bad }], holders: [{ id: 'c', name: bad, current: true, online: true }], job: { got: 0, total: 1, error: bad } })],
+    [look('l-1', 'a-1', { headFront: ['1'], mood: ['2'] }, { name: bad, tags: [bad], ownerName: bad, cleaned: mark, score: 4, ratings: 1 })],
+    { projects: [{ ref: 'p1', name: bad, pid: 'x', people: [bad] }], people: [{ id: 'me', name: bad, code: bad, online: true }], home: bad, error: bad });
+  lib.me = { id: 'me', name: bad, code: bad, admin: true };
+  page.run('setState(lib)', { lib });
+  for (const hash of ['#/', '#/?project=p1', '#/c/a-1?look=l-1', '#/projects', '#/projects/p1', '#/mine']) {
+    const html = page.run('ui.route = resolveRoute(hash); workspace()', { hash });
+    assert.ok(html.includes('&lt;img src=x'), hash);
+    assert.doesNotMatch(html, /<img src=x/, hash);
+  }
+  const rows = page.run("Object.assign(batch, planBatch([{ path: [bad, bad, 'x'], file: { name: `${bad}.png`, size: 1 } }])); checkBatch(); batchPage() + batchRow(batch.items[0])", { bad, URL: { createObjectURL: () => 'blob:x' } });
+  assert.ok(rows.includes('&lt;img src=x'));
+  assert.doesNotMatch(rows, /<img src=x/);
+});
+
+test('页面没有内联脚本和内联事件，用到的图标都在', () => {
+  const html = web('home.html');
+  assert.doesNotMatch(html, /<script(?! src="\/static\/)/);
+  const code = names.map(web).join('\n');
+  assert.doesNotMatch(html + code, /\son(click|change|input|error|load|submit)\s*=\s*["']/);
+  const icons = new Set([...html.matchAll(/symbol id="i-([a-z-]+)"/g)].map(([, name]) => name));
+  for (const [, name] of code.matchAll(/\b(?:ico|btn)\('([a-z-]+)'/g)) assert.ok(icons.has(name), name);
+});
+
+test('批量上传：拖一个文件夹进来当作选中的，一次拖几个时每个是一项资产', async () => {
+  const page = load();
+  const leaf = (name) => ({ isFile: true, name, file: (ok) => ok({ name, size: 1 }) });
+  const folder = (name, list) => ({ name, createReader() {
+    const left = [...list];
+    return { readEntries: (ok) => ok(left.splice(0, 2)) }; // 浏览器一次只给一部分
+  } });
+  const drop = async (...entries) => {
+    await page.run('dropFolders(null, data)', { data: { items: entries.map((e) => ({ webkitGetAsEntry: () => e })) } });
+    return page.json('batch.items.map((x) => [x.name, x.looks.map((l) => [l.name, l.pics.length])])');
+  };
+  const lin = folder('林晚', [leaf('头.png'), leaf('a.png'), leaf('b.png'), folder('红裙', [leaf('c.png')])]);
+  assert.deepEqual(await drop(folder('全部', [lin, folder('沈墨', [leaf('d.png')])])), [['林晚', [['日常', 3], ['红裙', 1]]], ['沈墨', [['日常', 1]]]]);
+  assert.deepEqual(await drop(folder('林晚', [leaf('头.png')]), folder('沈墨', [leaf('d.png')])), [['林晚', [['日常', 1]]], ['沈墨', [['日常', 1]]]]);
+  assert.deepEqual(await drop(leaf('头.png')), []);
+  assert.match(page.run('batch.error'), /没有找到资产/);
+});
+
+// 用户点名要写清楚的几个按钮，不受两个字的限制
+const LONGER = ['选用资产', '分配创建人', '分配项目', '已下载'];
+test('按钮都是图标加两个字，用户点名写清楚的除外', () => {
+  const code = names.map(web).join('\n');
+  const texts = [...code.matchAll(/\bbtn\([^,()]+, '([^']+)'/g), ...code.matchAll(/\b(?:okBtn|submitBtn)\(\w+, [^,]+, '([^']+)'/g)].map(([, text]) => text);
+  assert.ok(texts.length > 40);
+  for (const text of texts) if (!LONGER.includes(text)) assert.equal([...text].length, 2, text);
+});
+
+test('造型的先后不随程序返回的顺序变，同分的卡片刷新后不换位置', () => {
+  const page = load();
+  const looks = ['b', 'a', 'c'].map((id, i) => look(id, '甲', { headFront: [id] }, { created: i === 2 ? 5 : 1 }));
+  const order = (list) => page.json("setState(lib); [catalog(S, { ...blankFilters, sort: 'score' }, 'headFront').looks.map((l) => l.id), S.looksOf('甲').map((l) => l.id)]", { lib: library([asset('甲')], list) });
+  assert.deepEqual(order([...looks]), [['c', 'a', 'b'], ['b', 'a', 'c']]);
+  assert.deepEqual(order([...looks].reverse()), [['c', 'a', 'b'], ['b', 'a', 'c']]);
+});
+
+test('只有氛围图的资产，在看头部正视图时说明还有几项', () => {
+  const page = load();
+  const lib = library([asset('a1'), asset('a2'), asset('a3', { projects: ['r1'] })], [
+    look('l1', 'a1', { headFront: ['h1'] }), look('l2', 'a2', { headFront: ['h2'], mood: ['m2'] }), look('l3', 'a3', { mood: ['m3'] })]);
+  const only = (mode, filters = {}) => page.json('onlyOther(lib, { ...blankFilters, ...filters }, mode)', { lib, mode, filters });
+  assert.equal(only('headFront'), 1);
+  assert.equal(only('mood'), 1);
+  assert.equal(only('headFront', { project: 'r1' }), 1);
+  assert.equal(only('mood', { project: 'r1' }), 0);
+});
+
+test('下载按钮：点了变灰，存好写“已下载”，移上去变成能做的事', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲')], []) });
+  const html = (more, admin = false) => page.run('S.me.admin = admin; downloadBtn(a)', { a: asset('甲', { auto: false, ...more }), admin });
+  assert.match(html({ local: '' }), /primary.*下载/s);
+  assert.match(html({ local: '', job: { got: 45, total: 100 } }), /下载中 45%.*取消下载/s);
+  assert.match(html({ local: '', job: { got: 0, total: 9, error: '断网' } }), /等待下载.*取消下载/s);
+  assert.match(html({ local: 'saved' }), /已下载.*清理本机资产/s);
+  assert.match(html({ local: 'old' }), /更新/);
+  assert.match(html({ local: 'saved', auto: true }, true), /disabled.*已下载/s); // 管理员那份是最后的备份
+  assert.doesNotMatch(html({ local: 'saved', auto: true }, true), /清理本机资产/);
+  assert.match(html({ local: 'saved', auto: true, cleaned: { by: 'b', at: 1 } }, true), /清理本机资产/);
+  assert.match(html({ local: '', auto: true, job: { got: 1, total: 2 } }), /disabled.*下载中 50%/s);
+});
+
+test('清理标记写明是原主还是管理员清理的', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  assert.match(page.run('cleanedTag(m)', { m: { by: 'me', at: 1 } }), /原主已清理/);
+  assert.match(page.run('cleanedTag(m)', { m: { by: 'me', at: 1, admin: true } }), /管理员已清理/);
+  assert.equal(page.run('cleanedTag(null)'), '');
+});
+
+test('项目页一项资产一张卡，只写名称和造型数；没有头部正视图的用氛围图', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲', { name: '林<晚>', ownerName: '小林', projects: ['r1'] }), asset('乙', { projects: ['r1'] }), asset('丙')], [look('l1', '甲', { headFront: ['h1'], mood: ['m1'] }), look('l2', '甲', { headFront: ['h1'] }), look('l3', '乙', { mood: ['m2'] })], { projects: [{ ref: 'r1', pid: 'p1', name: '星河', people: [] }] }) });
+  const html = page.run('projectPage(S.projects[0])');
+  assert.equal(html.match(/<li /g).length, 2);
+  assert.match(html, /2 项资产/);
+  assert.match(html, /t-h1[\s\S]*林&lt;晚&gt;<\/b><small>2 套造型/);
+  assert.doesNotMatch(html, /小林|上传人/);
+  assert.match(html, /t-m2/);
+  assert.doesNotMatch(html, /data-act="mode"/);
+});
+
+test('当前项目只列正在进行的，没人在做的留在筛选里', () => {
+  const page = load();
+  const projects = [{ ref: 'r1', pid: 'p1', active: true, name: '星河', people: [] }, { ref: 'r2', pid: '', active: true, name: '别人的', people: [] }, { ref: 'r3', pid: '', active: false, name: '做完的', people: [] }];
+  const lib = library([asset('甲', { projects: ['r1', 'r3'] })], [], { projects });
+  lib.me.admin = true;
+  page.run('setState(lib)', { lib });
+  const html = page.run('projectsPage()');
+  assert.match(html, /星河/);
+  assert.match(html, /别人的/);
+  assert.doesNotMatch(html, /做完的/);
+  assert.match(page.run('filtersPanel([])'), /当前项目[\s\S]*星河[\s\S]*别人的[\s\S]*其他项目[\s\S]*做完的/);
+});
+
+test('新建资产时项目从下拉里选，能选几个，可以不选', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], [], { projects: [{ ref: 'r1', pid: 'p1', active: true, name: '星河', people: [] }, { ref: 'r2', pid: 'p2', active: true, name: '牛<仔>裤', people: [] }] }) });
+  assert.match(page.run('projectPicker([])'), /<span>选填<\/span>/);
+  assert.match(page.run("projectPicker(['p1', 'p2'])"), /<span>星河、牛&lt;仔&gt;裤<\/span>/);
+  page.run('setState(lib)', { lib: library([], []) });
+  assert.match(page.run('projectPicker([])'), /暂无项目/);
+});
+
+test('只用浏览器来看的：能看能下载，没有任何能改的按钮', () => {
+  const page = load();
+  const lib = library([asset('甲', { name: '林晚', owner: '', ownerName: '小林', auto: false, local: '', projects: ['r1'] })], [look('l1', '甲', { headFront: ['h1'] }, { owner: '', canEdit: false })],
+    { readonly: true, projects: [{ ref: 'r1', pid: '', active: true, name: '星河', people: [] }], people: [] });
+  Object.assign(lib.me, { id: '', name: '', code: '' });
+  Object.assign(lib.assets[0], { canEdit: false, mine: false });
+  page.run('setState(lib)', { lib });
+  assert.equal(page.run('startPage()'), ''); // 不问用户名
+  const all = ['', 'c/甲', 'projects', 'mine', 'batch', 'logs', 'storage'].map((at) => page.run('ui.route = resolveRoute("#/" + at); workspace()', { at }));
+  const acts = new Set(all.flatMap((html) => [...html.matchAll(/data-act="([^"]+)"/g)].map((m) => m[1])));
+  for (const act of acts) assert.ok(['mode', 'filter-gender', 'filter-style', 'filter-tag', 'all-tags', 'clear-filters', 'leave-project', 'see-image', 'tap-slot'].includes(act), act);
+  assert.match(all[1], /href="\/api\/library\/download\/甲" download/);
+  assert.match(all[1], /href="#\/\?project=r1"/);
+  assert.match(all[1], /小林/);
+  assert.doesNotMatch(all.join(''), /（我）|存着的人<|只看我的/);
+  for (const html of all.slice(2)) assert.match(html, /没有这个页面/);
+  assert.match(all[0], /href="\/install"/);
+});
+
+test('旧项目：选项目时单独一组，不在当前项目里，筛选里也单独一组', () => {
+  const page = load();
+  const projects = [{ ref: 'r1', pid: 'p1', active: true, name: '星河', people: [] }, { ref: 'old-1', pid: '', old: true, active: false, name: '旧<剧>', people: [] }];
+  const lib = library([asset('甲', { projects: ['old-1'] })], [look('l1', '甲', { mood: ['m1'] })], { projects });
+  lib.me.admin = true;
+  page.run('setState(lib)', { lib });
+  assert.match(page.run("projectPicker(['old-1'])"), /<span>旧&lt;剧&gt;<\/span>[\s\S]*当前项目[\s\S]*value="p1"[\s\S]*旧项目[\s\S]*value="old-1" checked/);
+  assert.doesNotMatch(page.run('projectSelect([], false)'), /旧&lt;剧/); // 改不了这项资产的人，不能动它的旧项目
+  assert.doesNotMatch(page.run('projectsPage()'), /旧&lt;剧/);
+  assert.match(page.run('filtersPanel([])'), /label="旧项目"><option value="old-1"/);
+  assert.match(page.run('ui.route = resolveRoute("#/batch"); ui.batchTab = "old"; oldPage()'), /旧&lt;剧&gt;[\s\S]*1 项资产/);
+  assert.match(page.run('assetPage("甲")'), /href="#\/\?project=old-1"/);
+  assert.deepEqual(page.json('projectsOf(S.byId.get("甲"))'), ['old-1']);
+});
+
+test('图位每格的宽按图片比例分，没有图的按常见比例占位', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲')], [look('l1', '甲', { headFront: ['h1'] })]) });
+  page.run('S.lookById.get("l1").files.headFront[0].w = 900; S.lookById.get("l1").files.headFront[0].h = 1200; S.lookById.get("l1").files.mood = [{ hash: "m", thumb: "t", w: 1920, h: 1080 }]');
+  const html = page.run('lookImages(S.byId.get("甲"), S.lookById.get("l1"), "")');
+  assert.deepEqual([...html.matchAll(/--r:([\d.]+)/g)].map((m) => Number(m[1])), [0.75, 1.5, 0.75, 1.5, 1.778]);
+});
+
+test('只有管理员能开放资产库，开放前要确认，开放后按钮就没有了', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'lib-admin.js'), 'utf8');
+  assert.match(src, /!S\.me\.admin \? '' : part\('开放资产库'/);
+  assert.match(src, /S\.opened \? '' : btn\('open', '开放', `data-act="launch"/);
+  assert.match(src, /launch: \(\) => confirmDo\(\{[\s\S]*?重新链接一次素材[\s\S]*?不能收回[\s\S]*?post\('\/api\/library\/launch'\)/);
+});

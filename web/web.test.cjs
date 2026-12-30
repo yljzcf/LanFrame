@@ -1645,7 +1645,7 @@ test('按钮都是图标加两个字，网页里没有已经去掉的功能和�
   for (const label of ['下载', '前往', '复制', '切换']) assert.ok(guidePage.includes('</svg>' + label), label);
   assert.match(guidePage, /点“开始”/);
   assert.doesNotMatch(guidePage, /都点“允许”/);
-  const files = fs.readdirSync(__dirname).filter((f) => /\.(js|html)$/.test(f));
+  const files = fs.readdirSync(__dirname).filter((f) => /\.(js|html)$/.test(f) && !/^(lib-|home)/.test(f)); // 资产库的在 lib.test.cjs 里查
   for (const f of files) {
     const text = web(f);
     const labels = [...text.matchAll(/\bbtn\((?:'[\w-]+'|[^,()]+), '([^']*)'/g), ...text.matchAll(/<use href="#i-[\w-]+"\/><\/svg><span>([^<$]*)<\/span>/g)].map((m) => m[1]);
@@ -2302,4 +2302,38 @@ test('图片按批注时间排列，换回音频后恢复之前的时间码偏�
   run("cur.kind='audio'; syncAnnSort()");
   assert.equal(el('#sort-anns').value, 'tc');
   assert.equal(el('#sort-anns option[value="tc"]').hidden, false);
+});
+
+test('从资产库切换回来，不用再选项目，接着看刚才的文件和那一帧，只恢复一次', async () => {
+  const back = JSON.stringify({ project: '甲', owner: 'b', fp: 'fp', frame: 48 });
+  const session = new Map([['assets-back', back]]);
+  const { run } = load(new Map(), session);
+  assert.equal(session.has('assets-back'), false);
+  assert.equal(run('toPick'), false);
+  run("S.projects = [{ id: '甲', name: '甲' }]");
+  await run('resumeView()');
+  assert.deepEqual([run('cur?.fp'), run('cur?.owner'), run('pendingSeek?.frame'), run('backTo')], ['fp', 'b', 48, null]);
+
+  // 文件还没查到时接着等，等太久、退出了那个项目就算了
+  const wait = load(new Map(), new Map([['assets-back', back.replace('"fp":"fp"', '"fp":"还没查到"')]])).run;
+  wait("S.projects = [{ id: '甲', name: '甲' }]");
+  await wait('resumeView()');
+  assert.equal(wait('!!backTo && !cur'), true);
+  wait('backTo.since -= 21000');
+  await wait('resumeView()');
+  assert.equal(wait('backTo'), null);
+  const gone = load(new Map(), new Map([['assets-back', back]])).run;
+  await gone('resumeView()');
+  assert.equal(gone('backTo || cur'), null);
+  assert.equal(load().run('toPick'), true);
+  assert.equal(load(new Map(), new Map([['assets-back', '坏的']])).run('backTo'), null);
+});
+
+test('资产库还没开放时，左上角只是程序的名字；开放以后换成能点的 logo', () => {
+  assert.match(web('index.html'), /<div id="brand" class="brand">局域网审片<\/div>\s*<button id="btn-assets"[^>]* hidden>MOREnMO<\/button>/);
+  const { run, el } = load();
+  for (const library of [false, true, false]) {
+    run(`S.library = ${library}; showBrand()`);
+    assert.deepEqual([el('#brand').hidden, el('#btn-assets').hidden], [library, !library]);
+  }
 });

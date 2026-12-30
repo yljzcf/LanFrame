@@ -342,7 +342,7 @@ const helpTopics = () => [
     { at: '#btn-downloads', side: 'right', icon: 'download', title: '进度在这里', html: `点“传输”看进度。备份在后台进行，关掉网页也不停。“删除”会将这次备份的文件移到${trashName()}。“移除”针对单条记录，“清空”针对所有项目已结束的记录。这两项都保留已完成的文件，删除未传完的部分。` },
   ] },
   { icon: 'help', title: '注意', brief: '别退程序，别动“批注”', steps: [
-    { at: '.brand', side: 'bottom', icon: 'help', title: '关网页前先检查草稿和上传', html: `请先发布或另存草稿，等上传完成后再关闭网页。程序在${trayPlace()}继续运行。退出程序或电脑睡眠后，同事只能看有在线备份的文件。` },
+    { at: '.brand:not([hidden])', side: 'bottom', icon: 'help', title: '关网页前先检查草稿和上传', html: `请先发布或另存草稿，等上传完成后再关闭网页。程序在${trayPlace()}继续运行。退出程序或电脑睡眠后，同事只能看有在线备份的文件。` },
     { at: '#btn-settings', side: 'bottom', icon: 'folder', title: '“批注”文件夹别动', html: '共享文件夹里的“批注”由程序自动同步，不要手动改动或删除。' },
   ] },
 ];

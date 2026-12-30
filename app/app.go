@@ -32,6 +32,9 @@ type Config struct {
 	SilentStart bool            `json:"silentStart,omitempty"` // 开机启动时不弹出浏览器
 	StartupSet  bool            `json:"startupSet,omitempty"`  // 已经替用户打开过开机启动、静默运行，见 setup.go
 	PermsAsked  bool            `json:"permsAsked,omitempty"`  // 第一次打开时的系统权限已经问过，见 perms.go
+	Webhook     string          `json:"webhook,omitempty"`     // 资产库的群通知，只有管理员的电脑用，见 library_admin.go
+	LibraryDir  string          `json:"libraryDir,omitempty"`  // 「资产库」文件夹在哪，见 library_folder.go
+	LibraryOpen *libOpen        `json:"libraryOpen,omitempty"` // 管理员开放了资产库，见 library_open.go
 }
 
 // loadConfig 读配置，还没有时是空的。坏了就用上一份，上一份也不行就从头开始，notice 是要告诉用户的话。
@@ -56,6 +59,8 @@ func loadConfig(dataDir string) (c Config, notice string, err error) {
 type App struct {
 	dataDir  string
 	port     int
+	homeAt   string // 启动参数里指定的「资产库」文件夹
+	oldLib   string // 桌面上旧资产库的文件夹，只有用户平时用的这份程序才找，见 importOnce
 	peers    *Peers
 	sessions *sessions    // 发给同事的通行证，见 auth.go
 	client   *http.Client // 访问其他电脑的小请求
@@ -66,6 +71,7 @@ type App struct {
 	live     atomic.Bool  // 后台的循环开始跑了。测试里不跑，由测试一步步调用
 	upd      *updater
 	dl       *downloads    // 从同事那里拿的文件，见 backup_jobs.go
+	lib      *assetLib     // 资产库，见 library.go
 	perms    *perms        // 系统权限，见 perms.go
 	push     pusher        // 系统通知，见 notify_push.go
 	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
@@ -127,6 +133,7 @@ func newApp(dataDir string, port int) (*App, error) {
 		client:   peerClient(directTransport(), 30*time.Second),
 		stream:   peerClient(long, 0),
 		radio:    newRadio(),
+		lib:      newAssetLib(),
 	}
 	a.notice.add(renewed)
 	a.notice.add(restored)
@@ -357,8 +364,10 @@ func (a *App) start() {
 		a.quit()
 	}()
 	go a.updateLoop()
-	go a.downloadLoop()
 	go func() {
+		a.settleHome() // 共享文件夹还没打开、也没有在传东西，这时才能挪
+		go a.downloadLoop()
+		go a.libraryLoop()
 		for i := 0; ; i++ {
 			for _, pj := range a.active() {
 				pj.tick(i) // 第一次就是打开共享文件夹

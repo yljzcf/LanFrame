@@ -32,3 +32,6 @@ func OpenFolder(dir string) error {
 func Reveal(path string) error {
 	return exec.Command("open", "-R", path).Start()
 }
+
+// Clone 复制一个文件，两份共用硬盘上的内容，改了其中一份才分开。不支持的磁盘上返回错误，由调用的地方照常复制。
+func Clone(from, to string) error { return unix.Clonefile(from, to, 0) }

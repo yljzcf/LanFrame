@@ -22,12 +22,23 @@ const appName = "lan-video-review"
 // version 是程序的版本号，打包时由 build.sh 用 -ldflags "-X main.version=..." 写进来。
 var version = "dev"
 
+// devTrash：开发时用 -ldflags "-X main.devTrash=…" 指定一个文件夹，清理的东西挪到那里，不进系统的废纸篓。
+var devTrash string
+
 func main() {
+	if devTrash != "" {
+		trashPath = func(p string) error {
+			return os.Rename(p, filepath.Join(devTrash, store.RandomHex(4)+" "+filepath.Base(p)))
+		}
+	}
 	// 端口不能放在 49152 以上：Mac 和 Windows 会从那一段随机挑端口给对外连接用，随时可能被占
 	port := flag.Int("port", defaultPort, "HTTP 端口")
 	dataDir := flag.String("data", "", "配置目录，默认在系统的用户配置目录下")
 	noBrowser := flag.Bool("no-browser", false, "启动后不自动打开浏览器")
 	noTray := flag.Bool("no-tray", false, "不显示托盘图标（开发测试用）")
+	libraryDir := flag.String("library", "", "「资产库」文件夹放在哪，只在还没有时有用")
+	site := flag.String("site", "", "只读网页的端口，几个用逗号分开。平时用的程序是 80,8787")
+	importDir := flag.String("import", "", "只用一次：把以前单独运行的资产库搬过来，搬完退出，见 library_import.go")
 	child := flag.Bool("child", false, "内部使用：不转到后台，直接运行")
 	autostart := flag.Bool("autostart", false, "内部使用：开机启动时由系统带上")
 	restart := flag.Bool("restart", false, "内部使用：自动更新后重启，等旧版本让出端口")
@@ -44,6 +55,10 @@ func main() {
 	inUse := err == nil && filepath.Clean(*dataDir) == filepath.Join(base, appName) // 用户平时用的，不是开发测试另开的
 	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
 		fatal(startupText(*dataDir, err), err)
+	}
+	if *importDir != "" {
+		runImport(*dataDir, *port, *importDir, *libraryDir)
+		return
 	}
 	logs := openLog(*dataDir)
 	if !*child && installSelf(os.Args[1:]) {
@@ -71,6 +86,15 @@ func main() {
 		fatal(startupText(*dataDir, err), err)
 	}
 	// 页面先出来，共享文件夹在后台打开、检查，再多的文件也不用等
+	app.homeAt = *libraryDir
+	if inUse { // 开发、测试时另开的不能碰用户的
+		app.oldLib = oldLibrary()
+	}
+	if ports, err := parsePorts(*site); *site != "" && err == nil {
+		go app.siteLoop(ports, false) // 开发测试另开的，不广播名字
+	} else if inUse {
+		go app.siteLoop(sitePorts, true)
+	}
 	go app.serve(ln)
 	app.start()
 	log.Printf("已启动 %s：%s（开机启动：%v，自动更新后重启：%v）", version, url, *autostart, *restart)

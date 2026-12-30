@@ -21,3 +21,6 @@ func Reveal(path string) error { return exec.Command("xdg-open", filepath.Dir(pa
 const TrashName = "回收站"
 
 func Trash(path string) error { return exec.Command("gio", "trash", path).Run() }
+
+// Clone 见 Mac 版。这里不支持，一律照常复制。
+func Clone(from, to string) error { return errors.ErrUnsupported }

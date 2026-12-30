@@ -62,6 +62,32 @@ func identityFromSeed(seed []byte) *Identity {
 	return &Identity{ID: base64.RawURLEncoding.EncodeToString(pub), priv: priv}
 }
 
+// Secret 是这台电脑的身份本身，拿到它的人就能冒充。只用来导出管理员恢复文件。
+func (i *Identity) Secret() string { return hex.EncodeToString(i.priv.Seed()) }
+
+// IdentityFromSecret 从恢复文件里读出身份，不写硬盘。
+func IdentityFromSecret(s string) (*Identity, error) {
+	seed, err := hex.DecodeString(strings.TrimSpace(s))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errors.New("恢复文件的内容不对")
+	}
+	return identityFromSeed(seed), nil
+}
+
+// ReplaceIdentity 把这台电脑的身份换成 id，重新打开程序后生效。原来的改名留着。
+func ReplaceIdentity(dir string, id *Identity) error {
+	path := filepath.Join(dir, "identity.key")
+	if data, err := os.ReadFile(path); err == nil {
+		if err := writeFile(path+".old", data, 0o600, true); err != nil {
+			return err
+		}
+	}
+	if err := writeIdentity(path+bakExt, id.priv.Seed()); err != nil {
+		return err
+	}
+	return writeIdentity(path, id.priv.Seed())
+}
+
 func writeIdentity(path string, seed []byte) error {
 	return writeFile(path, []byte(hex.EncodeToString(seed)), 0o600, true)
 }
@@ -104,6 +130,21 @@ func verifyRecord(r *Record) bool {
 	c := *r
 	c.Sig = ""
 	return verifyJSON(r.Author, r.Sig, &c)
+}
+
+// SignBytes 给别的包签名，domain 说明用在哪里，免得一处的签名被拿到另一处用。
+func (i *Identity) SignBytes(domain string, b []byte) string {
+	return base64.RawURLEncoding.EncodeToString(ed25519.Sign(i.priv, append([]byte(domain+"\n"), b...)))
+}
+
+// VerifyBytes 核对 SignBytes 的签名。
+func VerifyBytes(author, sig, domain string, b []byte) bool {
+	pub, err := base64.RawURLEncoding.DecodeString(author)
+	if err != nil || len(pub) != ed25519.PublicKeySize {
+		return false
+	}
+	s, err := base64.RawURLEncoding.DecodeString(sig)
+	return err == nil && ed25519.Verify(pub, append([]byte(domain+"\n"), b...), s)
 }
 
 // signJSON 对 v 的 JSON 签名。v 里的签名字段要先清空。

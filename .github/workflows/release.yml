@@ -36,7 +36,7 @@ jobs:
             echo "::error file=packaging/release-notes.md::更新说明里要有一行以“**兼容旧版**”开头，写明是否兼容旧版"
             exit 1
           }
-          node --test web/web.test.cjs
+          node --test web/web.test.cjs web/lib.test.cjs
           go vet ./...
           go test ./...
       - name: 导入 Mac 签名证书

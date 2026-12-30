@@ -1,0 +1,155 @@
+'use strict';
+
+// 资产库的规则：筛选、排序、哪张图显示在哪、能不能删。只算结果，不碰网页，测试见 lib.test.cjs。
+// 资料的样子见 app/library_api.go 的 libraryView。
+
+const SLOTS = [
+  { key: 'headFront', name: '头部正视图', wide: false },
+  { key: 'headTurn', name: '头部三视图', wide: true },
+  { key: 'bodyFront', name: '全身正视图', wide: false },
+  { key: 'bodyTurn', name: '全身三视图', wide: true },
+  { key: 'mood', name: '氛围图', wide: true },
+];
+const slotName = (key) => SLOTS.find((s) => s.key === key).name;
+const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行，瀑布流也只显示它们
+const GENDERS = ['男', '女', '非人'];     // “其他”只有以前的资料里有，不再让人选
+const STYLES = ['写实', '非写实'];
+const MAX_VOICES = 10, MAX_IMAGES = 200, MAX_FILE_MB = 200;
+const MAX_ASSET_NAME = 60, MAX_LOOK_NAME = 80;
+const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
+const AUDIO_ACCEPT = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac';
+const MIN_LOOK_IMAGES = '每套造型至少保留一张头部正视图或氛围图';
+
+const splitTags = (s = '') => [...new Set(s.split(/[,，、\n]/).map((t) => t.trim()).filter(Boolean))];
+
+// guessSlot 按文件名猜图位，例如“林晚_头部三视图.png”
+function guessSlot(fileName) {
+  const n = fileName.toLowerCase();
+  if (/氛围|mood|场景/.test(n)) return 'mood';
+  const turn = /三视|turn|3view/.test(n);
+  if (/头|脸|面部|head|face/.test(n)) return turn ? 'headTurn' : 'headFront';
+  if (/全身|身体|body|full/.test(n)) return turn ? 'bodyTurn' : 'bodyFront';
+  return null;
+}
+
+// uniqueFiles 去掉重复选的同一个文件
+const uniqueFiles = (list) => list.filter((f, i) => list.findIndex((x) => x.hash === f.hash) === i);
+
+// clearRule 决定一个图位的图能不能直接清理：free 可以，confirm 先问一句，blocked 是最后一张主图，不行
+function clearRule(files, slot) {
+  if (!MAIN_SLOTS.includes(slot)) return 'free';
+  if (files.headFront.length + files.mood.length <= 1) return 'blocked';
+  return slot === 'headFront' || files.mood.length === 1 ? 'confirm' : 'free';
+}
+
+const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'new', mine: false };
+const hasFilters = (f) => !!(f.q || f.gender || f.style || f.project || f.tag || f.mine);
+const byName = (a, b) => a.localeCompare(b, 'zh', { numeric: true });
+
+// catalog 按筛选条件列出资产和造型。mode 是正在看哪种图，只列有这种图的造型
+const FIRST_LOOK = '日常'; // 第一套造型没起名时叫什么，和程序里的 firstLook 一样
+
+function catalog(lib, f, mode) {
+  // 「只看我的」：自己创建的资产看全部造型，别人的资产只看自己上传的造型
+  const own = (id) => !f.mine || id === lib.me.id;
+  const titles = new Map(lib.projects.map((p) => [p.ref, p.name]));
+  const assets = new Map(lib.assets.map((a) => [a.id, a]));
+  const looks = lib.looks.filter((l) => assets.has(l.asset) && l.files[mode].length);
+  const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
+  const assetOk = (a) => (!f.gender || a.gender === f.gender) && (!f.style || a.style === f.style)
+    && (!f.project || (f.project === 'none' ? !a.projects.length : a.projects.includes(f.project)));
+  const matches = (a, l) => {
+    if (!words.length) return true;
+    const text = [a.name, ...a.projects.map((ref) => titles.get(ref)), a.gender, a.ownerName, ...a.tags, l.name, l.ownerName, ...l.tags].join(' ').toLowerCase();
+    return words.every((word) => text.includes(word) || word === a.style);
+  };
+  const rank = (l) => ({ score: l.score, saves: assets.get(l.asset).saves, updated: l.updated }[f.sort] ?? l.created);
+  const shown = looks.filter((l) => {
+    const a = assets.get(l.asset);
+    return assetOk(a) && (!f.tag || l.tags.includes(f.tag) || a.tags.includes(f.tag)) && (own(a.owner) || own(l.owner)) && matches(a, l);
+  });
+  // 按名称时先排资产，同一项资产的造型排在一起
+  shown.sort(f.sort === 'name'
+    ? (x, y) => byName(assets.get(x.asset).name, assets.get(y.asset).name) || (x.asset === y.asset ? byName(x.name, y.name) : x.asset < y.asset ? -1 : 1)
+    : (x, y) => rank(y) - rank(x));
+  const withPictures = new Set(looks.map((l) => l.asset));
+  const count = new Map();
+  for (const t of [...lib.assets.filter((a) => withPictures.has(a.id)), ...looks].flatMap((x) => x.tags)) count.set(t, (count.get(t) ?? 0) + 1);
+  return { assets, looks: shown, titles, tags: [...count].sort((x, y) => y[1] - x[1]).map(([t]) => t) };
+}
+
+// galleryImages 把造型摊成一张张图，每张图单独成卡。
+// 沿用头部的造型和原造型是同一张图，只在这项资产最早的那套下显示一次；别的资产碰巧用了同样的图，各显示各的
+function galleryImages(data, mode) {
+  const first = new Map();
+  const keyOfPicture = (l, f) => `${l.asset}/${f.hash}`;
+  for (const l of data.looks) {
+    for (const f of l.files[mode]) {
+      const old = first.get(keyOfPicture(l, f));
+      if (!old || l.created < old.created) first.set(keyOfPicture(l, f), l);
+    }
+  }
+  const pictures = data.looks.flatMap((l) => l.files[mode].map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
+    .filter(({ file, index, l }) => first.get(keyOfPicture(l, file)) === l && l.files[mode].findIndex((x) => x.hash === file.hash) === index);
+  return { pictures, count: new Set(pictures.map(({ a }) => a.id)).size };
+}
+
+// onlyOther 数一数有几项资产只有另一种图，现在这种图里看不到。mode 是现在看的
+function onlyOther(S, filters, mode) {
+  const ids = (m) => new Set(galleryImages(catalog(S, filters, m), m).pictures.map(({ a }) => a.id));
+  const here = ids(mode);
+  return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;
+}
+
+// photoOf 挑一张代表图，优先头部正视图
+function photoOf(looks) {
+  for (const slot of MAIN_SLOTS) {
+    const l = looks.find((x) => x.files[slot].length);
+    if (l) return { slot, file: l.files[slot][0] };
+  }
+  return null;
+}
+
+// myAssets 是「我的资产」：自己创建的列全部造型，别人的只列自己上传的。最近改动的在前
+function myAssets(lib) {
+  const looks = Map.groupBy(lib.looks, (l) => l.asset);
+  const me = lib.me.id;
+  return lib.assets.flatMap((a) => {
+    const owner = a.owner === me;
+    const mine = (looks.get(a.id) ?? []).filter((l) => owner || l.owner === me).sort((x, y) => x.created - y.created);
+    if (!owner && !mine.length) return [];
+    // 头部正视图和氛围图有一张就不算缺图，两张都有更好；其他图位是加分项，不提醒。清理了的不用再补
+    const suggest = a.cleaned ? [] : mine.filter((l) => !l.cleaned)
+      .map((look) => ({ look, slots: MAIN_SLOTS.filter((s) => !look.files[s].length) })).filter((x) => x.slots.length);
+    return [{ a, owner, looks: mine, suggest, at: Math.max(a.updated, ...mine.map((l) => l.updated)) }];
+  }).sort((x, y) => y.at - x.at);
+}
+
+// savedAssets 是「我下载的」：不是自己的、存在本机的，创建人已清理的排在前面。
+// 管理员的电脑自动存着全部，只列创建人已清理、等他也清理的
+const savedAssets = (lib) => lib.assets.filter((a) => (a.local || a.job) && !a.mine && (lib.me.admin ? a.cleaned : true))
+  .sort((x, y) => !!y.cleaned - !!x.cleaned || y.updated - x.updated);
+
+// existingHeads 是这项资产已有的头部，同一张图只列一次
+function existingHeads(looks) {
+  const heads = new Map();
+  for (const l of looks.filter((x) => !x.cleaned).sort((x, y) => x.created - y.created)) {
+    const key = [l.files.headFront[0]?.hash, l.files.headTurn[0]?.hash].join();
+    if (key !== ',' && !heads.has(key)) heads.set(key, l);
+  }
+  return [...heads.values()];
+}
+
+// keepState 是一项资产存在本机的情况，决定下载按钮的样子：
+//   none 没存；soon 会自动存，还没开始；busy 正在存；error 没存成，会再试；saved 存着；old 存着旧的一版；leaving 等着删
+function keepState(a) {
+  if (a.local === 'leaving') return 'leaving';
+  if (a.job) return a.job.error ? 'error' : 'busy';
+  if (a.local === 'saved') return 'saved';
+  if (a.auto) return 'soon';
+  return a.local === 'old' ? 'old' : 'none';
+}
+// 管理员的电脑是最后的备份，资产没清理过就不能只清理本机的
+const canDropLocal = (a, admin) => ['saved', 'old'].includes(a.local) && (!admin || !!a.cleaned);
+
+const minus = (a, b) => a.filter((x) => !b.includes(x));

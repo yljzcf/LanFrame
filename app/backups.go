@@ -70,6 +70,9 @@ func (pj *Project) loadBackupRecords(st *store.Store) (*media.Backups, *sources,
 	if err != nil {
 		return nil, nil, errors.New("“批注”文件夹里的备份记录读不出来，可能正被别的程序占用，或者没有读取权限。程序会自动再试")
 	}
+	for _, old := range pj.config().OldDirs {
+		bk.Moved(old, pj.config().ShareDir)
+	}
 	return bk, src, nil
 }
 

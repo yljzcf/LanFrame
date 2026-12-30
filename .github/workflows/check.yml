@@ -19,7 +19,7 @@ jobs:
       - name: 检查前端脚本和交互
         run: |
           for script in web/*.js; do node --check "$script"; done
-          node --test web/web.test.cjs
+          node --test web/web.test.cjs web/lib.test.cjs
       - name: 检查 Go 格式和竞态
         run: |
           test -z "$(gofmt -l .)"

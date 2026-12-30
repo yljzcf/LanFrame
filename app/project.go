@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"lanreview/internal/library"
 	"lanreview/internal/media"
 	"lanreview/internal/store"
 )
@@ -33,6 +34,9 @@ type ProjectConfig struct {
 	Code     string `json:"code"` // 加入码原文，给成员自己看，好告诉新来的人
 	Key      string `json:"key"`  // 由加入码算出来的密钥，算一次要零点几秒，存下来
 	ShareDir string `json:"shareDir"`
+	// 挪进「资产库」文件夹，见 library_folder.go
+	ToMove  bool     `json:"toMove,omitempty"`  // 还没挪，下次启动时挪
+	OldDirs []string `json:"oldDirs,omitempty"` // 以前在哪，备份记录里写的是那时的位置
 	// 自动备份，见 backup_auto.go。默认打开，所以只记用户关掉了的
 	NoAutoBackup bool `json:"noAutoBackup,omitempty"`
 	AutoBackupMB int  `json:"autoBackupMB,omitempty"` // 不超过这么大的才自动备份，没设时是 autoLimitMB
@@ -293,6 +297,12 @@ func (a *App) checkFolder(dir, id string, deep bool) error {
 	case info == nil: // 没有，或者坏了：看里面的批注是哪个项目的，是这个项目的就能接着用，打开时会重新写一份
 		if err := store.CheckRecords(real, id); err != nil {
 			return err
+		}
+	}
+	if home := a.config().LibraryDir; home != "" {
+		saved := filepath.Join(home, library.SavedDir)
+		if h := realPath(home); inside(real, h) || inside(realPath(saved), real) || real == realPath(filepath.Join(home, library.ReviewDir)) {
+			return errors.New("这里放着整个资产库，不能当作项目的文件夹。请在「" + library.ReviewDir + "」里选")
 		}
 	}
 	nested := func(p string) error {

@@ -96,11 +96,23 @@ func (a *App) guideStatus(w http.ResponseWriter, r *http.Request) {
 
 var guideTmpl = template.Must(template.ParseFS(web.FS, "guide.html"))
 
+// servePage 给出程序自带的一个网页。
+func servePage(w http.ResponseWriter, name string) {
+	data, _ := web.FS.ReadFile(name)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache") // 程序更新后马上换成新的
+	w.Write(data)
+}
+
+func reviewPage(w http.ResponseWriter, r *http.Request) { servePage(w, "index.html") }
+
 func (a *App) index(w http.ResponseWriter, r *http.Request) {
 	if isLocal(r) {
-		data, _ := web.FS.ReadFile("index.html")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(data)
+		if a.libraryOn() {
+			servePage(w, "home.html")
+		} else {
+			reviewPage(w, r) // 资产库还没开放，首页就是审片
+		}
 		return
 	}
 	// 同事用浏览器打开这台电脑的地址时（包括点分享链接），看到的是下载和加入引导。

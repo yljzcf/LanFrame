@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"lanreview/internal/library"
 	"lanreview/internal/media"
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
@@ -52,6 +53,7 @@ func (a *App) routes() http.Handler {
 	// 新版本的安装包本来就是公开的，靠签名防伪，不需要验证码
 	peer.HandleFunc("GET /peer/update", a.peerUpdate)
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
+	a.libraryRoutes(peer)
 	mux.Handle("/peer/", onlyPrograms(peer))
 	mux.HandleFunc("GET /download/{name}", a.download)
 	mux.HandleFunc("GET /guide/status", a.guideStatus)
@@ -60,6 +62,7 @@ func (a *App) routes() http.Handler {
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", a.apiState)
 	api.HandleFunc("POST /api/setup", a.apiSetup)
+	a.libraryAPI(api) // 资产库，见 library_api.go
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
@@ -120,7 +123,8 @@ func (a *App) routes() http.Handler {
 
 	mux.Handle("GET /static/", safePage(http.StripPrefix("/static/", http.FileServerFS(web.FS))))
 	mux.HandleFunc("GET /favicon.png", favicon)
-	mux.Handle("GET /{$}", safePage(http.HandlerFunc(a.index)))
+	mux.Handle("GET /{$}", safePage(http.HandlerFunc(a.index)))                  // 资产库
+	mux.Handle("GET /review", safePage(localOnly(http.HandlerFunc(reviewPage)))) // 内部审片
 	return a.noteInbound(mux)
 }
 
@@ -229,7 +233,7 @@ func reply(w http.ResponseWriter, err error) {
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
 	info := peerInfo{
 		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
-		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol,
+		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen,
 	}
 	for _, pj := range a.active() {
 		if len(info.Projects) < maxInfoProjects {
@@ -453,6 +457,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 			"autostartSupported": platform.AutostartSupported(),
 			"silentStart":        c.SilentStart,
 		},
+		"library":   a.libraryOn(), // 有没有资产库，没有时左上角不能切换
 		"port":      a.port,
 		"addrs":     a.lanAddrs(),
 		"os":        runtime.GOOS,
@@ -559,12 +564,23 @@ func (a *App) apiSetup(w http.ResponseWriter, r *http.Request) {
 	reply(w, a.setNickname(body.Nickname))
 }
 
+func isDir(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && st.IsDir()
+}
+
 // apiFS 给网页里的文件夹选择器用：浏览器拿不到本地路径，所以由程序列出目录。
 func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 	home, _ := os.UserHomeDir()
 	p := r.URL.Query().Get("path")
+	review := ""
+	if root := a.config().LibraryDir; root != "" {
+		if d := filepath.Join(root, library.ReviewDir); isDir(d) {
+			review = d
+		}
+	}
 	if p == "" {
-		p = home
+		p = cmp.Or(review, home)
 	}
 	p = filepath.Clean(p)
 	if isWindows && strings.HasPrefix(p, `\\`) {
@@ -594,6 +610,9 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 		parent = ""
 	}
 	roots := []item{{Label: "个人文件夹", Path: home}, {Label: "桌面", Path: store.DesktopDir()}}
+	if review != "" {
+		roots = append([]item{{Label: library.ReviewDir, Path: review}}, roots...) // 新项目一般放这里
+	}
 	for _, v := range platform.Volumes() {
 		roots = append(roots, item{Label: v.Name, Path: v.Path})
 	}

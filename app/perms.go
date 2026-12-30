@@ -214,6 +214,9 @@ func (a *App) folderPerm() platform.PermState {
 	for _, pj := range a.active() {
 		dirs = append(dirs, pj.config().ShareDir)
 	}
+	if root := a.config().LibraryDir; root != "" {
+		dirs = append(dirs, root)
+	}
 	if len(dirs) == 0 {
 		home, err := os.UserHomeDir()
 		if err != nil {

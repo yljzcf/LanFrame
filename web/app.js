@@ -238,6 +238,8 @@ async function refresh() {
   checkInbox();
   if (modalKind === 'people') renderPeopleList();
   tryOpenLink();
+  showBrand();
+  resumeView();
   autoStartTour();
   followCurrent();
   retryImages();

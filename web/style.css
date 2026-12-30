@@ -56,6 +56,15 @@ input[type=text], textarea {
   border-bottom: 1px solid var(--line); background: var(--panel);
 }
 .brand { font-weight: 600; white-space: nowrap; }
+#topbar #btn-assets { position: relative; margin-right: 6px; padding: 0; border: 0; background: none; font-size: 21px; font-weight: 800; line-height: 1; letter-spacing: .01em; }
+/* 鼠标移上去马上说明点了会去哪。系统自带的 title 要等一秒，也没法调样式 */
+#btn-assets::after {
+  content: attr(data-tip); position: absolute; z-index: 45; top: calc(100% + 8px); left: 0; padding: 4px 10px;
+  border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2); color: var(--text);
+  font-size: 12px; font-weight: 400; line-height: 1.5; letter-spacing: 0; box-shadow: 0 4px 16px rgba(0,0,0,.4); opacity: 0; pointer-events: none;
+}
+#btn-assets:hover::after, #btn-assets:focus-visible::after { opacity: 1; }
+#btn-assets:hover { color: var(--accent); }
 #me { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
 #topbar button { flex: none; }
 .media-search { display: flex; align-items: center; gap: 6px; flex: none; width: clamp(155px, 14vw, 220px);

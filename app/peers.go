@@ -398,6 +398,8 @@ type peerInfo struct {
 	Rev      string        `json:"rev,omitempty"`      // 项目版本号，变了说明加入或退出了项目，要重新握手
 	Proto    int           `json:"proto,omitempty"`    // 见 protocol
 	Projects []infoProject `json:"projects,omitempty"` // 正在用的项目
+	Lib      *libInfo      `json:"lib,omitempty"`      // 资产库，见 library_sync.go
+	LibOpen  *libOpen      `json:"libOpen,omitempty"`  // 资产库对大家开放了，见 library_open.go
 }
 
 // infoProject 是基本信息里的一个项目。
@@ -543,6 +545,7 @@ func (a *App) syncPeer(p Device) (more bool) {
 		return a.peers.unreachable(p.ID, p.Addr)
 	}
 	a.peers.met(info, p.Addr)
+	a.heardOpen(info.LibOpen)
 	if a.upd.wanted(info.Update) {
 		a.upd.kick(updateKick{}) // 对方有更新的版本（或者自己缓存里还没有的当前版本），去要一份
 	}
@@ -552,6 +555,7 @@ func (a *App) syncPeer(p Device) (more bool) {
 		}
 		return false
 	}
+	defer func() { more = a.syncLibrary(p, info.Lib) || more }() // 先同步项目，资产库的图可能很多
 	l := a.peers.link(p.ID)
 	if l == nil || l.rev != info.Rev || l.mine != a.rev() {
 		if l, err = a.connect(ctx, p.ID, p.Addr, info.Rev); err != nil {
@@ -579,7 +583,11 @@ func (a *App) visited(id, remote string) {
 		}
 		return
 	}
-	// 他找得到这边，这边却没发现他：组播到不了，他是按地址或者邀请链接连上来的。顺着他的 IP 回去找
+	a.findBack(id, host)
+}
+
+// findBack：他找得到这边，这边却没发现他：组播到不了，他是按地址或者邀请链接连上来的。顺着他的 IP 回去找。
+func (a *App) findBack(id, host string) {
 	if host == "" || !a.live.Load() || !a.peers.callBack(id) {
 		return
 	}

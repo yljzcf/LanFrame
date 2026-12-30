@@ -172,6 +172,17 @@ func (b *Backups) storedLocked(fp, share, file string) {
 	}
 }
 
+// Moved 是整个共享文件夹从 from 挪到了 to，里面的东西没有变。
+func (b *Backups) Moved(from, to string) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, rec := range b.m {
+		if rec.Share == from {
+			rec.Share, b.dirty = to, true
+		}
+	}
+}
+
 // StoredIn 判断一个文件是不是在这个共享文件夹里备份过。备份过、现在却不在的，是用户自己删的；
 // 在换掉的那个文件夹里备份过的不算。
 func (b *Backups) StoredIn(fp, share string) bool {

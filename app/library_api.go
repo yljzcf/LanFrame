@@ -33,6 +33,7 @@ import (
 //	POST /api/library/assets/{id}         改资料
 //	POST /api/library/looks               新增造型
 //	POST /api/library/looks/{id}          改造型，图片也在这里换
+//	POST /api/library/looks-together      一次改两套造型，把图从一套挪到另一套
 //	POST /api/library/keep/{id}           {on} 存到本机、清理本机的，资产和造型都用它。{stop} 取消正在进行的下载
 //	POST /api/library/purge/{id}          创建人或管理员从资产库里删除，资产和造型都用它
 //	POST /api/library/gone/{id}           {on} 资产库里删除以后，本机这份清理还是保留
@@ -477,7 +478,7 @@ func (a *App) fillAsset(d *library.AssetData, b assetBody, scene bool) (err erro
 func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookBody, scene bool) (err error) {
 	has, before := s.FilesOf(id), d.Files
 	label := "造型名"
-	if scene { // 变体里的图都在一起，不分图位，第一张是封面
+	if scene { // 变体里的图都在一起，不分图位
 		label, b.Files = "变体名", map[string][]library.File{"mood": b.Files["mood"]}
 		if len(b.Files["mood"]) == 0 {
 			return errors.New("请上传一张图")
@@ -740,22 +741,33 @@ func (a *App) addLook(b lookBody) (id string, err error) {
 	return id, err
 }
 
-func (a *App) editLook(id string, b lookBody) error {
-	return a.libCommit(func(s *library.State) ([]library.Change, error) {
-		l := shownLook(s, id)
-		switch {
-		case l == nil:
-			return nil, errNoLook
-		case !s.CanEditLook(a.me().ID, l):
-			return nil, errors.New("只有创建人、上传人和管理员可以修改")
-		case b.Updated != 0 && b.Updated != l.Updated:
-			return nil, errChanged
+func (a *App) editLook(id string, b lookBody) error { return a.editLooks([]lookEdit{{id, b}}) }
+
+type lookEdit struct {
+	ID string `json:"id"`
+	lookBody
+}
+
+// editLooks 一次改几套造型，要么都改好，要么都不改：把图从一套挪到另一套时用，免得挪到一半。
+func (a *App) editLooks(list []lookEdit) error {
+	return a.libCommit(func(s *library.State) (out []library.Change, err error) {
+		for _, b := range list {
+			l := shownLook(s, b.ID)
+			switch {
+			case l == nil:
+				return nil, errNoLook
+			case !s.CanEditLook(a.me().ID, l):
+				return nil, errors.New("只有创建人、上传人和管理员可以修改")
+			case b.Updated != 0 && b.Updated != l.Updated:
+				return nil, errChanged
+			}
+			d := l.LookData
+			if err := a.fillLook(s, l.Asset, &d, b.lookBody, s.Assets[l.Asset].Scene); err != nil {
+				return nil, err
+			}
+			out = append(out, library.Change{Kind: library.KindLook, Key: b.ID, Data: d})
 		}
-		d := l.LookData
-		if err := a.fillLook(s, l.Asset, &d, b, s.Assets[l.Asset].Scene); err != nil {
-			return nil, err
-		}
-		return []library.Change{{Kind: library.KindLook, Key: id, Data: d}}, nil
+		return out, nil
 	})
 }
 
@@ -1288,6 +1300,16 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		}
 		id, err := a.addLook(b)
 		return map[string]string{"id": id}, err
+	})
+	post("looks-together", func(_ *http.Request, body *bytes.Reader) (any, error) {
+		list, err := decode[[]lookEdit](body)
+		if err == nil && len(list) != 2 {
+			err = errors.New("请求不对")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, a.editLooks(list)
 	})
 	post("looks/{id}", func(r *http.Request, body *bytes.Reader) (any, error) {
 		b, err := decode[lookBody](body)

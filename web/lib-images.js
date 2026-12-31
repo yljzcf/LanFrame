@@ -69,26 +69,45 @@ async function putImages(d, id, at, files, replace, tell) {
   return hash;
 }
 
-// moveDialog 把一张图挪到这套造型的别的图位，点一下就挪。能改这套造型的人（创建人、管理员）才有
+// moveTargets 是一张图能挪去的另外几套造型、另外几个变体：同一项资产里的，自己能改的
+const moveTargets = (l) => S.looksOf(l.asset).filter((x) => x.id !== l.id && x.canEdit);
+// moveDialog 把一张图挪到别的图位，也能挪到同一项资产的另一套造型、同一个场景的另一个变体（用户定的），点一下就挪。
+// 能改的人（创建人、上传人、管理员）才有。done(away) 里 away 是挪到了别的一套
 function moveDialog(id, hash, done) {
+  let to = id;
   const find = () => { const l = S.lookById.get(id); return { l, from: l && SLOTS.find((s) => l.files[s.key].some((f) => f.hash === hash))?.key }; };
+  const tile = (d, key, icon, name, note, off, attrs) => `<div class="drop" data-key="${key}"><button type="button" class="hit" data-act="move" ${attrs}${attr(d.busy || off, 'disabled')}>${icon}<b>${esc(name)}</b><span>${esc(note)}</span></button></div>`;
+  const body = (l) => ({ id: l.id, asset: l.asset, name: l.name, tags: l.tags, prompt: l.prompt, promptZh: l.promptZh, updated: l.updated });
   openDialog({
-    title: '挪到哪个图位？',
-    cls: 'fill-dialog',
+    title: () => (S.lookById.get(id)?.scene ? '挪到哪个变体？' : '挪到哪里？'),
+    cls: 'fill-dialog move-dialog',
     view(d) {
       const { l, from } = find();
       if (!from || !l.canEdit) return '';
-      return `<div class="body"><div class="fill-slots" style="--n:3">${moveChoices(l.files, from, hash).map((c) => `<div class="drop" data-key="${c.key}"><button type="button" class="hit" data-act="move" data-slot="${c.key}"${attr(d.busy || c.why, 'disabled')}>${ico(slotIcon(c.key), 22)}<b>${c.name}</b><span>${c.note}</span></button></div>`).join('')}</div></div>${errorLine(d)}`;
+      const others = moveTargets(l);
+      if (l.scene) {
+        const only = l.files.mood.length === 1 ? '这个变体只有这一张，先补一张' : '';
+        return `<div class="body"><div class="fill-slots" style="--n:3">${others.map((x) => {
+          const why = x.files.mood.some((f) => f.hash === hash) ? '那里已经有这张图了' : only;
+          return tile(d, x.id, `<span class="move-pic">${pic(lookPhoto(x).file, '')}</span>`, x.name, why || `${x.files.mood.length} 张图`, why, `data-look="${x.id}" data-slot="mood"`);
+        }).join('')}</div></div>${errorLine(d)}`;
+      }
+      const other = others.find((x) => x.id === to), list = moveChoices(l.files, from, hash, other?.files);
+      return `<div class="body">${others.length ? `<div class="move-looks" role="group" aria-label="哪套造型">${[l, ...others].map((x) => `<button type="button" data-act="pick-look" data-look="${x.id}" aria-pressed="${x.id === (other?.id ?? id)}"${attr(d.busy, 'disabled')}>${x.id === id ? '这套' : esc(x.name)}</button>`).join('')}</div>` : ''}
+        <div class="fill-slots" style="--n:${list.length > 3 ? 4 : 3}">${list.map((c) => tile(d, c.key, ico(slotIcon(c.key), 22), c.name, c.note, c.why, `data-look="${other?.id ?? id}" data-slot="${c.key}"`)).join('')}</div></div>${errorLine(d)}`;
     },
     acts: {
+      'pick-look'(el) { to = el.dataset.look; dialogOf(el).paint(); },
       async move(el) {
-        const d = dialogOf(el), to = el.dataset.slot;
+        const d = dialogOf(el), slot = el.dataset.slot, look = el.dataset.look, away = look !== id, name = S.lookById.get(look).name;
         const ok = await d.run(async () => {
-          const { l, from } = find();
-          if (!from) throw new Error('这张图刚被换掉或移除了');
-          await saveLook(l, { files: moved(l.files, from, to, hash) });
-        }, `已挪到「${slotName(to)}」`);
-        if (ok) { d.close(); done(); }
+          const { l, from } = find(), x = S.lookById.get(look);
+          if (!from || !x) throw new Error('这张图刚被换掉或移除了');
+          if (!away) { await saveLook(l, { files: moved(l.files, from, slot, hash) }); return; }
+          const [mine, theirs] = movedAcross(l.files, from, hash, x.files, slot);
+          await post('/api/library/looks-together', [{ ...body(x), files: theirs }, { ...body(l), files: mine }]);
+        }, `已挪到「${!away ? slotName(slot) : S.lookById.get(id).scene ? name : `${name} · ${slotName(slot)}`}」`);
+        if (ok) { d.close(); done(away); }
       },
     },
   });
@@ -160,7 +179,7 @@ const MAX_ZOOM = 8;
 // imageDialog 看一套造型的图，左右翻看全部图位；能改的人在下面替换、添加、移除现在这张，也可以把图拖进窗口
 function imageDialog(id, hash) {
   let sending = '';
-  const look = () => S.lookById.get(id), isScene = () => !!S.byId.get(look()?.asset)?.scene; // 场景只有一组图，不切、不挪
+  const look = () => S.lookById.get(id), isScene = () => !!S.byId.get(look()?.asset)?.scene; // 场景的图不分图位，不切
   const now = () => {
     const l = look();
     const shots = SLOTS.flatMap((s) => l.files[s.key].map((file) => ({ slot: s.key, file })));
@@ -208,7 +227,7 @@ function imageDialog(id, hash) {
       const step = (n, text, sign) => (shots.length > 1 ? `<button type="button" class="btn step" data-key="step${n}" data-act="step" data-step="${n}" aria-label="${text}"${locked}>${sign}</button>` : '');
       const f = shot.file, got = originals.get(f.hash);
       const status = sending || (shots.length > 1 ? `${index + 1} / ${shots.length}` : '');
-      const tools = !l.canEdit ? '' : `${btn('x', '移除', `data-act="clear" title="从${wordsOf(S.byId.get(l.asset)).one}里拿掉这张图"${locked}`, 'quiet danger-text')}${isScene() ? (index ? btn('image', '封面', `data-act="cover" title="设为封面"${locked}`) : '') : btn('move', '挪到', `data-act="move" title="放错了图位，挪到这套造型的别的图位"${locked}`)}
+      const tools = !l.canEdit ? '' : `${btn('x', '移除', `data-act="clear" title="从${wordsOf(S.byId.get(l.asset)).one}里拿掉这张图"${locked}`, 'quiet danger-text')}${isScene() && !moveTargets(l).length ? '' : btn('move', '挪到', `data-act="move" title="${isScene() ? '挪到这个场景的另一个变体' : '挪到别的图位，或者另一套造型'}"${locked}`)}
         ${old ? '' : at === 'mood' ? dropZone('add', { accept: IMAGE_ACCEPT, multiple: true, label: '添加图片', cls: 'as-btn', disabled: d.busy }, `${ico('plus', 15)}添加`) : ''}${old ? '' : dropZone('replace', { accept: IMAGE_ACCEPT, label: '替换图片，旧图不保留', cls: 'as-btn', disabled: d.busy }, `${ico('swap', 15)}替换`)}`;
       // 先放小图，原图取到了换上，大小不变
       return `<div class="stage" data-key="stage">${step(-1, '上一张', '‹')}<img data-key="${f.hash}" src="${got ? fileUrl(f) : thumbUrl(f)}" alt="${name}" draggable="false">
@@ -232,8 +251,13 @@ function imageDialog(id, hash) {
     },
     acts: {
       step: (el) => go(d, Number(el.dataset.step)),
-      async cover() { const { l, shot } = now(); await d.run(() => setCover(l, shot.file.hash), '已设为封面'); },
-      move: () => moveDialog(id, now().shot.file.hash, d.paint),
+      move() {
+        const { shots, index } = now(), next = shots[index + 1] ?? shots[index - 1];
+        moveDialog(id, hash = shots[index].file.hash, (away) => { // 挪去别的一套以后，接着看这套的下一张
+          if (away && !now().shots.some((x) => x.file.hash === hash)) hash = next?.file.hash ?? '';
+          if (now().shot) d.paint(); else d.close();
+        });
+      },
       cut() { const f = now().shot.file; cutDialog(id, f.hash, () => { if (look() && !now().shots.some((x) => x.file.hash === f.hash)) d.close(); else d.paint(); }); }, // 切完那张没了，就关掉
       clear() {
         const { l, at } = now();

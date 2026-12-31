@@ -171,7 +171,7 @@ type Pick struct {
 
 type Asset struct {
 	AssetData
-	Scene   bool // 是场景：Gender 里是室内、室外，光线、布置不同的变体存成一套套造型，图都放在氛围图里，第一张是封面
+	Scene   bool // 是场景：Gender 里是室内、室外，光线、布置不同的变体存成一套套造型，图都放在氛围图里
 	ID      string
 	Code    string // 四位编码，写在链接里，见 names.go
 	Created int64

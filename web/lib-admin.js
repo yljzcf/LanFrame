@@ -23,7 +23,7 @@ acts['log-tab'] = (el) => { ui.logTab = el.dataset.value; render(); if (ui.logTa
 function devicesPage() {
   const box = fetched.devices, arch = { arm64: 'M 系列', amd64: 'Intel' };
   return `<main class="page" data-key="devices"><div class="row"><h1>操作记录</h1>${logTabs('devices')}<span class="grow"></span>${reloadBtn('devices', '重新读取')}</div>
-    <p class="dim">大家用的电脑，只有你看得到。更新到 0.9.5 以后才有系统版本。</p>
+    <p class="dim">大家用的电脑，只有你看得到。更新到 0.9.6 以后才有系统版本。</p>
     ${!box.data ? waiting(box, '正在读取…') : `<div class="scroll"><table><thead><tr><th>用户</th><th>程序版本</th><th>系统</th><th>自己能认图</th><th>状态</th></tr></thead><tbody>${box.data
     .map((x) => `<tr><td title="设备码 ${esc(x.code)}">${esc(who(x.id, x.name))}</td><td>${esc(x.version || '不知道')}</td><td class="pre">${x.os ? `${esc(x.os)}${/^macOS/.test(x.os) && arch[x.arch] ? `，${arch[x.arch]}` : ''}` : '<span class="dim">还没更新</span>'}</td><td>${x.os ? (x.sees ? '能' : '不能') : ''}</td><td>${x.online ? '在线' : '不在线'}</td></tr>`).join('')}</tbody></table></div>`}</main>`;
 }

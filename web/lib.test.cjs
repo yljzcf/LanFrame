@@ -836,6 +836,34 @@ test('挪到：别的图位换过来，氛围图是添加，唯一的主图挪�
   assert.deepEqual(can({ headFront: ['h'], bodyFront: ['f'], bodyTurn: ['b'] }, 'bodyFront', 'f'), [['headFront', true], ['headTurn', false], ['bodyTurn', true], ['mood', false]], '去掉的图位不收图，所以不对调');
 });
 
+test('挪到另一套造型、另一个变体：两套一起改；那边有图就换过来，原来那套不能没有主图', async () => {
+  const page = load();
+  const F = (o) => page.json('look("x", "a", o).files', { o, look });
+  const across = (a, from, hash, b, to) => page.json('movedAcross(a, from, hash, b, to)', { a: F(a), from, hash, b: F(b), to }).map((r) => Object.fromEntries(Object.entries(r).filter(([, v]) => v.length).map(([k, v]) => [k, v.map((f) => f.hash)])));
+  assert.deepEqual(across({ headFront: ['h'], mood: ['m', 'n'] }, 'mood', 'm', { headFront: ['x'], mood: ['y'] }, 'mood'), [{ headFront: ['h'], mood: ['n'] }, { headFront: ['x'], mood: ['y', 'm'] }]);
+  assert.deepEqual(across({ headFront: ['h'], mood: ['m', 'n'] }, 'mood', 'm', { headFront: ['x'] }, 'headFront'), [{ headFront: ['h'], mood: ['x', 'n'] }, { headFront: ['m'] }], '那边的换过来');
+  const can = (a, from, hash, b) => page.json('moveChoices(a, from, hash, b).map((c) => [c.key, c.why])', { a: F(a), from, hash, b: F(b) });
+  assert.deepEqual(can({ headFront: ['h'] }, 'headFront', 'h', { headFront: ['x'], mood: ['h'] }).map(([k, w]) => [k, w.slice(0, 5)]), [['headFront', ''], ['headTurn', '原来那套只'], ['bodyTurn', '原来那套只'], ['mood', '那里已经有']], '对调的可以');
+  // 场景
+  const lib = library([scene('走廊'), scene('码头')], [look('s1', '走廊', { mood: ['a', 'b'] }, { name: '白天' }), look('s2', '走廊', { mood: ['c'] }, { name: '夜晚', created: 2 }), look('s3', '走廊', { mood: ['d'] }, { name: '别人的', canEdit: false }), look('p1', '码头', { mood: ['e'] })]);
+  page.run('setState(lib)', { lib });
+  viewer(page);
+  const view = () => page.run('shown.view({ busy: false, error: "" })');
+  page.run('imageDialog("s1", "a")');
+  assert.match(view(), /data-act="move"/);
+  page.run('imageDialog("p1", "e")');
+  assert.doesNotMatch(view(), /data-act="move"/, '只有一个变体，没处可挪');
+  page.run('moveDialog("s1", "a", (away) => { sent.push(away); })', { sent: [] });
+  assert.match(view(), /夜晚[^]*1 张图/);
+  assert.doesNotMatch(view(), /别人的|码头|头部|氛围图/);
+  const sent = [];
+  page.run('dialogs.push({ paint() {}, close() {}, async run(fn) { await fn(); return true; }, el: { contains: () => true } }); api = async (url, o) => { sent.push([url, JSON.parse(o.body).map((x) => [x.id, x.name, x.files.mood.map((f) => f.hash).join()])]); }; shown.acts.move({ dataset: { look: "s2", slot: "mood" } })', { sent });
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(JSON.parse(JSON.stringify(sent[0])), ['/api/library/looks-together', [['s2', '夜晚', 'c,a'], ['s1', '白天', 'b']]]);
+  page.run('dialogs.pop(); moveDialog("s2", "c", () => {})');
+  assert.match(view(), /disabled[^]*这个变体只有这一张/);
+});
+
 test('看大图时切图：图块按图位换上或者加上，原来那张可以拿掉，没有主图的存不了', () => {
   const page = load();
   const after = (files, put, gone = '') => { const r = page.json('afterCut(look("x", "a", files).files, put, gone)', { files, put, gone, look }); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((f) => f.hash)])); };
@@ -898,19 +926,19 @@ test('场景：和角色分开看，瀑布流和角色一样，每张图都单�
 });
 
 const viewer = (page) => page.run('let shown; openDialog = (o) => { shown = o; return { ...o, paint() {}, close() {}, async run(fn) { await fn(); return true; }, el: { querySelector: () => null, style: { setProperty() {} } } }; }');
-test('场景页：和角色的一样，下面是变体；点开看全部图和提示词；能编辑、加图、设封面，同名的能合并', () => {
+test('场景页：和角色的一样，下面是变体；点开看全部图和提示词；能编辑、加图，同名的能合并', () => {
   const page = load();
   const lib = library([scene('走廊', { tags: ['医院'] }), scene('走廊2', { name: '走廊', tags: ['医院', '旧楼'] })], [look('s1', '走廊', { mood: ['a', 'b'] }, { name: '白天', tags: ['晴天'], prompt: 'A hallway', promptZh: '一条走廊', rated: false }),
     look('s3', '走廊', { mood: ['d'] }, { name: '夜晚', created: 2, rated: false }), look('s2', '走廊2', { mood: ['c'] }, { name: '默认' })], { describe: true });
   page.run('setState(lib)', { lib });
   const html = () => page.run('ui.route = { parts: ["c", "走廊"], query: new Map() }; assetPage("走廊")');
-  assert.match(html(), /走廊[^]*室内[^]*写实[^]*医院[^]*编辑[^]*删除[^]*2 个变体[^]*新增[^]*白天[^]*夜晚[^]*class="look variant"[^]*白天[^]*编辑[^]*加图[^]*删除[^]*晴天[^]*封面[^]*提示词[^]*一条走廊[^]*同名的场景[^]*合并[^]*旧楼/);
-  assert.doesNotMatch(html(), /声线|造型|补图|评测中|机位|改名/);
+  assert.match(html(), /走廊[^]*室内[^]*写实[^]*医院[^]*编辑[^]*删除[^]*2 个变体[^]*新增[^]*白天[^]*夜晚[^]*class="look variant"[^]*白天[^]*编辑[^]*加图[^]*删除[^]*晴天[^]*提示词[^]*一条走廊[^]*同名的场景[^]*合并[^]*旧楼/);
+  assert.doesNotMatch(html(), /声线|造型|补图|评测中|机位|改名|封面/);
   viewer(page);
   page.run('imageDialog("s1", "b")');
   const view = () => page.run('shown.view({ busy: false, error: "" })');
-  assert.match(view(), /这个变体[^]*移除[^]*封面[^]*添加[^]*替换/);
-  assert.doesNotMatch(view(), /切图|挪到|机位/);
+  assert.match(view(), /这个变体[^]*移除[^]*挪到[^]*添加[^]*替换/);
+  assert.doesNotMatch(view(), /切图|机位|封面/);
   assert.equal(page.run('shown.title()'), '走廊 · 白天');
   page.run('acts["merge-scenes"]({ dataset: { id: "走廊" } })');
   assert.match(view(), /并进「走廊」[^]*aria-pressed="true"[^]*放进「白天」[^]*各算一个变体[^]*合并/);
@@ -931,6 +959,24 @@ test('场景页：和角色的一样，下面是变体；点开看全部图和�
   page.run('setState(lib)', { lib });
   assert.doesNotMatch(html(), /加图|合并|data-act="purge"/, '不能改的人只能看，但能新增变体');
   assert.match(html(), /data-act="new-look"/);
+});
+
+test('变体没有封面：代表图每次进页面随机挑，停在页面上时不变；变体那一行和左边的大图都是', () => {
+  const page = load();
+  const pics = ['a', 'b', 'c', 'd', 'e', 'f'];
+  page.run('setState(lib)', { lib: library([scene('走廊'), asset('甲')], [look('s1', '走廊', { mood: pics }), look('s2', '走廊', { mood: ['z'] }, { created: 2 }), look('l1', '甲', { mood: pics })]) });
+  const row = () => page.run('lookPhoto(S.lookById.get("s1")).file.hash'), big = () => page.run('photoOf(S.looksOf("走廊")).file.hash');
+  const seen = [new Set(), new Set()];
+  for (let i = 0; i < 80; i++) {
+    page.run('newVisit()');
+    const at = [row(), big()];
+    page.run('setState(lib)'); // 每隔几秒刷新一次资料
+    assert.deepEqual([row(), big()], at);
+    at.forEach((x, n) => seen[n].add(x));
+  }
+  assert.deepEqual([...seen[0]].sort(), pics);
+  assert.ok(seen[1].size > 3);
+  assert.equal(page.run('lookPhoto(S.lookById.get("l1")).file.hash'), 'a', '角色的不变');
 });
 
 test('识别的结果：变成名称、变体名、室内外、画风和标签，写错的不收；时间和光线的标签跟着变体走；角色的合成一串标签', () => {
@@ -966,7 +1012,7 @@ test('上传场景：每张一行，一行是一个变体；角度不同的并�
   assert.match(view(), /第 3 行的变体名「白天」和「天台」里已有的一样/);
   page.run('shown.acts["row-up"](el)', { el: row(1) });
   assert.equal(view().match(/data-row=/g).length, 2);
-  assert.match(view(), /封面[^]*码头\.jpg/, '两张并成一个变体');
+  assert.match(view(), /医院走廊\.png[^]*码头\.jpg/, '两张并成一个变体');
   // 一次传同一个场景的两个变体：第二个归到刚建好的那个，这时网页上的资料还没刷新
   type(1, 'name', '医院走廊');
   type(1, 'variant', '夜晚');
@@ -982,7 +1028,7 @@ test('批量上传场景：一张图一个，子文件夹是一个场景，再�
   page.run('setState(lib)', { lib: library([], []) });
   const got = page.json('planScenes(list)', { list: ['医院走廊.png', '码头.jpg', '天台/2.png', '天台/1.png', '天台/夜晚/x.png', '天台/夜晚/深/x.png', '说明.txt', '.DS_Store'].map((p) => ({ path: p.split('/'), file: { name: p.split('/').at(-1), size: 10 } })) });
   assert.deepEqual(got.items.map((x) => [x.name, x.looks.map((l) => `${l.name} ${l.pics.length}`)]).sort(), [['医院走廊', ['默认 1']], ['天台', ['默认 2', '夜晚 1']], ['码头', ['默认 1']]].sort());
-  assert.equal(got.items.find((x) => x.name === '天台').looks[0].pics[0].file.name, '1.png', '排在最前的当封面');
+  assert.equal(got.items.find((x) => x.name === '天台').looks[0].pics[0].file.name, '1.png', '按文件名排');
   assert.deepEqual([got.skipped.hidden, got.skipped.other, got.skipped.deep], [1, 1, 1]);
   assert.deepEqual(page.json('checkItem(x, false, new Map())', { x: got.items[0] }).block, []);
   assert.match(page.json('checkItem(x, true, new Map())', { x: got.items[0] }).block[0], /已经有这个场景/);

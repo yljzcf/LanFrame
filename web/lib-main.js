@@ -33,6 +33,7 @@ function setState(next) {
     person: new Map(next.people.map((p) => [p.id, p])),
     twice: (name) => seen.get(name) > 1,
   };
+  for (const l of next.looks) l.scene = !!S.byId.get(l.asset)?.scene; // 是场景的变体
   if (ui.bulk) for (const id of ui.bulk) if (!S.byId.has(id)) ui.bulk.delete(id);
 }
 // who 是显示用的名字：重名时后面带设备码前四位，自己后面写“我”
@@ -206,6 +207,7 @@ function enter() {
 addEventListener('hashchange', () => {
   if (forReview(location.hash)) { location.replace('/review' + location.hash); return; }
   ui.route = resolveRoute(location.hash);
+  newVisit();
   for (const d of [...dialogs]) if (!d.busy) d.close();
   scrollTo(0, 0);
   render();

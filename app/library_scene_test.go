@@ -48,7 +48,7 @@ func TestScenes(t *testing.T) {
 	night := ok(t, zhe, "looks", obj{"asset": id, "name": "夜晚", "files": obj{"mood": []any{pic(zhe, 15)}}})["id"] // 同事也能加变体
 	deny(t, zhe, "修改", "looks/"+look, obj{"name": "x", "files": obj{"mood": []any{first}}})
 	deny(t, lin, "请填写变体名", "looks/"+look, obj{"name": "", "files": obj{"mood": []any{back, first}}})
-	ok(t, lin, "looks/"+look, obj{"name": "白天", "files": obj{"mood": []any{back, first}}}) // 换封面
+	ok(t, lin, "looks/"+look, obj{"name": "白天", "files": obj{"mood": []any{back, first}}}) // 换先后
 	if l = view(t, lin).look(look); l.Files["mood"][0].Hash != back.Hash {
 		t.Errorf("%+v", l.Files["mood"])
 	}

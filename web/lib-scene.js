@@ -1,6 +1,6 @@
 'use strict';
 
-// 场景（用户定的）：和角色一样，一个场景一个页面，下面是一个个变体（光线、布置不同，比如白天、夜晚）；变体里能放很多张图，不分图位，第一张是封面。
+// 场景（用户定的）：和角色一样，一个场景一个页面，下面是一个个变体（光线、布置不同，比如白天、夜晚）；变体里能放很多张图，不分图位，也没有封面，代表图每次随机挑（anyPic）。
 // 场景页就是资产页（assetPage），图都存在造型的氛围图里，所以上传、下载、看大图、选用这些都和角色走同一条路。不参加评分，不认放没放错。
 // 和角色分开看，切换在首页筛选里「只看我的」的右边。上传时自动识别，写出来的是草稿，由人改过再保存。
 
@@ -108,7 +108,7 @@ function sceneDialog(first = [], into = '') {
   const text = (x, key, label, hint, max) => `<label class="scene-text"><span>${label}</span><input type="text" data-live data-input="row-text" data-key-of="${key}" value="${esc(x[key])}" maxlength="${max}" autocomplete="off" placeholder="${x.state === 'wait' || x.state === 'busy' ? '识别中…' : hint}"></label>`;
   const row = (x, i) => {
     const home = homeOf(x);
-    return `<li data-key="${x.key}" data-row="${x.key}"><div class="scene-pics">${x.pics.map((p, n) => `<div class="scene-thumb${n ? '' : ' first'}" data-key="${p.key}"><img src="${p.url}" alt="${esc(p.file.name)}">${!n && x.pics.length > 1 ? '<b>封面</b>' : ''}<button type="button" class="remove-file" data-act="pic-x" data-pic="${p.key}" aria-label="不传${esc(p.file.name)}">${ico('x', 14)}</button></div>`).join('')}
+    return `<li data-key="${x.key}" data-row="${x.key}"><div class="scene-pics">${x.pics.map((p, n) => `<div class="scene-thumb${n ? '' : ' first'}" data-key="${p.key}"><img src="${p.url}" alt="${esc(p.file.name)}"><button type="button" class="remove-file" data-act="pic-x" data-pic="${p.key}" aria-label="不传${esc(p.file.name)}">${ico('x', 14)}</button></div>`).join('')}
         ${dropZone('file', { accept: IMAGE_ACCEPT, multiple: true, label: '这个变体再加几张图', arg: x.key }, `${ico('plus', 15)}<span>加图</span>`)}</div>
       <div class="scene-fields"><div class="scene-line">${into ? '' : text(x, 'name', '场景名', '如 医院走廊', MAX_ASSET_NAME)}${text(x, 'variant', '变体名', `${FIRST_VARIANT}，如 白天、夜晚`, MAX_LOOK_NAME)}${i ? btn('layers', '并到上面', 'data-act="row-up" title="只是角度不同，和上面一行放在一起"', 'quiet mini') : ''}</div>
         ${into ? '' : `<div class="scene-line" data-key="traits">${home ? `<small class="home" role="status">${ico('layers', 14)}归到${home.id ? '已有的' : '上面的'}「${esc(home.name)}」，算一个变体</small>` : pickOne(x, 'gender', PLACES, '室内外') + pickOne(x, 'style', STYLES, '画风')}</div>`}
@@ -221,7 +221,7 @@ function variantCard(a, l) {
         ${lookLocalBtn(a, l)}
         ${l.canEdit ? btn('trash', '删除', `data-act="purge" data-id="${a.id}" data-look="${l.id}" title="从资产库里删除这个变体，所有人都看不到了，不能恢复"`, 'quiet mini danger-text') : ''}</div>
         ${tagList(l.tags)}</div></header>
-    <div class="scene-shots">${l.files.mood.map((f, i) => `<figure data-key="${f.hash}" style="--r:${ratioOf(f, 1.5)}"><button type="button" class="shot" data-act="see-image" data-look="${l.id}" data-slot="mood" data-hash="${f.hash}" aria-label="打开${esc(l.name)}的第 ${i + 1} 张图">${pic(f, '')}${i || l.files.mood.length < 2 ? '' : '<b>封面</b>'}</button></figure>`).join('')}</div>
+    <div class="scene-shots">${l.files.mood.map((f, i) => `<figure data-key="${f.hash}" style="--r:${ratioOf(f, 1.5)}"><button type="button" class="shot" data-act="see-image" data-look="${l.id}" data-slot="mood" data-hash="${f.hash}" aria-label="打开${esc(l.name)}的第 ${i + 1} 张图">${pic(f, '')}</button></figure>`).join('')}</div>
     ${l.prompt || l.promptZh ? `<section class="scene-words" data-key="prompt"><h4>提示词${copy(l.prompt, '英文')}${copy(l.promptZh, '中文')}</h4><p>${esc(l.promptZh || l.prompt)}</p></section>` : ''}</article>`;
 }
 // samePart 列出同名的场景：试用版分开建的，或者两台电脑同时建的，能并成一个
@@ -229,12 +229,10 @@ function samePart(a) {
   const same = sameScenes(a);
   if (!same.length) return '';
   return `<div class="bar scene-more"><h2>同名的场景</h2>${a.canEdit && same.some((x) => x.canEdit) ? btn('layers', '合并', `data-act="merge-scenes" data-id="${a.id}" title="其实是同一个场景，并到这里来"`) : ''}</div>
-    <div class="scene-same">${same.map((x) => `<a href="${assetLink(x)}" data-key="${x.id}" title="${esc(x.tags.join('、') || x.name)}">${pic(scenePics(x)[0], x.name)}<small>${esc(x.tags.filter((t) => !a.tags.includes(t)).slice(0, 3).join('、') || `${S.looksOf(x.id).length} 个变体`)}</small></a>`).join('')}</div>`;
+    <div class="scene-same">${same.map((x) => `<a href="${assetLink(x)}" data-key="${x.id}" title="${esc(x.tags.join('、') || x.name)}">${pic(photoOf(S.looksOf(x.id)).file, x.name)}<small>${esc(x.tags.filter((t) => !a.tags.includes(t)).slice(0, 3).join('、') || `${S.looksOf(x.id).length} 个变体`)}</small></a>`).join('')}</div>`;
 }
 acts['copy-text'] = async (el) => { try { await navigator.clipboard.writeText(el.dataset.text); toast('已复制提示词'); } catch { toast('复制不了，请手动选中复制', true); } };
 acts['edit-variant'] = (el) => variantEdit(el.dataset.id);
-// setCover 把一张图换到最前面
-const setCover = (l, hash) => saveLook(l, { files: { ...l.files, mood: [...l.files.mood].sort((x, y) => (y.hash === hash) - (x.hash === hash)) } });
 
 // mergeDialog 把同名的场景并进来，图不用重传，并完的那几个删掉
 acts['merge-scenes'] = ({ dataset: { id } }) => {
@@ -248,7 +246,7 @@ acts['merge-scenes'] = ({ dataset: { id } }) => {
       const a = S.byId.get(id), list = a ? others() : [];
       if (!list.length || !S.lookById.has(open.id)) return '';
       return `<div class="body"><p>选中的会并进「${esc(a.name)}」，图不用重传，标签合在一起。</p>
-        <div class="merge-list">${list.map((x) => `<button type="button" class="card" data-key="${x.id}" data-act="pick" data-id="${x.id}" aria-pressed="${chosen.includes(x.id)}"${attr(d.busy, 'disabled')}><div class="gallery-image">${pic(scenePics(x)[0], '')}${chosen.includes(x.id) ? pickedMark : ''}</div><small>${esc(x.tags.slice(0, 4).join('、') || '没有标签')}</small></button>`).join('')}</div>
+        <div class="merge-list">${list.map((x) => `<button type="button" class="card" data-key="${x.id}" data-act="pick" data-id="${x.id}" aria-pressed="${chosen.includes(x.id)}"${attr(d.busy, 'disabled')}><div class="gallery-image">${pic(photoOf(S.looksOf(x.id)).file, '')}${chosen.includes(x.id) ? pickedMark : ''}</div><small>${esc(x.tags.slice(0, 4).join('、') || '没有标签')}</small></button>`).join('')}</div>
         <div class="field"><span>并进来以后</span>${choice('并进来以后', 'together', together ? '1' : '', [['1', `只是角度不同，放进「${esc(open.name)}」`], ['', '光线、布置不同，各算一个变体']])}</div>${errorLine(d)}</div>
         <footer>${cancelBtn(d)}${okBtn(d, 'layers', '合并', 'data-act="merge"', { off: !chosen.length })}</footer>`;
     },
@@ -296,7 +294,7 @@ function sceneEdit(id) {
       return `<form data-form="save" novalidate><div class="body grid">
         <div class="field full"><span>场景名</span><input name="name" value="${esc(start.name)}" maxlength="${MAX_ASSET_NAME}" autocomplete="off" data-input="name" data-focus></div>
         ${traits(v.gender, v.style, true)}
-        <div class="field full" data-key="tags"><span class="with-see">标签${seer.view(d, 'scene', 'see', 'search', '识别', '看封面写出地点和元素，加进标签')}</span>${tags.view(attr(d.busy, 'disabled'))}</div>
+        <div class="field full" data-key="tags"><span class="with-see">标签${seer.view(d, 'scene', 'see', 'search', '识别', '看图写出地点和元素，加进标签')}</span>${tags.view(attr(d.busy, 'disabled'))}</div>
         <div class="field full" data-key="projects"><span>所属项目</span>${projectPicker(v.pids, d.busy)}</div>
         ${wrong ? `<p class="field full error" role="alert" data-key="wrong">${esc(wrong)}</p>` : ''}</div>
         <footer>${cancelBtn(d)}${submitBtn(d, 'save', '保存', '', { off: !changed(d) })}</footer></form>`;
@@ -339,8 +337,8 @@ function variantEdit(id) {
       const wrong = seer.error || d.error;
       return `<form data-form="save" novalidate><div class="body grid">
         <div class="field full"><span>变体名</span><input name="name" value="${esc(start.name)}" maxlength="${MAX_LOOK_NAME}" autocomplete="off" data-input="name" data-focus placeholder="如 白天、夜晚"></div>
-        <div class="field full" data-key="tags"><span class="with-see">标签${seer.view(d, 'scene', 'see', 'search', '识别', '看封面写出时间和光线，加进标签')}</span>${tags.view(attr(d.busy, 'disabled'))}</div>
-        <div class="field full" data-key="prompt"><span class="with-see">提示词${seer.view(d, 'prompt', 'write', 'dice', '生成', '看封面写一段，会盖掉现在的')}<span class="grow"></span>${choice('提示词的语言', 'lang', zh ? 'zh' : 'en', [['en', '英文'], ['zh', '中文']])}</span>
+        <div class="field full" data-key="tags"><span class="with-see">标签${seer.view(d, 'scene', 'see', 'search', '识别', '看图写出时间和光线，加进标签')}</span>${tags.view(attr(d.busy, 'disabled'))}</div>
+        <div class="field full" data-key="prompt"><span class="with-see">提示词${seer.view(d, 'prompt', 'write', 'dice', '生成', '看图写一段，会盖掉现在的')}<span class="grow"></span>${choice('提示词的语言', 'lang', zh ? 'zh' : 'en', [['en', '英文'], ['zh', '中文']])}</span>
           <textarea rows="5" data-live data-input="prompt" aria-label="提示词" placeholder="点「生成」，看图写出能重画这个场景的提示词">${esc(v[zh ? 'promptZh' : 'prompt'])}</textarea></div>
         ${wrong ? `<p class="field full error" role="alert" data-key="wrong">${esc(wrong)}</p>` : ''}</div>
         <footer>${cancelBtn(d)}${submitBtn(d, 'save', '保存', '', { off: !changed(d) })}</footer></form>`;

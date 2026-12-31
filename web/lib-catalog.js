@@ -51,12 +51,18 @@ function moved(files, from, to, hash = files[from][0]?.hash) {
   const f = files[from].find((x) => x.hash === hash), back = to === 'mood' ? null : files[to][0];
   return { ...files, [from]: files[from].flatMap((x) => (x !== f ? [x] : back ? [back] : [])), [to]: to === 'mood' ? uniqueFiles([...files.mood, f]) : [f] };
 }
-// moveChoices 列出一张图能挪去的图位：{ key, name, note, why }，why 是现在不能挪的原因
-function moveChoices(files, from, hash) {
-  const old = SLOTS.find((s) => s.key === from).old;
-  return OPEN_SLOTS.filter((s) => s.key !== from).map(({ key, name }) => {
-    const swap = key !== 'mood' && files[key].length > 0, next = moved(files, from, key, hash);
-    const why = swap && old ? '已经有图了，先移除那张' : !MAIN_SLOTS.some((s) => next[s].length) ? '这套造型只有这一张主图，先补一张' : '';
+// movedAcross 是把一张图从一套造型的 from 挪到另一套的 to 以后，两套的图：[原来那套, 另一套]。规则和同一套里挪一样
+function movedAcross(files, from, hash, other, to) {
+  const f = files[from].find((x) => x.hash === hash), back = to === 'mood' ? null : other[to][0];
+  return [{ ...files, [from]: uniqueFiles(files[from].flatMap((x) => (x !== f ? [x] : back ? [back] : []))) }, { ...other, [to]: to === 'mood' ? uniqueFiles([...other.mood, f]) : [f] }];
+}
+// moveChoices 列出一张图能挪去的图位：{ key, name, note, why }，why 是现在不能挪的原因。other 是另一套造型的图，挪到同一套里时不给
+function moveChoices(files, from, hash, other) {
+  const old = SLOTS.find((s) => s.key === from).old, there = other ?? files;
+  return OPEN_SLOTS.filter((s) => other || s.key !== from).map(({ key, name }) => {
+    const swap = key !== 'mood' && there[key].length > 0, next = other ? movedAcross(files, from, hash, other, key)[0] : moved(files, from, key, hash);
+    const why = there[key].some((x) => x.hash === hash) ? '那里已经有这张图了' : swap && old ? '已经有图了，先移除那张'
+      : !MAIN_SLOTS.some((s) => next[s].length) ? `${other ? '原来那套' : '这套造型'}只有这一张主图，先补一张` : '';
     return { key, name, note: why || (key === 'mood' ? '添加' : swap ? '和那张对调' : '空着'), why };
   });
 }
@@ -144,8 +150,14 @@ function onlyOther(S, filters, mode) {
   return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;
 }
 
+// 场景变体里的图不分主次，没有封面，每次进来随机挑一张当代表（用户定的）。换了页面才重新挑，停在页面上时不变
+let visit = Math.floor(Math.random() * 2 ** 32);
+const newVisit = () => { visit = Math.floor(Math.random() * 2 ** 32); };
+const anyPic = (files) => files.reduce((x, f) => (!x || scatter(visit, f.hash) < scatter(visit, x.hash) ? f : x), null);
+
 // lookPhoto 挑一张代表一套造型的图：头部正视图；没有时用分数最高的氛围图，都没有分数时是第一张
 function lookPhoto(l) {
+  if (l.scene) return { slot: 'mood', file: anyPic(l.files.mood) };
   if (l.files.headFront.length) return { slot: 'headFront', file: l.files.headFront[0] };
   const best = l.files.mood.reduce((x, f) => (!x || (scoreOf(l, 'mood', f)?.score ?? -1) > (scoreOf(l, 'mood', x)?.score ?? -1) ? f : x), null);
   return best && { slot: 'mood', file: best };
@@ -153,6 +165,7 @@ function lookPhoto(l) {
 
 // photoOf 挑一张代表图，优先头部正视图
 function photoOf(looks) {
+  if (looks[0]?.scene) return { slot: 'mood', file: anyPic(looks.flatMap((l) => l.files.mood)) };
   for (const slot of MAIN_SLOTS) {
     const l = looks.find((x) => x.files[slot].length);
     if (l) return { slot, file: l.files[slot][0] };

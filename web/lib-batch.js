@@ -27,7 +27,7 @@ function placeSlots(files) {
 }
 
 // planScenes 把一个文件夹里的图认成场景：直接放在里面的，每张图一个，文件名就是场景名；放在子文件夹里的，文件夹名是场景名，
-// 再往下一层的文件夹是变体，和角色的放法一样。每个变体排在最前的当封面
+// 再往下一层的文件夹是变体，和角色的放法一样
 function planScenes(list) {
   const skipped = { hidden: 0, other: 0, loose: 0, deep: 0 }, items = [], groups = new Map();
   for (const { path, file } of [...list].sort((x, y) => byName(x.path.join('/'), y.path.join('/')))) {
@@ -252,7 +252,7 @@ function batchPage() {
 ├── 码头.jpg
 └── 天台
     ├── 白天            再下一层，每个文件夹是一个变体
-    │   ├── 1.png       排在最前的当封面
+    │   ├── 1.png
     │   └── 2.png
     └── 夜晚
         └── 1.png</pre><p>室内外、画风和标签会自动识别。识别完先给你看结果，确认后才上传。</p></div>` : `<div class="batch-help dim"><p>选中的文件夹里，每个子文件夹是一项资产，文件夹名就是资产名：</p>

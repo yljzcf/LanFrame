@@ -35,7 +35,7 @@ func rvTree(a *App) string {
 
 func rvHas(a *App, id string) (missing int) {
 	lib, files := a.lib.now()
-	return len(files.Missing(lib.State(), id))
+	return len(files.Missing(lib.State(), id, nil))
 }
 
 // 2 管理员换电脑（同一身份、空的资产库）：上传人清理时，旧的“收全”记录还算数
@@ -68,7 +68,7 @@ func TestReviewAdminRestored(t *testing.T) {
 	t.Logf("上传人清理后本机：%q", rvTree(lin))
 	linkAll(t, neu, lin)
 	settleLibs(neu, lin)
-	t.Logf("新管理员缺 %d 张，上传人缺 %d 张，资产还在=%v，界面 Safe=%v", rvHas(neu, id), rvHas(lin, id), !neu.state().Assets[id].Gone(), neu.state().Safe(id))
+	t.Logf("新管理员缺 %d 张，上传人缺 %d 张，资产还在=%v，界面 Safe=%v", rvHas(neu, id), rvHas(lin, id), !neu.state().Assets[id].Purged, neu.state().Safe(id))
 	if rvHas(neu, id) > 0 && rvHas(lin, id) > 0 {
 		t.Error("原图没有了")
 	}
@@ -95,7 +95,7 @@ func TestReviewAdminLostFile(t *testing.T) {
 	}
 }
 
-// 3 管理员：新资产沿用旧资产的图，还没放好就彻底清理旧的
+// 3 管理员：新资产沿用旧资产的图，还没放好就删除旧的
 func TestReviewPurgeShared(t *testing.T) {
 	all := libTeam(t, "莫", "小林")
 	mo, lin := all[0], all[1]
@@ -127,9 +127,9 @@ func TestReviewSwapSlots(t *testing.T) {
 	settleLibs(all...)
 	for _, a := range all {
 		_, files := a.lib.now()
-		b, _ := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "头部正视图.png"))
+		b, _ := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "林晚_日常_HEAD.png"))
 		if !bytes.Equal(b, blue) {
-			t.Errorf("%s 的「头部正视图.png」还是对换以前的那张", a.config().Nickname)
+			t.Errorf("%s 的头部正视图还是对换以前的那张", a.config().Nickname)
 		}
 	}
 }
@@ -153,7 +153,7 @@ func TestReviewReuseHead(t *testing.T) {
 	}
 }
 
-// 5 管理员彻底清理一套造型：别人电脑上的那套被移走
+// 5 管理员删除一套造型：别人电脑上的那套被移走
 func TestReviewPurgeLook(t *testing.T) {
 	all := libTeam(t, "莫", "小林")
 	mo, lin := all[0], all[1]
@@ -167,7 +167,7 @@ func TestReviewPurgeLook(t *testing.T) {
 	settleLibs(all...)
 	t.Logf("小林之前 %q，之后 %q", before, rvTree(lin))
 	if !strings.Contains(rvTree(lin), "红裙") {
-		t.Error("管理员清理造型，删掉了别人电脑上的文件")
+		t.Error("管理员删除造型，没问就动了别人电脑上的文件")
 	}
 }
 
@@ -187,14 +187,14 @@ func TestReviewCleanBeforePlace(t *testing.T) {
 	all := libTeam(t, "莫", "小林")
 	mo, lin := all[0], all[1]
 	id := ok(t, lin, "assets", person("林晚", obj{"mood": []any{stagePic(t, lin, red, "a.png")}}))["id"]
-	ok(t, lin, "clean/"+id, obj{"on": true})
+	ok(t, lin, "keep/"+id, obj{"on": false})
 	lin.libraryWork()
 	t.Logf("暂存里有 %d 个，已放好 %q", rvAge(t, lin), rvTree(lin))
 	lin.lib.wake()
 	lin.libraryWork()
 	linkAll(t, all...)
 	settleLibs(all...)
-	if rvHas(mo, id) > 0 && rvHas(lin, id) > 0 && !lin.state().Assets[id].Gone() {
+	if rvHas(mo, id) > 0 && rvHas(lin, id) > 0 && !lin.state().Assets[id].Purged {
 		t.Error("管理员没收到，上传人的原图已经被程序删了")
 	}
 }
@@ -469,34 +469,6 @@ func TestReviewPoison2(t *testing.T) {
 	}
 	if got.Size != good.Size {
 		t.Error("别人伪造的资料写进了小林签名的记录")
-	}
-}
-
-// 取消清理和管理员清理同时发生
-func TestReviewUncleanRace(t *testing.T) {
-	for _, first := range []string{"上传人", "管理员"} {
-		all := libTeam(t, "莫", "小林")
-		mo, lin := all[0], all[1]
-		id := addAsset(t, lin, "林晚", red)
-		linkAll(t, all...)
-		settleLibs(all...)
-		ok(t, lin, "clean/"+id, obj{"on": true})
-		settleLibs(all...)
-		if first == "上传人" {
-			ok(t, lin, "clean/"+id, obj{"on": false})
-			time.Sleep(3 * time.Millisecond)
-			ok(t, mo, "clean/"+id, obj{"on": true})
-		} else {
-			ok(t, mo, "clean/"+id, obj{"on": true})
-			time.Sleep(3 * time.Millisecond)
-			ok(t, lin, "clean/"+id, obj{"on": false})
-		}
-		mo.libraryWork()
-		settleLibs(all...)
-		x := mo.state().Assets[id]
-		if !x.Gone() && x.Cleaned == nil && !mo.keeps(mo.state(), x) {
-			t.Errorf("%s先点：资产还在用，管理员却不再自动存了", first)
-		}
 	}
 }
 

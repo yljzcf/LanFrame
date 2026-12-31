@@ -41,9 +41,9 @@ const (
 	KindAsset = "asset" // 资产的资料，Key 是资产编号
 	KindLook  = "look"  // 一套造型，Key 是造型编号
 	KindPick  = "pick"  // 项目选用或移出资产，Key 是 项目标记/资产编号/设备
-	KindClean = "clean" // 创建人或管理员清理（只做标记），Key 是资产或造型的编号
-	KindPurge = "purge" // 管理员彻底清理，Key 是资产或造型的编号
-	KindHold  = "hold"  // 这台电脑存着、或者清理了这项资产的原图，Key 是 资产编号/设备
+	KindClean = "clean" // 0.8.8 到 0.8.10 的清理标记，现在不用了，留着才收得下旧记录
+	KindPurge = "purge" // 创建人或管理员从资产库里删除，Key 是资产或造型的编号
+	KindHold  = "hold"  // 这台电脑存着、或者清理了这项资产的原图，Key 是 资产编号/设备。只存一部分造型时写明没存哪几套
 	KindRate  = "rate"  // 0.8.8 的星级打分，现在不用了，留着才收得下别人那里的旧记录。评分见 internal/rating
 	KindOld   = "old"   // 旧项目，只有管理员能建、改名、删除，Key 是 old- 开头的项目标记
 	KindAsk   = "ask"   // 请别的资产让出名字，Key 是自己的资产编号，见 names.go

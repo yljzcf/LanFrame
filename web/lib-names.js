@@ -89,7 +89,7 @@ function renameAsset(id, then) {
   let d = null;
   const f = nameField({ value: start.name, self: () => id, gender: () => start.gender, paint: () => d?.paint(), when: '保存' });
   d = openDialog({
-    title: `给「${start.name}」换个名字`,
+    title: `改资产名「${start.name}」`,
     cls: 'rename-dialog',
     view(d) {
       if (!S.byId.get(id)) return '';
@@ -116,11 +116,13 @@ function noteRow(n) {
     given: `「${name}」腾出来了，你的资产已经改名。`,
     refused: `${by} 没有让出「${name}」，你的资产仍叫${link(mine)}。`,
     clash: `你的资产${link(mine)}和 ${by} 的重名了，请换一个名字。`,
+    gone: `${by} 从资产库里删除了${name}。你的电脑上还存着，要不要清理？`,
   }[n.kind];
-  const shown = n.kind === 'ask' || n.kind === 'clash' ? other : mine;
+  const shown = n.kind === 'ask' || n.kind === 'clash' ? other : mine; // 整项都删除了的，没有图可看
   return `<li data-key="${esc(n.id)}" class="${n.new ? 'new' : ''}">${shown ? `<a class="note-pic" href="${assetLink(shown)}" title="打开「${esc(shown.name)}」">${cover(photoOf(S.looksOf(shown.id))?.file, '')}</a>` : ''}
     <div class="grow"><p>${text}</p><small class="dim">${when(n.at)}</small></div>
     ${n.kind === 'ask' ? `<div class="row">${btn('edit', '改名', `data-act="give-name" data-id="${n.asset}" title="给「${name}」换个名字，让给对方"`, 'primary')}${btn('x', '不改', `data-act="keep-name" data-id="${n.other}" title="不让出这个名字，会告诉对方"`)}</div>`
+    : n.kind === 'gone' ? `<div class="row">${btn('trash', '清理', `data-act="gone" data-clean="1" data-id="${n.other}" title="清理本机保存的，移到${S.trash}"`, 'primary')}${btn('check', '保留', `data-act="gone" data-id="${n.other}" title="文件留在原处，以后由你自己管"`)}</div>`
     : n.kind === 'clash' ? btn('edit', '改名', `data-act="give-name" data-id="${n.asset}"`, 'primary') : ''}</li>`;
 }
 function notesDialog() {

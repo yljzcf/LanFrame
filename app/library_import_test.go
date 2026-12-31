@@ -70,7 +70,7 @@ func TestImportFromOldLibrary(t *testing.T) {
 	if v.Assets[0].Name != "顾沉" {
 		t.Error("新旧的先后要和以前一样")
 	}
-	if b, err := os.ReadFile(filepath.Join(home, "资产保存", "林晚", "红裙", "头部正视图.png")); err != nil || !bytes.Equal(b, red) {
+	if b, err := os.ReadFile(filepath.Join(home, "资产保存", "林晚", "红裙", "林晚_红裙_HEAD.png")); err != nil || !bytes.Equal(b, red) {
 		t.Errorf("%v", err)
 	}
 	if c := mo.config().Projects[0]; !strings.Contains(c.ShareDir, "内部审片") {

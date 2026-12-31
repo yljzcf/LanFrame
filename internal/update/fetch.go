@@ -4,7 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"runtime"
 	"strings"
 	"syscall"
@@ -35,24 +36,27 @@ func releasesURL() string {
 func LatestURL() string { return releasesURL() + "/latest/download/update.json" }
 
 // AllURL 列出最近的几个版本，包括标着“预发布”的。LatestURL 查不到预发布的，所以大家收不到。
+// 用发布页的订阅地址，不用 GitHub API：API 按网络出口限次数，走代理时常常已经被别人用完了，会回 403。
 func AllURL() string {
 	if b := os.Getenv("LANFRAME_UPDATE_BASE"); b != "" {
-		return strings.TrimRight(b, "/") + "/all.json"
+		return strings.TrimRight(b, "/") + "/releases.atom"
 	}
-	return "https://api.github.com/repos/" + repo + "/releases?per_page=10"
+	return releasesURL() + ".atom"
 }
 
 // Newest 从 AllURL 的回应里找出最新的版本，没有时是空的。
 func Newest(data []byte) string {
-	var list []struct {
-		Tag string `json:"tag_name"`
+	var feed struct {
+		Entries []struct {
+			ID string `xml:"id"` // tag:github.com,2008:Repository/编号/v0.8.10
+		} `xml:"entry"`
 	}
-	if json.Unmarshal(data, &list) != nil {
+	if xml.Unmarshal(data, &feed) != nil {
 		return ""
 	}
 	newest := ""
-	for _, r := range list {
-		if v := strings.TrimPrefix(r.Tag, "v"); Valid(v) && (newest == "" || Newer(v, newest)) {
+	for _, e := range feed.Entries {
+		if v := strings.TrimPrefix(path.Base(e.ID), "v"); Valid(v) && (newest == "" || Newer(v, newest)) {
 			newest = v
 		}
 	}

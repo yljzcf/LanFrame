@@ -362,6 +362,49 @@ function confirmDo({ title, body, icon, action, danger, run, ok, then }) {
 
 const field = (label, control, hint = '') => `<label class="field"><span>${label}</span>${control}${hint && `<small>${hint}</small>`}</label>`;
 
+// tagBox 是标签的输入框：打完一个按空格、逗号或者回车就变成一个胶囊，点叉去掉，空着时按退格去掉最后一个。
+// 窗口里用时，把 view() 放进内容，acts、inputs 接上，保存时用 take()，还没变成胶囊的也算
+const MAX_TAGS = 20;
+function tagBox(start, paint, changed = () => {}) {
+  const box = {
+    list: [...start],
+    changed: () => box.list.join('\n') !== start.join('\n'),
+    add(text) {
+      for (const t of splitTags(text)) if (!box.list.includes(t) && box.list.length < MAX_TAGS) box.list.push(t);
+      changed();
+      paint();
+    },
+    view: (off = '') => `<div class="tag-box" data-key="tag-box">${box.list.map((t) => `<span class="tag-pill" data-key="tag-${esc(t)}">${esc(t)}<button type="button" data-act="tag-x" data-tag="${esc(t)}" aria-label="去掉标签 ${esc(t)}"${off}>${ico('x', 12)}</button></span>`).join('')}
+      <input type="text" data-key="tag-typing" data-input="tag" maxlength="60" autocomplete="off" aria-label="风格标签" placeholder="${box.list.length ? '' : '打完一个按空格或逗号'}"${off || attr(box.list.length >= MAX_TAGS, 'disabled')}></div>`,
+    // take 是最后的结果。root 是窗口，里面可能还有没变成胶囊的字
+    take(root) {
+      const el = $('[data-input=tag]', root);
+      if (el?.value.trim()) { const text = el.value; el.value = ''; box.add(text); }
+      return box.list;
+    },
+    inputs: { tag(el, e) {
+      if (e?.isComposing || !/[\s,，、;；]/.test(el.value)) return; // 正在用输入法打字，空格是选字
+      const parts = el.value.split(/[\s,，、;；]+/), rest = parts.pop();
+      el.value = rest;
+      box.add(parts.join(','));
+    } },
+    acts: { 'tag-x'(el) { box.list = box.list.filter((t) => t !== el.dataset.tag); changed(); paint(); $('[data-input=tag]', dialogOf(el)?.el ?? document)?.focus(); } },
+    enter(el) { const text = el.value; el.value = ''; box.add(text); },
+    back() { box.list.pop(); changed(); paint(); },
+  };
+  return box;
+}
+const tagBoxOf = (el) => dialogOf(el)?.tagBox;
+document.addEventListener('click', (e) => { if (e.target.classList?.contains('tag-box')) $('input', e.target).focus(); }); // 点空白处也能接着打字
+document.addEventListener('keydown', (e) => {
+  const el = e.target.closest?.('[data-input=tag]');
+  if (!el || composing(e)) return;
+  if (e.key === 'Enter' && el.value.trim()) { e.preventDefault(); tagBoxOf(el)?.enter(el); } // 先变成胶囊，不提交
+  if (e.key === 'Backspace' && !el.value) tagBoxOf(el)?.back();
+}, true);
+// 用输入法打出来的逗号、空格，打完才算
+document.addEventListener('compositionend', (e) => { const el = e.target.closest?.('[data-input=tag]'); if (el) setTimeout(() => tagBoxOf(el)?.inputs.tag(el)); });
+
 // choice 是几个里选一个。name 对应 acts 里的处理，选中的在 data-value 里
 const choice = (label, name, value, options) => `<div class="choice" role="radiogroup" aria-label="${label}">${options
   .map(([v, text]) => `<button type="button" role="radio" aria-checked="${v === value}" data-act="${name}" data-value="${esc(v)}">${esc(text)}</button>`).join('')}</div>`;

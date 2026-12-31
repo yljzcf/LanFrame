@@ -410,7 +410,7 @@ func TestEarlyRelease(t *testing.T) {
 	publish("0.3.0")
 	files["/latest/download/update.json"] = files["/download/v0.3.0/update.json"]
 	publish("0.3.1")
-	files["/all.json"] = []byte(`[{"tag_name":"v0.3.1","prerelease":true},{"tag_name":"v0.3.0"}]`)
+	files["/releases.atom"] = []byte(`<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>tag:github.com,2008:Repository/1/v0.3.1</id></entry><entry><id>tag:github.com,2008:Repository/1/v0.3.0</id></entry></feed>`)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if data, ok := files[r.URL.Path]; ok {
 			w.Write(data)
@@ -426,7 +426,13 @@ func TestEarlyRelease(t *testing.T) {
 		return a.updateState()
 	}
 
-	if st := check(mo); st.Latest != "0.3.1" || !st.Ready || !st.Early {
+	feed := files["/releases.atom"]
+	delete(files, "/releases.atom")
+	if st := check(mo); st.Error == "" || st.Ready {
+		t.Fatalf("查不到测试版时要说出来，不能说已是最新：%+v", st)
+	}
+	files["/releases.atom"] = feed
+	if st := check(mo); st.Latest != "0.3.1" || !st.Ready || !st.Early || st.Error != "" {
 		t.Fatalf("管理员应该收到还没发布的 0.3.1：%+v", st)
 	}
 	if st := check(lin); st.Latest != "" || st.Ready {

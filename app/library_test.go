@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -132,7 +133,7 @@ func holders(a *App, id string) (out []string) {
 func (a *App) commitMark(t *testing.T, kind, id string) {
 	t.Helper()
 	err := a.libCommit(func(*library.State) ([]library.Change, error) {
-		out := []library.Change{{Kind: kind, Key: id, Data: library.MarkData{On: true}}}
+		out := []library.Change{{Kind: kind, Key: id, Data: library.PurgeData{On: true}}}
 		if kind == library.KindHold {
 			out = []library.Change{{Kind: kind, Key: library.HoldKey(id, a.me().ID), Data: library.HoldData{}}}
 		}
@@ -164,7 +165,7 @@ func TestLibraryReachesEveryone(t *testing.T) {
 				t.Errorf("%s 缺小图", a.config().Nickname)
 			}
 		}
-		if want := a != zhe; (len(files.Missing(lib.State(), id)) == 0) != want {
+		if want := a != zhe; (len(files.Missing(lib.State(), id, nil)) == 0) != want {
 			t.Errorf("%s 存着原图：%v，应该是 %v", a.config().Nickname, !want, want)
 		}
 	}
@@ -181,7 +182,7 @@ func TestLibraryReachesEveryone(t *testing.T) {
 		zhe.libraryWork()
 	}
 	_, files := zhe.lib.now()
-	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "氛围图.png")); err != nil || !bytes.Equal(b, red) {
+	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "林晚_造型 1_PIC1.png")); err != nil || !bytes.Equal(b, red) {
 		t.Errorf("没有存到「资产保存」：%v", err)
 	}
 	if len(holders(zhe, id)) != 3 || zhe.lib.isAsked(id) || len(zhe.lib.jobs) != 0 {
@@ -194,12 +195,11 @@ func TestCleaningKeepsOriginalUntilAdminHasIt(t *testing.T) {
 	mo, lin := all[0], all[1]
 	id := addAsset(t, lin, "林晚", red)
 	_, files := lin.lib.now()
-	saved := filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "氛围图.png")
-	// 管理员没开机时就清理：资产还在，原图先留着
-	lin.commitMark(t, library.KindClean, id)
-	lin.commitMark(t, library.KindHold, id)
+	saved := filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "林晚_造型 1_PIC1.png")
+	// 管理员没开机时就清理本机的：原图先留着
+	ok(t, lin, "keep/"+id, obj{"on": false})
 	lin.libraryWork()
-	if _, err := os.Stat(saved); err != nil || lin.state().Assets[id].Gone() {
+	if _, err := os.Stat(saved); err != nil || view(t, lin).asset(id).Local != "leaving" {
 		t.Fatalf("管理员还没有收到，不能删：%v", err)
 	}
 	linkAll(t, all...)
@@ -207,15 +207,14 @@ func TestCleaningKeepsOriginalUntilAdminHasIt(t *testing.T) {
 	if _, err := os.Stat(saved); err == nil {
 		t.Error("管理员收全以后，上传人清理掉的要删掉")
 	}
-	if got := holders(lin, id); !slices.Equal(got, []string{"莫"}) || lin.state().Assets[id].Cleaned == nil {
+	if got := holders(lin, id); !slices.Equal(got, []string{"莫"}) || view(t, lin).asset(id).Local != "" {
 		t.Errorf("应该只剩管理员那份：%v", got)
 	}
-	// 管理员也清理：消失，文件进废纸篓
-	mo.commitMark(t, library.KindHold, id)
+	deny(t, mo, "最后的备份", "keep/"+id, obj{"on": false})
+	ok(t, lin, "keep/"+id, obj{"on": true}) // 又要了
 	settleLibs(all...)
-	_, files = mo.lib.now()
-	if !lin.state().Assets[id].Gone() || files.Folder(id) != "" {
-		t.Error("都清理了就要消失")
+	if _, err := os.Stat(saved); err != nil || view(t, lin).asset(id).Local != "saved" {
+		t.Errorf("重新下载：%v", err)
 	}
 }
 
@@ -251,8 +250,8 @@ func TestCleaningWinsOverSaving(t *testing.T) {
 	lib, files := a.lib.now()
 	ok(t, a, "looks", obj{"asset": id, "name": "红裙", "files": obj{"mood": []any{stagePic(t, a, blue, "b.png")}}})
 	before := lib.State()
-	ok(t, a, "clean/"+id, obj{"on": true})
-	if err := a.settle(before, files, id); err != nil {
+	ok(t, a, "keep/"+id, obj{"on": false})
+	if err := a.settle(before, files, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := holders(a, id); len(got) != 0 {
@@ -260,22 +259,147 @@ func TestCleaningWinsOverSaving(t *testing.T) {
 	}
 }
 
-func TestPurgeLeavesOthersFiles(t *testing.T) {
+// 从资产库里删除以后，动手删的人自己那份移走；别人下载过的先留着，问他清理还是保留。管理员的电脑也一样要问，创建人误删了还有底。
+func TestDeletedAssetAsksOthers(t *testing.T) {
+	for _, by := range []int{0, 1} { // 管理员删的、创建人删的
+		all := libTeam(t, "莫", "小林", "阿哲", "路人")
+		lin, zhe, other := all[1], all[2], all[3]
+		id := addAsset(t, lin, "林晚", red)
+		look := ok(t, lin, "looks", obj{"asset": id, "name": "红裙", "files": obj{"mood": []any{stagePic(t, lin, blue, "b.png")}}})["id"]
+		linkAll(t, all...)
+		settleLibs(all...)
+		ok(t, zhe, "keep/"+id, obj{"on": true})
+		settleLibs(all...)
+		asked := func(a *App) string {
+			var out []string
+			for _, n := range view(t, a).Notes {
+				if n.Kind == "gone" && n.New {
+					out = append(out, n.Name+n.By)
+				}
+			}
+			return strings.Join(out, "；")
+		}
+		who := all[by].config().Nickname
+		ok(t, all[by], "purge/"+look, obj{})
+		settleLibs(all...)
+		for i, a := range all {
+			want, tree := "造型「林晚 / 红裙」"+who, true
+			if i == by || a == other {
+				want, tree = "", false
+			}
+			if got := asked(a); got != want || strings.Contains(rvTree(a), "红裙") != tree {
+				t.Errorf("%s 删除造型后，%s：%q，本机 %q", who, a.config().Nickname, got, rvTree(a))
+			}
+		}
+		if x := view(t, zhe).asset(id); x.Local != "saved" || !slices.ContainsFunc(x.Holders, func(h holderView) bool { return h.Name == "阿哲" && h.Current && !h.Part }) {
+			t.Errorf("只是删了一套造型，不用他再点更新：%+v", x)
+		}
+		ok(t, zhe, "gone/"+look, obj{"on": true})
+		if asked(zhe) != "" || strings.Contains(rvTree(zhe), "红裙") || !strings.Contains(rvTree(zhe), "造型 1") {
+			t.Errorf("清理这套，别的不动：%q", rvTree(zhe))
+		}
+		ok(t, all[by], "purge/"+id, obj{})
+		settleLibs(all...)
+		for i, a := range all {
+			if a.state().Assets[id].Purged != true || view(t, a).asset(id) != nil {
+				t.Errorf("%s 还看得到", a.config().Nickname)
+			}
+			if got := asked(a); (got == "资产「林晚」"+who) != (i != by && a != other) {
+				t.Errorf("%s 删除资产后，%s：%q", who, a.config().Nickname, got)
+			}
+		}
+		if rvTree(all[by]) != "" {
+			t.Errorf("自己删除的，自己那份也移走：%q", rvTree(all[by]))
+		}
+		ok(t, zhe, "gone/"+id, obj{"on": false})
+		settleLibs(all...)
+		if asked(zhe) != "" || !strings.Contains(rvTree(zhe), "造型 1") {
+			t.Errorf("保留：文件不动，也不再问：%q %q", asked(zhe), rvTree(zhe))
+		}
+		deny(t, zhe, "已经不在了", "gone/a-xx", obj{"on": true})
+	}
+}
+
+// 只下载、只清理一套造型：别的几套不受影响，「存着的人」里写明只存了一部分。
+func TestLooksAreKeptOneByOne(t *testing.T) {
 	all := libTeam(t, "莫", "小林", "阿哲")
 	mo, lin, zhe := all[0], all[1], all[2]
 	id := addAsset(t, lin, "林晚", red)
+	red2 := ok(t, lin, "looks", obj{"asset": id, "name": "红裙", "files": obj{"mood": []any{stagePic(t, lin, blue, "b.png")}}})["id"]
 	linkAll(t, all...)
 	settleLibs(all...)
-	zhe.lib.askDownload(id, true)
-	settleLibs(all...)
-	mo.commitMark(t, library.KindPurge, id)
-	settleLibs(all...)
-	for _, a := range all {
-		_, files := a.lib.now()
-		_, err := os.Stat(filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "氛围图.png"))
-		if !a.state().Assets[id].Gone() || (err == nil) != (a != mo) {
-			t.Errorf("%s：消失 %v，文件 %v", a.config().Nickname, a.state().Assets[id].Gone(), err)
+	one := lin.state().LooksOf(id)[0].ID
+	see := func(a *App) string {
+		t.Helper()
+		v := view(t, a)
+		out := v.asset(id).Local + "/" + v.look(one).Local + "/" + v.look(red2).Local
+		for _, h := range v.asset(id).Holders {
+			out += fmt.Sprintf(" %s%v%v", h.Name, h.Current, h.Part)
 		}
+		return out
+	}
+	is := func(when string, a *App, want string) {
+		t.Helper()
+		settleLibs(all...)
+		if got := see(a); got != want {
+			t.Errorf("%s：%s，应该是 %s", when, got, want)
+		}
+	}
+	ok(t, zhe, "keep/"+red2, obj{"on": true})
+	is("只下载红裙", zhe, "part//saved 小林truefalse 莫truefalse 阿哲truetrue")
+	if tree := rvTree(zhe); !strings.Contains(tree, "林晚_红裙_PIC1") || strings.Contains(tree, "造型 1") {
+		t.Errorf("%q", tree)
+	}
+	ok(t, zhe, "keep/"+id, obj{"on": true})
+	is("补全", zhe, "saved/saved/saved 小林truefalse 莫truefalse 阿哲truefalse")
+	ok(t, zhe, "keep/"+one, obj{"on": false})
+	is("清理一套", zhe, "part//saved 小林truefalse 莫truefalse 阿哲truetrue")
+	ok(t, zhe, "keep/"+red2, obj{"on": false})
+	is("最后一套也清理，就是整项都不要了", zhe, "// 小林truefalse 莫truefalse")
+	if rvTree(zhe) != "" {
+		t.Errorf("%q", rvTree(zhe))
+	}
+	deny(t, mo, "最后的备份", "keep/"+one, obj{"on": false})
+	// 创建人自动存全部，也能只清理一套；又往里面传了图，就重新存着
+	ok(t, lin, "keep/"+red2, obj{"on": false})
+	is("创建人清理一套", lin, "part/saved/ 小林truetrue 莫truefalse")
+	ok(t, lin, "looks/"+red2, obj{"name": "红裙", "files": obj{"mood": []any{stagePic(t, lin, picture2(5), "c.png")}}})
+	is("又传了图", lin, "saved/saved/saved 小林truefalse 莫truefalse")
+	// 下载到一半取消：没存全的不留，当没下载过
+	offline(zhe, lin)
+	offline(zhe, mo)
+	ok(t, zhe, "keep/"+one, obj{"on": true})
+	zhe.libraryWork()
+	if j := view(t, zhe).asset(id).Job; j == nil {
+		t.Error("要看得到正在下载")
+	}
+	ok(t, zhe, "keep/"+id, obj{"stop": true})
+	zhe.libraryWork()
+	if got := see(zhe); got != "// 小林truefalse 莫truefalse" || zhe.lib.isAsked(id) {
+		t.Errorf("取消下载：%s", got)
+	}
+}
+
+// 项目正在用的资产，创建人不能删，管理员能删；移出项目以后就能删了。
+func TestCreatorCannotDeleteAssetInUse(t *testing.T) {
+	all := libTeam(t, "莫", "小林", "阿哲")
+	mo, lin, zhe := all[0], all[1], all[2]
+	addTestProject(t, zhe, testCode, "星河")
+	settleAfter(t, zhe)
+	a, b := addAsset(t, lin, "林晚", red), addAsset(t, lin, "顾沉", blue)
+	linkAll(t, all...)
+	settleLibs(all...)
+	ref := zhe.pj().id
+	ok(t, zhe, "picks", obj{"project": ref, "add": []string{a, b}, "remove": []string{}})
+	settleLibs(all...)
+	deny(t, lin, "项目「星河」正在用", "purge/"+a, obj{})
+	ok(t, zhe, "picks", obj{"project": ref, "add": []string{}, "remove": []string{a}})
+	settleLibs(all...)
+	ok(t, lin, "purge/"+a, obj{})
+	ok(t, mo, "purge/"+b, obj{})
+	settleLibs(all...)
+	if v := view(t, zhe); v.asset(a) != nil || v.asset(b) != nil {
+		t.Error("删除以后还在")
 	}
 }
 

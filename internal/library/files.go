@@ -11,10 +11,12 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"lanreview/internal/platform"
 	"lanreview/internal/store"
@@ -255,11 +257,11 @@ func (f *Files) Kept(hash string) bool {
 	return slices.ContainsFunc(f.idx.Spots, func(sp spot) bool { return sp.Hash == hash && f.intact(&sp) })
 }
 
-// Missing 是这项资产在这台电脑上还缺的原图。
-func (f *Files) Missing(s *State, asset string) []File {
+// Missing 是这项资产在这台电脑上还缺的原图，不算 skip 里的造型。
+func (f *Files) Missing(s *State, asset string, skip Skip) []File {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return slices.DeleteFunc(s.FilesOf(asset), func(x File) bool { _, ok := f.find(x.Hash); return ok })
+	return slices.DeleteFunc(s.FilesFor(asset, skip), func(x File) bool { _, ok := f.find(x.Hash); return ok })
 }
 
 // SweepThumbs 清掉没有用处的小图。keep 是现在用着的，刚上传、还没提交的也先留着。
@@ -367,16 +369,120 @@ func (f *Files) Rebuild(s *State) error {
 	return nil
 }
 
-// has 判断造型里有没有这张图，放在 file 这个文件名对应的图位。
-func (l *Look) has(hash, file string) bool {
-	return slices.ContainsFunc(Slots, func(slot struct{ Key, Name string }) bool {
-		return strings.HasPrefix(file, slot.Name) && slices.ContainsFunc(l.Files[slot.Key], func(x File) bool { return x.Hash == hash })
+// 存到本机的文件叫 资产名_造型名_类型：HEAD 头部正视图，HEAD3 头部三视图，BODY、BODY3 是全身的，PIC1、PIC2… 是氛围图；
+// 声线跟着资产走，叫 资产名_VOICE，第二段起是 VOICE2（用户定的）。前两段用的是文件夹名，改名以后不跟着变，免得工程里的素材断开。
+// 0.8.10 以前叫“头部正视图.png”“氛围图_2.png”，见 Misnamed。
+var (
+	reCoded = regexp.MustCompile(`_(HEAD3?|BODY3?|PIC\d+|VOICE\d*)( \(\d+\))?$`)
+	reDigit = regexp.MustCompile(`\d+$`)
+)
+
+func fileName(code string, parts ...string) string {
+	for i, p := range parts { // 文件名最多 255 个字节
+		for len(p) > 100 {
+			_, n := utf8.DecodeLastRuneInString(p)
+			p = p[:len(p)-n]
+		}
+		parts[i] = strings.TrimRight(p, ". ")
+	}
+	return strings.Join(append(parts, code), "_")
+}
+
+// slotOf 从文件名认出是哪个图位，新旧两种叫法都认，认不出来是空的。
+func slotOf(file string) string {
+	m := reCoded.FindStringSubmatch(strings.TrimSuffix(file, filepath.Ext(file)))
+	for _, slot := range Slots {
+		if m == nil && strings.HasPrefix(file, slot.Name) || m != nil && (m[1] == slot.Code || slot.Key == "mood" && reDigit.ReplaceAllString(m[1], "") == slot.Code) {
+			return slot.Key
+		}
+	}
+	return ""
+}
+
+// Misnamed 判断一项资产放好的文件里，有没有还是旧叫法的。
+func (f *Files) Misnamed(asset string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.idx.Spots, func(sp spot) bool {
+		return sp.Asset == asset && !reCoded.MatchString(strings.TrimSuffix(sp.At, filepath.Ext(sp.At)))
 	})
 }
 
+// has 判断造型里有没有这张图，放在 file 这个文件名对应的图位。
+func (l *Look) has(hash, file string) bool {
+	return slices.ContainsFunc(l.Files[slotOf(file)], func(x File) bool { return x.Hash == hash })
+}
+
+// layout 算出这项资产的每张图该放在哪。needed 是用到的图，apart 是不归这里管的造型（skip 里的、已经删除的）的文件夹。
+// naming 为真时，给还没有文件夹的造型起一个；否则 ok 是假的。
+func (f *Files) layout(s *State, a *Asset, folder string, skip Skip, naming bool) (want map[string]File, needed map[string]bool, apart []string, ok bool) {
+	want, needed, ok = map[string]File{}, map[string]bool{}, true
+	for i, v := range a.Voices {
+		needed[v.Hash] = true
+		code := "VOICE"
+		if i > 0 {
+			code = fmt.Sprintf("VOICE%d", i+1)
+		}
+		want[f.name(want, folder+"/"+voiceDir, fileName(code, folder), mimes[v.Mime])] = v
+	}
+	for _, l := range s.AllLooks(a.ID) {
+		if name := f.idx.Folders[l.ID]; name != "" && (l.Purged || skip[l.ID]) {
+			apart = append(apart, folder+"/"+name+"/")
+		}
+	}
+	for _, l := range s.LooksOf(a.ID) {
+		if skip[l.ID] {
+			continue
+		}
+		name := f.idx.Folders[l.ID]
+		if name == "" && !naming {
+			ok = false
+			continue
+		}
+		if name == "" {
+			name = f.lookFolder(s, l)
+			f.idx.Folders[l.ID] = name
+		}
+		dir := folder + "/" + name
+		for _, slot := range Slots {
+			for i, x := range l.Files[slot.Key] {
+				code := slot.Code
+				if slot.Key == "mood" {
+					code = fmt.Sprintf("PIC%d", i+1)
+				}
+				want[f.name(want, dir, fileName(code, folder, name), mimes[x.Mime])] = x
+				needed[x.Hash] = true
+			}
+		}
+	}
+	return want, needed, apart, ok
+}
+
+// InPlace 判断现在这一版要的图是不是都已经在该在的位置，一个文件也不用动。比如创建人只是删了一套造型。
+func (f *Files) InPlace(s *State, asset string, skip Skip) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	a, folder := s.Assets[asset], f.idx.Folders[asset]
+	if a == nil || folder == "" {
+		return false
+	}
+	want, _, apart, ok := f.layout(s, a, folder, skip, false)
+	for _, sp := range f.idx.Spots {
+		if sp.Asset != asset || slices.ContainsFunc(apart, func(dir string) bool { return strings.HasPrefix(sp.At, dir) }) {
+			continue
+		}
+		x, listed := want[sp.At]
+		if !listed || x.Hash != sp.Hash || !f.intact(&sp) {
+			return false
+		}
+		delete(want, sp.At)
+	}
+	return ok && len(want) == 0
+}
+
 // Place 把这项资产的原图按名字放进「资产保存」。手上还没有的先跳过；换下来的不留，交给 trash 移到废纸篓。
-// keep 里的即使用不着了也不动，以后是用户自己的文件，见 State.Dropped。
-func (f *Files) Place(s *State, asset string, keep map[string]bool, trash func(path string) error) error {
+// 不管 skip 里的和已经删除的造型：它们放好的文件留在原处，要不要清掉由 DropLook、ForgetLook 来做。
+func (f *Files) Place(s *State, asset string, skip Skip, trash func(path string) error) error {
 	a := s.Assets[asset]
 	if a == nil {
 		return nil
@@ -390,23 +496,7 @@ func (f *Files) Place(s *State, asset string, keep map[string]bool, trash func(p
 		}
 		f.idx.Folders[asset] = folder
 	}
-	want := map[string]File{} // 相对路径 -> 文件
-	for i, v := range a.Voices {
-		want[f.name(want, folder+"/"+voiceDir, strings.TrimSuffix(SafeName(v.Name), filepath.Ext(v.Name)), mimes[v.Mime], i)] = v
-	}
-	for _, l := range s.LooksOf(asset) {
-		name := f.idx.Folders[l.ID]
-		if name == "" {
-			name = f.lookFolder(s, l)
-			f.idx.Folders[l.ID] = name
-		}
-		dir := folder + "/" + name
-		for _, slot := range Slots {
-			for i, x := range l.Files[slot.Key] {
-				want[f.name(want, dir, slot.Name, mimes[x.Mime], i)] = x
-			}
-		}
-	}
+	want, needed, apart, _ := f.layout(s, a, folder, skip, true)
 	complete := true
 	for _, x := range want {
 		if _, ok := f.find(x.Hash); !ok {
@@ -416,7 +506,7 @@ func (f *Files) Place(s *State, asset string, keep map[string]bool, trash func(p
 	// 先拿走换下来的，再放新的，位置才空得出来。新的还没收全时先不动旧的，免得两头都没有
 	var stay []spot
 	for _, sp := range f.idx.Spots {
-		if x, ok := want[sp.At]; sp.Asset != asset || ok && x.Hash == sp.Hash && f.intact(&sp) {
+		if x, ok := want[sp.At]; sp.Asset != asset || slices.ContainsFunc(apart, func(dir string) bool { return strings.HasPrefix(sp.At, dir) }) || ok && x.Hash == sp.Hash && f.intact(&sp) {
 			stay = append(stay, sp)
 			continue
 		}
@@ -429,9 +519,8 @@ func (f *Files) Place(s *State, asset string, keep map[string]bool, trash func(p
 		}
 		var err error
 		switch {
-		case len(s.users[sp.Hash]) > 0: // 只是换了图位，或者别的资产还在用：先放回暂存，再放到该在的位置
+		case needed[sp.Hash] || s.usedElsewhere(sp.Hash, asset): // 只是换了图位、改了叫法，或者别的资产还在用：先放回暂存，再放到该在的位置
 			err = store.Rename(f.abs(sp.Rel), f.staged(sp.Hash), 2*time.Second)
-		case keep[sp.Hash]:
 		default:
 			err = trash(f.abs(sp.Rel))
 		}
@@ -486,8 +575,15 @@ func (f *Files) orphan(s *State, a *Asset) string {
 	for _, l := range s.LooksOf(a.ID) {
 		for _, slot := range Slots {
 			for _, x := range l.Files[slot.Key] {
-				if got, err := hashFile(f.abs(name + "/" + SafeName(l.Name) + "/" + slot.Name + mimes[x.Mime])); err == nil && got == x.Hash {
-					return name
+				look := SafeName(l.Name)
+				code := slot.Code
+				if slot.Key == "mood" {
+					code = "PIC1"
+				}
+				for _, base := range []string{fileName(code, name, look), slot.Name} {
+					if got, err := hashFile(f.abs(name + "/" + look + "/" + base + mimes[x.Mime])); err == nil && got == x.Hash {
+						return name
+					}
 				}
 			}
 		}
@@ -512,19 +608,16 @@ func (f *Files) lookFolder(s *State, l *Look) string {
 	}
 	name := base
 	for n := 2; ; n++ {
-		if !slices.ContainsFunc(s.LooksOf(l.Asset), func(x *Look) bool { return x.ID != l.ID && strings.EqualFold(f.idx.Folders[x.ID], name) }) {
+		if !slices.ContainsFunc(s.AllLooks(l.Asset), func(x *Look) bool { return x.ID != l.ID && strings.EqualFold(f.idx.Folders[x.ID], name) }) {
 			return name
 		}
 		name = fmt.Sprintf("%s (%d)", base, n)
 	}
 }
 
-// name 给一张图起文件名，同一个图位有几张时加序号。
-func (f *Files) name(taken map[string]File, dir, base, ext string, i int) string {
+// name 是一个文件放在哪，名字被占了就加编号。
+func (f *Files) name(taken map[string]File, dir, base, ext string) string {
 	rel := dir + "/" + base + ext
-	if i > 0 {
-		rel = fmt.Sprintf("%s/%s_%d%s", dir, base, i+1, ext)
-	}
 	for n := 2; ; n++ {
 		if _, ok := taken[rel]; !ok {
 			return rel
@@ -602,12 +695,21 @@ func (f *Files) Drop(s *State, asset string, trash func(path string) error) erro
 	if folder == "" {
 		return nil
 	}
-	if err := f.spare(s, asset); err != nil {
+	mine := func(sp *spot) bool { return sp.Asset == asset }
+	if err := f.spare(s, asset, mine); err != nil {
 		return err
 	}
+	if err := f.discard(folder, mine, trash); err != nil {
+		return err
+	}
+	return f.leave(s, asset)
+}
+
+// discard 把 folder 里 mine 认得的文件移到废纸篓，没有别的东西时整个文件夹一起移。用户自己放进去的不动。
+func (f *Files) discard(folder string, mine func(*spot) bool, trash func(path string) error) error {
 	ours := map[string]bool{}
 	for _, sp := range f.idx.Spots {
-		if sp.Asset == asset && f.intact(&sp) {
+		if mine(&sp) && f.intact(&sp) {
 			ours[filepath.Clean(f.abs(sp.Rel))] = true
 		}
 	}
@@ -630,14 +732,69 @@ func (f *Files) Drop(s *State, asset string, trash func(path string) error) erro
 			return err
 		}
 	}
-	return f.leave(s, asset)
+	return nil
 }
 
-// spare 给别的资产还在用、别处又没有的图，在暂存里留一份。
-func (f *Files) spare(s *State, asset string) error {
+// HasLook 判断这台电脑上有没有放着这套造型的文件，删除了的造型也能问。
+func (f *Files) HasLook(l *Look) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, mine := f.lookSpots(l)
+	return mine != nil && slices.ContainsFunc(f.idx.Spots, func(sp spot) bool { return mine(&sp) })
+}
+
+// lookSpots 是一套造型的文件夹，和怎么认出里面是我们放的文件。没有放过时是空的。
+func (f *Files) lookSpots(l *Look) (dir string, mine func(*spot) bool) {
+	folder, name := f.idx.Folders[l.Asset], f.idx.Folders[l.ID]
+	if folder == "" || name == "" {
+		return "", nil
+	}
+	dir = folder + "/" + name
+	return dir, func(sp *spot) bool { return sp.Asset == l.Asset && strings.HasPrefix(sp.At, dir+"/") }
+}
+
+// DropLook 清理这台电脑上存着的一套造型，移到废纸篓。
+func (f *Files) DropLook(s *State, l *Look, trash func(path string) error) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	dir, mine := f.lookSpots(l)
+	if mine == nil {
+		return nil
+	}
+	if err := f.spare(s, l.Asset, mine); err != nil {
+		return err
+	}
+	if err := f.discard(dir, mine, trash); err != nil {
+		return err
+	}
+	return f.leaveLook(l, mine)
+}
+
+// ForgetLook 不再管这套造型的文件，文件留在原处，以后是用户自己的。
+func (f *Files) ForgetLook(s *State, l *Look) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, mine := f.lookSpots(l)
+	if mine == nil {
+		return nil
+	}
+	if err := f.spare(s, l.Asset, mine); err != nil {
+		return err
+	}
+	return f.leaveLook(l, mine)
+}
+
+func (f *Files) leaveLook(l *Look, mine func(*spot) bool) error {
+	f.idx.Spots = slices.DeleteFunc(f.idx.Spots, func(sp spot) bool { return mine(&sp) })
+	delete(f.idx.Folders, l.ID)
+	return f.save()
+}
+
+// spare 给别的资产还在用、别处又没有的图，在暂存里留一份。mine 是要清掉的那些。
+func (f *Files) spare(s *State, asset string, mine func(*spot) bool) error {
 	for _, sp := range f.idx.Spots {
-		if sp.Asset != asset || !s.usedElsewhere(sp.Hash, asset) || !f.intact(&sp) ||
-			slices.ContainsFunc(f.idx.Spots, func(o spot) bool { return o.Asset != asset && o.Hash == sp.Hash && f.intact(&o) }) {
+		if !mine(&sp) || !s.usedElsewhere(sp.Hash, asset) || !f.intact(&sp) ||
+			slices.ContainsFunc(f.idx.Spots, func(o spot) bool { return !mine(&o) && o.Hash == sp.Hash && f.intact(&o) }) {
 			continue
 		}
 		if _, err := os.Stat(f.staged(sp.Hash)); err == nil {
@@ -671,7 +828,7 @@ func (f *Files) leave(s *State, asset string) error {
 func (f *Files) Forget(s *State, asset string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if err := f.spare(s, asset); err != nil {
+	if err := f.spare(s, asset, func(sp *spot) bool { return sp.Asset == asset }); err != nil {
 		return err
 	}
 	return f.leave(s, asset)

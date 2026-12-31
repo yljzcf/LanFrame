@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"errors"
@@ -274,6 +275,22 @@ func systemFolder(dir string) string {
 	return store.SystemFolder(realPath(dir))
 }
 
+// projectRoot 是审片项目只能放在哪里面：有资产库的，都在「资产库」文件夹里（用户定的）；还没有资产库的，放哪都行，是空的。
+func (a *App) projectRoot() string {
+	if !a.libraryOn() {
+		return ""
+	}
+	return a.config().LibraryDir
+}
+
+// withinRoot 在用户给项目选文件夹时核对。以前就放在别处的（比如另一块硬盘上）照常能用，要换就得换进来。
+func (a *App) withinRoot(dir string) error {
+	if root := a.projectRoot(); root != "" && !inside(realPath(root), realPath(dir)) {
+		return errors.New("项目的文件夹要放在「资产库」文件夹里面（" + root + "），请重新选")
+	}
+	return nil
+}
+
 // checkFolder 检查一个文件夹能不能给项目 id 用：一个文件夹只能给一个项目，也不能套在别的项目的文件夹里面或外面，
 // 不然一个项目的人会看到另一个项目的文件。除了本机现有的项目，也认移除过的项目留下的记号。
 // deep 为真时把里面整个走一遍，看有没有套着别的项目。
@@ -303,7 +320,7 @@ func (a *App) checkFolder(dir, id string, deep bool) error {
 	}
 	if home := a.config().LibraryDir; home != "" {
 		saved := filepath.Join(home, library.SavedDir)
-		if h := realPath(home); inside(real, h) || inside(realPath(saved), real) || real == realPath(filepath.Join(home, library.ReviewDir)) {
+		if h := realPath(home); inside(real, h) || inside(realPath(saved), real) || inside(realPath(library.MetaDir(home)), real) || real == realPath(filepath.Join(home, library.ReviewDir)) {
 			return errors.New("这里放着整个资产库，不能当作项目的文件夹。请在「" + library.ReviewDir + "」里选")
 		}
 	}
@@ -454,7 +471,8 @@ type newProject struct {
 	Name string // 没有在线的人用这个码时，新项目的名称
 	Dir  string // 共享文件夹；NewFolder 时是放它的位置，在里面建一个和项目同名的
 	// 用户选了已有的文件夹时，网页上已经确认过把原有的东西挪进"分享"
-	NewFolder bool
+	NewFolder bool   // 有资产库的不看 Dir，由程序在「内部审片」里建，见 projectDirIn
+	Fresh     bool   // 以前的文件夹留着不动，另外建一个
 	Join      bool   // 网页上查到有人在用、用户确认过要加入的
 	Ref       string // 从附近的项目里选的：那个项目的 linkRef，加入码要对得上
 }
@@ -470,6 +488,38 @@ var (
 	errOthersUseCode = errors.New("刚刚发现有人在用这个加入码，请看清楚是不是你要加入的项目")
 	errWrongCode     = errors.New("加入码不对，请核对后再试")
 )
+
+// projectDirIn 是新项目的文件夹该叫什么：「资产库」的「内部审片」里，和项目同名，被占了就加编号。
+// 里面有这个项目以前的文件夹时不自己接着用，先问用户；fresh 是他已经选了另外建一个。
+func projectDirIn(root, name, id string, fresh bool) (string, error) {
+	if !isDir(root) { // 不能重新建一个空的出来
+		return "", errors.New("找不到「资产库」文件夹（" + root + "），请先到资产库里重新指定它的位置")
+	}
+	base := filepath.Join(root, library.ReviewDir)
+	if err := os.MkdirAll(base, 0o755); err != nil {
+		return "", err
+	}
+	free := ""
+	for n := 1; n < 1000; n++ {
+		dir := filepath.Join(base, safeName(name))
+		if n > 1 {
+			dir += fmt.Sprintf(" (%d)", n)
+		}
+		if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+			free = dir
+			break
+		} else if err != nil {
+			return "", err
+		}
+		if info, err := store.ReadProjectInfo(dir); !fresh && err == nil && info != nil && info.Project == id {
+			return "", &previousFolder{dir: realPath(dir)}
+		}
+	}
+	if free == "" {
+		return "", errors.New("同名的文件夹太多了，请给项目换个名称")
+	}
+	return free, nil
+}
 
 func (a *App) addProject(ctx context.Context, q newProject) (*Project, string, error) {
 	a.projMu.Lock()
@@ -505,13 +555,19 @@ func (a *App) addProject(ctx context.Context, q newProject) (*Project, string, e
 	}
 
 	dir := filepath.Clean(q.Dir)
-	if st, err := os.Stat(dir); q.Dir == "" || err != nil || !st.IsDir() {
-		return fail(errors.New("选的文件夹不存在"))
+	if root := a.projectRoot(); root != "" && q.NewFolder {
+		if dir, err = projectDirIn(root, name, id, q.Fresh); err != nil {
+			return fail(err)
+		}
+	} else {
+		if st, err := os.Stat(dir); q.Dir == "" || err != nil || !st.IsDir() {
+			return fail(errors.New("选的文件夹不存在"))
+		}
+		if q.NewFolder {
+			dir = filepath.Join(dir, safeName(name))
+		}
 	}
-	if q.NewFolder {
-		dir = filepath.Join(dir, safeName(name))
-	}
-	if err := a.checkFolder(dir, id, true); err != nil {
+	if err := cmp.Or(a.withinRoot(dir), a.checkFolder(dir, id, true)); err != nil {
 		return fail(err)
 	}
 	if q.NewFolder {
@@ -583,6 +639,11 @@ func (pj *Project) changeFolder(dir string) (string, error) {
 	dir = filepath.Clean(dir)
 	if dir == pj.config().ShareDir && pj.getStore() != nil {
 		return "", nil
+	}
+	if dir != pj.config().ShareDir { // 重新打开原来的，不管它在哪
+		if err := pj.app.withinRoot(dir); err != nil {
+			return "", err
+		}
 	}
 	var info *store.ProjectInfo
 	if st := pj.getStore(); st != nil {

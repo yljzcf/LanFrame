@@ -17,7 +17,9 @@ import (
 //     所以管理员没开机时也传得到。签名是管理员的，别人编不出来；
 //   - 开放以后收不回去：大家的文件夹已经挪好了。
 
-const openDomain = "lanreview-library-open-1"
+// 规则改得和以前的版本不能混用时，换一个编号：没更新的电脑不认，继续藏着，等更新以后再开放给它。
+// 1 是 0.8.8 到 0.8.10，那时创建人只能打清理标记，不能删除。开放以后就不能再这样换了
+const openDomain = "lanreview-library-open-2"
 
 type libOpen struct {
 	At  int64  `json:"at"`

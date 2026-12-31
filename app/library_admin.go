@@ -109,7 +109,7 @@ func (a *App) libraryStorage() (*storageView, error) {
 
 var reWebhook = regexp.MustCompile(`^https://open\.(larksuite\.com|feishu\.cn)/open-apis/bot/v2/hook/[\w-]+$`)
 
-// 通知过的记录编号存在「资产库」里，免得重启以后又发一遍。按编号记，不按时间：离线的人清理的，要等他上线才同步过来。
+// 通知过的记录编号存在「资产库」里，免得重启以后又发一遍。按编号记，不按时间：离线的人删除的，要等他上线才同步过来。
 func (a *App) tellGroup(s *library.State) {
 	hook := a.config().Webhook
 	_, files := a.lib.now()
@@ -124,12 +124,12 @@ func (a *App) tellGroup(s *library.State) {
 		return
 	}
 	n := len(told)
-	for _, m := range s.Marks {
+	for _, m := range s.Drops {
 		if slices.Contains(told, m.ID) {
 			continue
 		}
-		if !first && m.By != a.me().ID { // 开始通知以前的不补发，自己清理的不用告诉自己
-			title, lines := markText(s, m)
+		if !first && m.By != a.me().ID { // 开始通知以前的不补发，自己删除的不用告诉自己
+			title, lines := dropText(s, m)
 			if err := postGroup(hook, title, lines); err != nil {
 				log.Printf("群通知没有发出，稍后再试：%v", err)
 				break
@@ -144,23 +144,16 @@ func (a *App) tellGroup(s *library.State) {
 	}
 }
 
-func markText(s *library.State, m library.MarkEvent) (title string, lines []string) {
-	title = "有资产被清理"
-	kind, asset := "资产", m.Target
+func dropText(s *library.State, m library.Removed) (title string, lines []string) {
+	title, kind, asset := "有资产被删除", "资产", m.Target
 	if l := s.Looks[m.Target]; l != nil {
-		kind, asset = "造型", l.Asset
+		title, kind, asset = "有造型被删除", "造型", l.Asset
 	}
-	lines = []string{fmt.Sprintf("%s 清理了%s「%s」", m.ByName, kind, m.Name)}
-	if m.Reason != "" {
-		lines = append(lines, "原因："+m.Reason)
+	lines = []string{fmt.Sprintf("%s 从资产库里删除了%s「%s」", m.ByName, kind, m.Name)}
+	if projects := usedBy(s, asset); len(projects) > 0 {
+		lines = append(lines, "在用这项资产的项目："+strings.Join(projects, "、"))
 	}
-	if x := s.Assets[asset]; x != nil {
-		if projects := usedBy(s, asset); len(projects) > 0 {
-			lines = append(lines, "还在用的项目："+strings.Join(projects, "、"))
-		}
-		lines = append(lines, "资产仍然保留，存着的人都清理后才会消失。")
-	}
-	return title, lines
+	return title, append(lines, "管理员的电脑上还留着一份，请到资产库的「通知」里选清理还是保留。")
 }
 
 func usedBy(s *library.State, asset string) (out []string) {
@@ -241,7 +234,7 @@ func (a *App) setWebhook(hook string) error {
 func (a *App) exportKey(dir string) (string, error) {
 	path := filepath.Join(dir, "MOREnMO管理员恢复文件_"+time.Now().Format("20060102")+".txt")
 	text := keyPrefix + "\r\n拿到这个文件的人就能成为管理员，请存在别人拿不到的地方，不要发到群里。\r\n" +
-		"用法：在新电脑上装好程序，在资产库点右上角的名字，选「恢复管理员身份」，再选这个文件。\r\n\r\n密钥：" + a.me().Secret() + "\r\n"
+		"用法：在新电脑上装好程序，在资产库点右上角的“设置”，选「恢复管理员身份」，再选这个文件。\r\n\r\n密钥：" + a.me().Secret() + "\r\n"
 	return path, store.WriteFileAtomic(path, []byte(text))
 }
 

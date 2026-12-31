@@ -176,6 +176,7 @@ function renderProjectBars() {
   renderGone();
   const why = S.shareError || '';
   $('#share-error').hidden = !why;
+  if (why) setBtn($('#btn-share-change'), 'swap', S.home ? '指定' : '更换'); // 有资产库的，位置是定好的，只在找不到时重新指定
   if ($('#share-error-text').textContent !== why) $('#share-error-text').textContent = why;
   if (!S.project) $('#auto-bar').hidden = true; // 有项目时见 renderDownloads
 }
@@ -402,7 +403,8 @@ const composing = (e) => e.isComposing || e.keyCode === 229;
 
 // ---------- 选文件夹 ----------
 
-// pickerHTML 和 mountPicker：网页里的文件夹选择器。浏览器拿不到本地路径，由程序列出目录（/api/fs）。
+// pickerHTML 和 mountPicker：给项目选文件夹。浏览器拿不到本地路径，由程序列出目录（/api/fs）。
+// 有资产库的只能在「资产库」文件夹里面选，到了最上面就没有“上一级”了，程序那边也会核对。
 // mountPicker 返回的对象里，path 是当前选中的文件夹（正在读、读不出来时是空的，failed 为真是读不出来），
 // roots 是可选的根目录（个人文件夹、各个磁盘）。选中的变了就调用 onpick。
 const pickerHTML = (id) => `<div class="picker" id="${id}"><div class="path"></div><div class="roots"></div><div class="dirs"></div></div>`;
@@ -420,14 +422,14 @@ function mountPicker(id, start, errEl) {
     el.querySelector('.path').textContent = '正在读取文件夹…';
     st.onpick?.();
     try {
-      const r = await api(`/api/fs?path=${encodeURIComponent(p || '')}`);
+      const r = await api(`/api/fs?for=project&path=${encodeURIComponent(p || '')}`);
       if (stale()) return;
       st.path = r.path;
       st.roots = r.roots;
       st.movable = r.movable;
       st.system = r.system;
       errEl.textContent = '';
-      el.querySelector('.path').textContent = `当前选中：${r.path}`;
+      el.querySelector('.path').textContent = `当前选中：${r.within && r.path.startsWith(r.within) ? `资产库${r.path.slice(r.within.length)}` : r.path}`;
       st.onpick?.();
       el.querySelector('.roots').innerHTML = r.roots.map((x) => `<button data-p="${esc(x.path)}">${esc(x.label)}</button>`).join('');
       const dir = (path, text) => `<div class="dir" role="button" tabindex="0" data-p="${esc(path)}">${esc(text)}</div>`;

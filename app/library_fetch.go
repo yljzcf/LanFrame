@@ -21,7 +21,9 @@ import (
 //
 //   - 管理员的电脑自动存全部；创建人、上传过造型的人自动存自己参与的那几项；
 //   - 其他人只存点过下载的。存完以后创建人又加了图，不自动更新，免得剪辑工程里正用着的文件变了，由他自己点；
-//   - 存全了才写一条记录，说明这台电脑上有一份。
+//   - 可以只存一部分造型，没存哪几套写在记录里（HoldData.Skip）；
+//   - 存全了才写一条记录，说明这台电脑上有一份；
+//   - 资产库里删除了的，本机这份先留着，问过用户再清理，见 answerGone。
 
 const libFetchers = 3 // 同时取几张
 
@@ -34,7 +36,23 @@ type libJob struct {
 // keeps 判断这台电脑该不该自动存全一项资产。
 func (a *App) keeps(s *library.State, x *library.Asset) bool {
 	me := a.me().ID
-	return !x.Gone() && !x.Left[me] && (me == libraryAdmin || s.Uploaded(me, x.ID))
+	return !x.Purged && !x.Left[me] && (me == libraryAdmin || s.Uploaded(me, x.ID))
+}
+
+// skips 是这台电脑不要一项资产里的哪几套造型。
+func (a *App) skips(s *library.State, id string) library.Skip {
+	return s.PartOf(id, s.Assets[id].Holders[a.me().ID])
+}
+
+// hold 是写一条记录，说明这台电脑存着什么。have 空的是还没存全。
+func (a *App) hold(s *library.State, id, have string, skip library.Skip) library.Change {
+	d := library.HoldData{On: true, Have: have}
+	for _, l := range s.LooksOf(id) {
+		if skip[l.ID] {
+			d.Skip = append(d.Skip, l.ID)
+		}
+	}
+	return library.Change{Kind: library.KindHold, Key: library.HoldKey(id, a.me().ID), Data: d}
 }
 
 // needs 返回一张还缺的原图有多大，不缺时是 0。
@@ -88,7 +106,7 @@ func (a *App) libraryWork() (more bool) {
 	var todo []string         // 用户点的在前
 	var rest []*library.Asset // 存着、但不用再自动存的
 	for _, id := range asked {
-		if x := s.Assets[id]; x == nil || x.Gone() {
+		if x := s.Assets[id]; x == nil || x.Purged {
 			l.askDownload(id, false)
 		} else {
 			todo = append(todo, id)
@@ -112,25 +130,26 @@ func (a *App) libraryWork() (more bool) {
 	need := libNeed{Thumbs: []string{}, Files: []string{}}
 	jobs := map[string]*libJob{}
 	for _, id := range todo {
-		missing := files.Missing(s, id)
-		if n := len(missing); n > 0 && (n < len(s.FilesOf(id)) || files.Folder(id) == "") { // 没收全的，先把有的放好；放好了没记下的，也在这时认出来
-			if err := files.Place(s, id, a.leaveAlone(s, id), trashPath); err != nil {
+		skip := a.skips(s, id)
+		missing := files.Missing(s, id, skip)
+		if n := len(missing); n > 0 && (n < len(s.FilesFor(id, skip)) || files.Folder(id) == "") { // 没收全的，先把有的放好；放好了没记下的，也在这时认出来
+			if err := files.Place(s, id, skip, trashPath); err != nil {
 				log.Printf("资产「%s」没有存好：%v", s.Assets[id].Name, err)
 			}
-			missing = files.Missing(s, id)
+			missing = files.Missing(s, id, skip)
 		}
 		if len(missing) == 0 {
-			if err := a.settle(s, files, id); err != nil {
+			if err := a.settle(s, files, id, skip); err != nil {
 				jobs[id] = &libJob{err: explain(err).Error()}
 				log.Printf("资产「%s」没有存好：%v", s.Assets[id].Name, err)
 			}
 			continue
 		}
-		if h, ok := s.Assets[id].Holders[me]; ok && h.Have != "" && h.Have == s.Digest(id) {
+		if h, ok := s.Assets[id].Holders[me]; ok && h.Have != "" && h.Have == s.DigestFor(id, skip) {
 			a.notComplete(id, h.Have) // 以前存全过，现在缺了（换了电脑、误删了）：马上说明，别人才不会以为这里有
 		}
 		job := &libJob{}
-		for _, f := range s.FilesOf(id) {
+		for _, f := range s.FilesFor(id, skip) {
 			job.total += f.Size
 		}
 		job.got = job.total
@@ -146,6 +165,11 @@ func (a *App) libraryWork() (more bool) {
 	waiting := false
 	for _, x := range rest { // 该存的都放好了再清理，几项资产共用的图才不会先没了
 		waiting = a.letGo(s, files, x) || waiting
+	}
+	for id, x := range s.Assets {
+		if !x.Purged && files.Folder(id) != "" {
+			waiting = a.trimLooks(s, files, x) || waiting
+		}
 	}
 	a.sweep(s, files, todo)
 	for hash := range s.Thumbs() {
@@ -220,20 +244,25 @@ func (a *App) libraryWork() (more bool) {
 }
 
 // settle：原图齐了，按名字放好，再写一条记录说这台电脑上有一份。
-func (a *App) settle(s *library.State, files *library.Files, id string) error {
-	me, digest := a.me().ID, s.Digest(id)
-	if h, ok := s.Assets[id].Holders[me]; ok && h.Have == digest && files.Folder(id) != "" {
+func (a *App) settle(s *library.State, files *library.Files, id string, skip library.Skip) error {
+	me, digest := a.me().ID, s.DigestFor(id, skip)
+	h, ok := s.Assets[id].Holders[me]
+	done := ok && h.Have == digest && files.Folder(id) != ""
+	if done && !files.Misnamed(id) {
 		return a.lib.askDownload(id, false)
 	}
-	if err := files.Place(s, id, a.leaveAlone(s, id), trashPath); err != nil {
+	if err := files.Place(s, id, skip, trashPath); err != nil {
 		return err
+	}
+	if done { // 只是把旧的文件名改成新的
+		return a.lib.askDownload(id, false)
 	}
 	err := a.libCommit(func(now *library.State) ([]library.Change, error) {
 		x := now.Assets[id]
-		if now.Digest(id) != digest || x.Gone() || x.Left[me] && !s.Assets[id].Left[me] { // 刚又改了，或者刚被用户清理了，下一轮再看
+		if x.Purged || now.DigestFor(id, a.skips(now, id)) != digest || x.Left[me] && !s.Assets[id].Left[me] { // 刚又改了，或者刚被用户清理了，下一轮再看
 			return nil, nil
 		}
-		return []library.Change{{Kind: library.KindHold, Key: library.HoldKey(id, me), Data: library.HoldData{On: true, Have: digest}}}, nil
+		return []library.Change{a.hold(now, id, digest, a.skips(now, id))}, nil
 	})
 	if err != nil {
 		return err
@@ -241,22 +270,14 @@ func (a *App) settle(s *library.State, files *library.Files, id string) error {
 	return a.lib.askDownload(id, false)
 }
 
-// leaveAlone 是用不着了也不能动的图：管理员彻底清理了一套造型，别人电脑上已经存着的留着，由他自己管。
-func (a *App) leaveAlone(s *library.State, id string) map[string]bool {
-	if a.isLibraryAdmin() {
-		return nil
-	}
-	return s.Dropped(id)
-}
-
 // notComplete 说明本机这份不全了。have 是以前说的那一版。
 func (a *App) notComplete(id, have string) {
 	me := a.me().ID
 	err := a.libCommit(func(now *library.State) ([]library.Change, error) {
-		if x := now.Assets[id]; x == nil || x.Gone() || x.Holders[me].Have != have {
+		if x := now.Assets[id]; x == nil || x.Purged || x.Holders[me].Have != have {
 			return nil, nil
 		}
-		return []library.Change{{Kind: library.KindHold, Key: library.HoldKey(id, me), Data: library.HoldData{On: true}}}, nil
+		return []library.Change{a.hold(now, id, "", a.skips(now, id))}, nil
 	})
 	if err != nil {
 		log.Printf("没能说明本机缺原图：%v", err)
@@ -267,7 +288,7 @@ func (a *App) notComplete(id, have string) {
 func (a *App) sweep(s *library.State, files *library.Files, todo []string) {
 	keep := map[string]bool{}
 	for id, x := range s.Assets {
-		if !x.Gone() && (!s.Safe(id) || slices.Contains(todo, id)) {
+		if !x.Purged && (!s.Safe(id) || slices.Contains(todo, id)) {
 			for _, f := range s.FilesOf(id) {
 				keep[f.Hash] = true
 			}
@@ -287,25 +308,84 @@ func (a *App) sweep(s *library.State, files *library.Files, todo []string) {
 func (a *App) letGo(s *library.State, files *library.Files, x *library.Asset) (waiting bool) {
 	me := a.me().ID
 	h, holds := x.Holders[me]
+	skip := a.skips(s, x.ID)
 	var err error
 	switch {
-	case x.Purged && !a.isLibraryAdmin(): // 彻底清理不动别人已经存着的文件，从此由他自己管
-		err = files.Forget(s, x.ID)
-	case x.Purged || x.Gone() || x.Left[me] && a.isLibraryAdmin():
+	case x.Purged && x.Removed.By != me: // 别人从资产库里删除的，等用户说要不要清理本机的
+	case x.Purged:
 		err = files.Drop(s, x.ID, trashPath)
-	case x.Left[me] && !s.Safe(x.ID): // 管理员那里还没有收全，先留着
-		return true
-	case x.Left[me] && s.Uploaded(me, x.ID) && !a.adminHas(s.FilesOf(x.ID)): // 上传人的再当场核实一次
+	case x.Left[me] && !a.canDrop(s, x.ID): // 管理员那里还没有收全，先留着
 		return true
 	case x.Left[me]:
 		err = files.Drop(s, x.ID, trashPath)
-	case holds && h.Have == s.Digest(x.ID) && len(files.Missing(s, x.ID)) > 0: // 点过下载的，自己在访达里删了
+	case holds && h.Have == s.DigestFor(x.ID, skip) && len(files.Missing(s, x.ID, skip)) > 0: // 点过下载的，自己在访达里删了
 		a.notComplete(x.ID, h.Have)
+	case holds && h.Have == s.DigestFor(x.ID, skip) && files.Misnamed(x.ID): // 以前的版本存的，改成新的文件名
+		err = files.Place(s, x.ID, skip, trashPath)
+	case holds && h.Have != "" && h.Have != s.DigestFor(x.ID, skip) && files.InPlace(s, x.ID, skip): // 创建人只是删了一套造型：文件不用动，不用他点更新
+		err = a.settle(s, files, x.ID, skip)
 	}
 	if err != nil {
 		log.Printf("清理本机的「%s」没有成功：%v", x.Name, err)
 	}
 	return false
+}
+
+// trimLooks 清掉一项资产里不要了的造型：自己清理了的，和自己从资产库里删除的。别人删除的等用户说。
+func (a *App) trimLooks(s *library.State, files *library.Files, x *library.Asset) (waiting bool) {
+	me := a.me().ID
+	if x.Left[me] {
+		return false // 整项都不要了，见 letGo
+	}
+	skip := a.skips(s, x.ID)
+	for _, l := range s.AllLooks(x.ID) {
+		mine := l.Purged && l.Removed.By == me
+		if !mine && (l.Purged || !skip[l.ID]) || !files.HasLook(l) {
+			continue
+		}
+		if !mine && !a.canDrop(s, x.ID) {
+			waiting = true
+			continue
+		}
+		if err := files.DropLook(s, l, trashPath); err != nil {
+			log.Printf("清理本机的「%s」没有成功：%v", x.Name+" / "+l.Name, err)
+		}
+	}
+	return waiting
+}
+
+// canDrop：管理员那里已经收全了，本机的才能清理。上传人的再当场核实一次。
+func (a *App) canDrop(s *library.State, id string) bool {
+	return s.Safe(id) && (!s.Uploaded(a.me().ID, id) || a.adminHas(s.FilesOf(id)))
+}
+
+// answerGone 是资产库里删除以后，用户说本机这份要清理（clean）还是保留。id 是资产或造型。
+func (a *App) answerGone(id string, clean bool) error {
+	lib, files := a.lib.now()
+	if lib == nil {
+		return errNoLibrary
+	}
+	s := lib.State()
+	var err error
+	if x := s.Assets[id]; x != nil && x.Purged {
+		if clean {
+			err = files.Drop(s, id, trashPath)
+		} else {
+			err = files.Forget(s, id)
+		}
+	} else if l := s.Looks[id]; l != nil && l.Purged {
+		if clean {
+			err = files.DropLook(s, l, trashPath)
+		} else {
+			err = files.ForgetLook(s, l)
+		}
+	} else {
+		return errNoAsset
+	}
+	if err != nil {
+		return explain(err)
+	}
+	return nil
 }
 
 // adminHas 当场问管理员的电脑，这些原图是不是都好好地存着。不在线、问不到都算没有。

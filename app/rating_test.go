@@ -135,8 +135,8 @@ func TestRatingAcrossComputers(t *testing.T) {
 		}
 	}
 
-	// 清理、改性别以后退出原来的池
-	ok(t, mo, "clean/"+ids[0], obj{"on": true})
+	// 删除、改性别以后退出原来的池
+	ok(t, mo, "purge/"+ids[0], obj{})
 	x := mo.state().Assets[ids[1]]
 	ok(t, mo, "assets/"+ids[1], obj{"name": x.Name, "gender": "非人", "style": "写实", "updated": x.Updated})
 	v := view(t, mo)
@@ -276,7 +276,7 @@ func TestSamePictureOnce(t *testing.T) {
 	ok(t, a, "looks", obj{"asset": id, "name": "红裙", "files": obj{"headFront": []any{head}, "mood": []any{mood}}})
 	nora := ok(t, a, "assets", named3("Nora", obj{"mood": []any{head}}))["id"] // 当氛围图用算另一张
 	deny(t, a, "已经在「Clara」里了", "looks", obj{"asset": nora, "name": "x", "files": obj{"mood": []any{mood}}})
-	ok(t, a, "clean/"+id, obj{"on": true})
+	ok(t, a, "purge/"+id, obj{})
 	ok(t, a, "looks", obj{"asset": nora, "name": "x", "files": obj{"mood": []any{mood}}})
 }
 

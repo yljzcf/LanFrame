@@ -13,9 +13,12 @@ import (
 	"lanreview/internal/store"
 )
 
-// Slots 是一套造型的图位，顺序和名称都和网页一致。氛围图可以有多张，其他各一张。
-var Slots = []struct{ Key, Name string }{
-	{"headFront", "头部正视图"}, {"headTurn", "头部三视图"}, {"bodyFront", "全身正视图"}, {"bodyTurn", "全身三视图"}, {"mood", "氛围图"},
+// Slot 是一套造型的一个图位。Code 用在存到本机的文件名里，见 fileName。
+type Slot struct{ Key, Name, Code string }
+
+// Slots 是全部图位，顺序和名称都和网页一致。氛围图可以有多张，其他各一张。
+var Slots = []Slot{
+	{"headFront", "头部正视图", "HEAD"}, {"headTurn", "头部三视图", "HEAD3"}, {"bodyFront", "全身正视图", "BODY"}, {"bodyTurn", "全身三视图", "BODY3"}, {"mood", "氛围图", "PIC"},
 }
 
 const (
@@ -23,6 +26,7 @@ const (
 	maxTags   = 20
 	maxImages = 200
 	maxVoices = 10
+	maxSkip   = 1000
 )
 
 var (
@@ -81,35 +85,51 @@ type OldData struct {
 	Gone bool   `json:"gone,omitempty"`
 }
 
-type MarkData struct {
-	On     bool   `json:"on"`
-	Reason string `json:"reason,omitempty"`
+type PurgeData struct {
+	On bool `json:"on"`
 }
 
-// HoldData：On 是存着，否则是清理了。Have 是存的哪一版，见 Digest。
+// HoldData：On 是存着，否则是清理了。Have 是存的哪一版，见 DigestFor，空的是还没存全。Skip 是没存的造型。
 type HoldData struct {
-	On   bool   `json:"on"`
-	Have string `json:"have,omitempty"`
+	On   bool     `json:"on"`
+	Have string   `json:"have,omitempty"`
+	Skip []string `json:"skip,omitempty"`
+}
+
+// Skip 是一台电脑没存一项资产里的哪几套造型，空的是全部都要。
+type Skip map[string]bool
+
+// With、Without 返回加上、去掉一套以后的，不改原来的。
+func (k Skip) With(look string) Skip {
+	out := maps.Clone(k)
+	if out == nil {
+		out = Skip{}
+	}
+	out[look] = true
+	return out
+}
+func (k Skip) Without(look string) Skip {
+	out := maps.Clone(k)
+	delete(out, look)
+	return out
 }
 
 // Holder 是存着原图的一台电脑。
 type Holder struct {
-	Name string `json:"name"`
-	Have string `json:"have"`
+	Name string
+	Have string
+	Skip Skip
 }
 
-// Mark 是清理标记。
-type Mark struct {
-	By     string `json:"by"`
-	ByName string `json:"byName"`
-	At     int64  `json:"at"`
-	Reason string `json:"reason,omitempty"`
-	Admin  bool   `json:"admin,omitempty"` // 管理员替原主清理的
+// Removal 是谁在什么时候从资产库里删除的。
+type Removal struct {
+	By, ByName string
+	At         int64
 }
 
-// MarkEvent 是一次清理，发通知用。
-type MarkEvent struct {
-	Mark
+// Removed 是一次删除，发通知用。
+type Removed struct {
+	Removal
 	ID     string
 	Target string // 资产或造型的编号
 	Name   string
@@ -130,14 +150,13 @@ type Asset struct {
 	Code    string // 四位编码，写在链接里，见 names.go
 	Created int64
 	Updated int64
-	Cleaned *Mark
-	Purged  bool
+	Purged  bool // 从资产库里删除了
+	Removed Removal
 	Holders map[string]Holder // 存着原图的电脑
 	Left    map[string]bool   // 清理了自己那份的电脑
 	Saves   int               // 有几个人存着（不算创建人和管理员），排序用
 
-	leftByAdmin bool
-	named       int // 重放到第几条时用上现在这个名字的，重名时看谁先
+	named int // 重放到第几条时用上现在这个名字的，重名时看谁先
 }
 
 type Look struct {
@@ -145,14 +164,19 @@ type Look struct {
 	ID      string
 	Created int64
 	Updated int64
-	Cleaned *Mark
 	Purged  bool
+	Removed Removal
 }
 
-// Gone：彻底清理了；或者创建人清理以后，存着的人和管理员也都清理了。
-// 管理员的电脑默认存着全部，还没来得及取的也算，不然他没开机时创建人一清理，资产就没了。
-func (a *Asset) Gone() bool {
-	return a.Purged || (a.Cleaned != nil && a.leftByAdmin && len(a.Holders) == 0)
+// PartOf 是一台电脑存着的造型缺了哪几套，只算现在还有的。
+func (s *State) PartOf(asset string, h Holder) Skip {
+	out := Skip{}
+	for _, l := range s.LooksOf(asset) {
+		if h.Skip[l.ID] {
+			out[l.ID] = true
+		}
+	}
+	return out
 }
 
 // Entry 是操作记录里的一行。
@@ -174,13 +198,16 @@ type State struct {
 	Asks   map[string]*Ask     // 正在等的资产 -> 请谁让出哪个名字
 	Names  map[string]string   // 设备 ID -> 最近用的用户名
 	Log    []Entry             // 从旧到新
-	Marks  []MarkEvent         // 每一次清理，按先后
+	Drops  []Removed           // 每一次删除，按先后
 	users  map[string][]string // 现在用着的文件 -> 用到它的资产
 	looks  map[string][]*Look  // 资产 -> 它的造型
 	codes  map[string]string   // 编码 -> 资产
 	admin  string
 	at     int // 重放到第几条
 }
+
+// AllLooks 是一项资产有过的造型，删除了的也算。
+func (s *State) AllLooks(asset string) []*Look { return s.looks[asset] }
 
 // LooksOf 是一项资产现有的造型，从旧到新。
 func (s *State) LooksOf(asset string) []*Look {
@@ -200,13 +227,19 @@ func (s *State) LooksOf(asset string) []*Look {
 }
 
 // FilesOf 是一项资产用到的全部原文件，相同的只列一次。
-func (s *State) FilesOf(asset string) []File {
+func (s *State) FilesOf(asset string) []File { return s.FilesFor(asset, nil) }
+
+// FilesFor 是不要 skip 里的造型时，要存的原文件。
+func (s *State) FilesFor(asset string, skip Skip) []File {
 	a := s.Assets[asset]
 	if a == nil {
 		return nil
 	}
 	all := slices.Clone(a.Voices)
 	for _, l := range s.LooksOf(asset) {
+		if skip[l.ID] {
+			continue
+		}
 		for _, slot := range Slots {
 			all = append(all, l.Files[slot.Key]...)
 		}
@@ -220,7 +253,10 @@ func (s *State) FilesOf(asset string) []File {
 }
 
 // Digest 说明一项资产现在是哪一版：有哪些图，放在哪套造型的哪个图位。存着的电脑记下它，换了就对不上，知道该补、该重新放。
-func (s *State) Digest(asset string) string {
+func (s *State) Digest(asset string) string { return s.DigestFor(asset, nil) }
+
+// DigestFor 是不要 skip 里的造型时的。
+func (s *State) DigestFor(asset string, skip Skip) string {
 	a := s.Assets[asset]
 	if a == nil {
 		return ""
@@ -230,6 +266,9 @@ func (s *State) Digest(asset string) string {
 		fmt.Fprintf(h, "v:%s\n", v.Hash)
 	}
 	for _, l := range s.LooksOf(asset) {
+		if skip[l.ID] {
+			continue
+		}
 		for _, slot := range Slots {
 			for _, f := range l.Files[slot.Key] {
 				fmt.Fprintf(h, "%s/%s:%s\n", l.ID, slot.Key, f.Hash)
@@ -291,11 +330,8 @@ func replay(recs []*Record, admin string) *State {
 		}
 	}
 	for id, a := range s.Assets {
-		if a.Cleaned == nil {
-			delete(a.Left, admin) // 管理员清理自己那份的同时，创建人又取消了清理：没有标记的，管理员总要存着
-		}
-		a.leftByAdmin = a.Left[admin]
-		if !a.Gone() {
+		delete(a.Left, admin) // 管理员的电脑总要存着
+		if !a.Purged {
 			for _, f := range s.FilesOf(id) {
 				s.users[f.Hash] = append(s.users[f.Hash], id)
 			}
@@ -369,6 +405,10 @@ func (s *State) apply(r *Record) (what, target string) {
 		}
 		if (l == nil && mine(r.Key) || l != nil && !l.Purged && l.Asset == d.Asset && s.CanEditLook(author, l)) && brings(pics, s.FilesOf(d.Asset)) {
 			delete(a.Left, author) // 清理过自己那份，又传了图：重新存着，不然新的原图留不住
+			if h, ok := a.Holders[author]; ok && h.Skip[r.Key] {
+				h.Skip = h.Skip.Without(r.Key)
+				a.Holders[author] = h
+			}
 		}
 		if l == nil {
 			if !mine(r.Key) {
@@ -429,40 +469,24 @@ func (s *State) apply(r *Record) (what, target string) {
 			return "新建旧项目", d.Name
 		}
 		return "旧项目改名，原来叫 " + was, d.Name
-	case KindClean, KindPurge:
-		var d MarkData
-		if json.Unmarshal(r.Data, &d) != nil {
+	case KindPurge: // 有项目在用的，创建人不能删，由写的人自己核对：选用算不算数，要有项目的密钥才看得出来
+		gone := Removal{author, store.CleanName(r.Name, store.MaxPersonName), r.Time}
+		if a := s.Assets[r.Key]; a != nil {
+			if a.Purged || !s.CanEdit(author, a.Owner) {
+				return "", ""
+			}
+			a.Purged, a.Removed = true, gone
+			s.Drops = append(s.Drops, Removed{gone, r.id, r.Key, a.Name})
+			return "删除", a.Name
+		}
+		l := s.Looks[r.Key]
+		if l == nil || l.Purged || s.Assets[l.Asset].Purged || !s.CanEditLook(author, l) || len(s.LooksOf(l.Asset)) == 1 { // 最后一套要删整项资产
 			return "", ""
 		}
-		mark := &Mark{By: author, ByName: store.CleanName(r.Name, store.MaxPersonName), At: r.Time, Reason: store.CleanName(d.Reason, 300)}
-		if a := s.Assets[r.Key]; a != nil && !a.Purged {
-			switch {
-			case r.Kind == KindPurge && isAdmin:
-				a.Purged = true
-				return "彻底清理", a.Name
-			case r.Kind == KindClean && s.CanEdit(author, a.Owner):
-				if !d.On { // 重新启用，管理员要重新存全
-					if a.Cleaned != nil {
-						a.named = s.at
-					}
-					clear(a.Left)
-				}
-				mark.Admin = author != a.Owner
-				s.noteMark(r, mark, d.On, a.Name)
-				return setMark(&a.Cleaned, mark, d.On), a.Name
-			}
-		} else if l := s.Looks[r.Key]; l != nil && !l.Purged {
-			name := s.Assets[l.Asset].Name + " / " + l.Name
-			switch {
-			case r.Kind == KindPurge && isAdmin && len(s.LooksOf(l.Asset)) > 1: // 最后一套要清理整项资产
-				l.Purged = true
-				return "彻底清理造型", name
-			case r.Kind == KindClean && s.CanEditLook(author, l):
-				mark.Admin = author != l.Owner && author != s.Assets[l.Asset].Owner
-				s.noteMark(r, mark, d.On, name)
-				return setMark(&l.Cleaned, mark, d.On), name
-			}
-		}
+		l.Purged, l.Removed = true, gone
+		name := s.Assets[l.Asset].Name + " / " + l.Name
+		s.Drops = append(s.Drops, Removed{gone, r.id, r.Key, name})
+		return "删除造型", name
 	case KindHold:
 		asset, _, _ := strings.Cut(r.Key, "/")
 		var d HoldData
@@ -472,7 +496,15 @@ func (s *State) apply(r *Record) (what, target string) {
 		}
 		_, had := a.Holders[author]
 		if d.On {
-			a.Holders[author] = Holder{Name: store.CleanName(r.Name, store.MaxPersonName), Have: store.CleanName(d.Have, 16)}
+			h := Holder{Name: store.CleanName(r.Name, store.MaxPersonName), Have: store.CleanName(d.Have, 16)}
+			if !isAdmin && len(d.Skip) <= maxSkip { // 管理员的电脑总要存全
+				for _, id := range d.Skip {
+					if reLookID.MatchString(id) {
+						h.Skip = h.Skip.With(id)
+					}
+				}
+			}
+			a.Holders[author] = h
 			delete(a.Left, author)
 			if had || isAdmin || author == a.Owner { // 自动存的不写进操作记录
 				return "", ""
@@ -488,21 +520,6 @@ func (s *State) apply(r *Record) (what, target string) {
 	return "", ""
 }
 
-func (s *State) noteMark(r *Record, m *Mark, on bool, name string) {
-	if on {
-		s.Marks = append(s.Marks, MarkEvent{*m, r.id, r.Key, name})
-	}
-}
-
-func setMark(at **Mark, m *Mark, on bool) string {
-	if on {
-		*at = m
-		return "清理"
-	}
-	*at = nil
-	return "取消清理"
-}
-
 // clean 收拾别人写的内容：名字去掉控制字符、截断，文件只认规定的样子。不能用的返回 false。
 func (d *AssetData) clean() bool {
 	d.Name, d.OwnerName = store.CleanName(d.Name, maxName), store.CleanName(d.OwnerName, store.MaxPersonName)
@@ -515,7 +532,7 @@ func (d *LookData) clean() bool {
 	d.Name, d.OwnerName, d.Tags = store.CleanName(d.Name, maxName), store.CleanName(d.OwnerName, store.MaxPersonName), cleanTags(d.Tags)
 	n := 0
 	for slot, list := range d.Files {
-		if !slices.ContainsFunc(Slots, func(s struct{ Key, Name string }) bool { return s.Key == slot }) || (slot != "mood" && len(list) > 1) || !cleanFiles(list, "image/") {
+		if !slices.ContainsFunc(Slots, func(s Slot) bool { return s.Key == slot }) || (slot != "mood" && len(list) > 1) || !cleanFiles(list, "image/") {
 			return false
 		}
 		n += len(list)
@@ -548,7 +565,7 @@ func cleanFiles(list []File, kind string) bool {
 func (s *State) Thumbs() map[string]bool {
 	out := map[string]bool{}
 	for id, a := range s.Assets {
-		if a.Gone() {
+		if a.Purged {
 			continue
 		}
 		for _, f := range s.FilesOf(id) {
@@ -572,7 +589,7 @@ func (s *State) Picked(valid func(*Pick) bool) map[string]map[string]string {
 	}
 	out := map[string]map[string]string{}
 	for _, p := range last {
-		if x := s.Assets[p.Asset]; !p.On || x.Gone() || reOld.MatchString(p.Ref) && s.Old[p.Ref] == "" {
+		if x := s.Assets[p.Asset]; !p.On || x.Purged || reOld.MatchString(p.Ref) && s.Old[p.Ref] == "" {
 			continue
 		}
 		if out[p.Ref] == nil {
@@ -599,7 +616,7 @@ func (s *State) ProjectName(ref string) string {
 
 // Shown 是还在资产库里的资产。
 func (s *State) Shown() []*Asset {
-	return slices.DeleteFunc(slices.Collect(maps.Values(s.Assets)), (*Asset).Gone)
+	return slices.DeleteFunc(slices.Collect(maps.Values(s.Assets)), func(a *Asset) bool { return a.Purged })
 }
 
 // brings 判断 list 里有没有 now 里没有的。
@@ -615,19 +632,4 @@ func (s *State) Users(hash string) []string { return s.users[hash] }
 // usedElsewhere 判断除了 asset，还有没有别的资产用着这个文件。
 func (s *State) usedElsewhere(hash, asset string) bool {
 	return slices.ContainsFunc(s.users[hash], func(id string) bool { return id != asset })
-}
-
-// Dropped 是一项资产里被彻底清理的造型用过的图。别人电脑上已经存着的不能动。
-func (s *State) Dropped(asset string) map[string]bool {
-	out := map[string]bool{}
-	for _, l := range s.looks[asset] {
-		if l.Purged {
-			for _, list := range l.Files {
-				for _, f := range list {
-					out[f.Hash] = true
-				}
-			}
-		}
-	}
-	return out
 }

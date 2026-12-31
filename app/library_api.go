@@ -34,9 +34,9 @@ import (
 //	POST /api/library/assets/{id}         改资料
 //	POST /api/library/looks               新增造型
 //	POST /api/library/looks/{id}          改造型，图片也在这里换
-//	POST /api/library/keep/{id}           {on} 存到本机、清理本机的
-//	POST /api/library/clean/{id}          {on, reason} 创建人或管理员清理、取消清理，资产和造型都用它
-//	POST /api/library/purge/{id}          管理员彻底清理
+//	POST /api/library/keep/{id}           {on} 存到本机、清理本机的，资产和造型都用它。{stop} 取消正在进行的下载
+//	POST /api/library/purge/{id}          创建人或管理员从资产库里删除，资产和造型都用它
+//	POST /api/library/gone/{id}           {on} 资产库里删除以后，本机这份清理还是保留
 //	POST /api/library/owner               {ids, owner} 管理员分配创建人
 //	POST /api/library/picks               {project, add, remove} 项目选用资产。project 是 pid，管理员也可以用 ref
 //	POST /api/library/old                 {name} 管理员新建旧项目
@@ -45,7 +45,7 @@ import (
 //	POST /api/library/notes               {ids} 通知看过了
 //	GET  /api/library/thumb/{hash}        小图
 //	GET  /api/library/file/{hash}         原图、音频，本机没有时从有的人那里转过来
-//	POST /api/library/open/{id}           在访达里打开本机存着的
+//	POST /api/library/open/{id}           在访达里打开本机存着的，all 是“资产保存”，home 是整个「资产库」
 
 const (
 	maxImageFile = 200 << 20
@@ -63,6 +63,7 @@ type holderView struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Current bool   `json:"current"` // 存的是现在这一版
+	Part    bool   `json:"part"`    // 只存了一部分造型，或者还没存全
 	Online  bool   `json:"online"`
 }
 
@@ -87,13 +88,12 @@ type assetView struct {
 	Created   int64          `json:"created"`
 	Updated   int64          `json:"updated"`
 	CanEdit   bool           `json:"canEdit"`
-	Mine      bool           `json:"mine"` // 自己创建的，或者上传过里面的造型
-	Cleaned   *library.Mark  `json:"cleaned"`
+	Mine      bool           `json:"mine"`     // 自己创建的，或者上传过里面的造型
 	Projects  []string       `json:"projects"` // 哪些项目在用，项目标记
 	Holders   []holderView   `json:"holders"`
 	Safe      bool           `json:"safe"`  // 管理员的电脑已经收全
 	Saves     int            `json:"saves"` // 有几个人下载了
-	Local     string         `json:"local"` // 本机：saved 存着，old 存着旧的一版，leaving 等管理员收全后删掉，空的是没存
+	Local     string         `json:"local"` // 本机：saved 存着，part 只存了一部分造型，old 存着旧的一版，leaving 等管理员收全后删掉，空的是没存
 	Auto      bool           `json:"auto"`  // 本机自动存，不用点下载
 	Job       *jobView       `json:"job"`   // 正在存到本机
 	Size      int64          `json:"size"`  // 原图一共多大
@@ -111,7 +111,7 @@ type lookView struct {
 	Updated   int64                     `json:"updated"`
 	CanEdit   bool                      `json:"canEdit"`
 	Mine      bool                      `json:"mine"`
-	Cleaned   *library.Mark             `json:"cleaned"`
+	Local     string                    `json:"local"`  // 本机：saved 存着，leaving 等管理员收全后删掉，空的是没存
 	Rated     bool                      `json:"rated"`  // 参加评分
 	Head      *rating.Cell              `json:"head"`   // 人像分，还没上榜是空的
 	Mood      *rating.Cell              `json:"mood"`   // 氛围分
@@ -238,24 +238,27 @@ func (a *App) libraryView() *libraryView {
 		}
 	}
 	for _, x := range s.Shown() {
-		digest := s.Digest(x.ID)
 		av := assetView{
 			ID: x.ID, Code: x.Code, Name: x.Name, Gender: x.Gender, Style: x.Style, Age: x.Age, Voice: x.Voice, Tags: orEmpty(x.Tags), Voices: orEmpty(x.Voices),
 			Owner: x.Owner, OwnerName: name(x.Owner, x.OwnerName), Created: x.Created, Updated: x.Updated,
-			CanEdit: s.CanEdit(me, x.Owner), Mine: s.Uploaded(me, x.ID), Cleaned: x.Cleaned, Projects: orEmpty(using[x.ID]),
+			CanEdit: s.CanEdit(me, x.Owner), Mine: s.Uploaded(me, x.ID), Projects: orEmpty(using[x.ID]),
 			Holders: []holderView{}, Safe: s.Safe(x.ID), Saves: x.Saves, Auto: a.keeps(s, x),
 		}
 		slices.Sort(av.Projects)
 		for id, h := range x.Holders {
-			av.Holders = append(av.Holders, holderView{id, name(id, h.Name), h.Have == digest, online[id]})
+			part := s.PartOf(x.ID, h)
+			av.Holders = append(av.Holders, holderView{id, name(id, h.Name), h.Have == s.DigestFor(x.ID, part), h.Have == "" || len(part) > 0, online[id]})
 		}
 		slices.SortFunc(av.Holders, func(x, y holderView) int { return cmp.Or(strings.Compare(x.Name, y.Name), strings.Compare(x.ID, y.ID)) })
 		for _, f := range s.FilesOf(x.ID) {
 			av.Size += f.Size
 		}
 		h, holds := x.Holders[me]
+		skip := s.PartOf(x.ID, h)
 		switch {
-		case holds && h.Have == digest:
+		case holds && h.Have == s.DigestFor(x.ID, skip) && len(skip) > 0:
+			av.Local = "part"
+		case holds && h.Have == s.DigestFor(x.ID, skip):
 			av.Local = "saved"
 		case holds:
 			av.Local = "old"
@@ -270,7 +273,13 @@ func (a *App) libraryView() *libraryView {
 			lv := lookView{
 				ID: k.ID, Asset: x.ID, Name: k.Name, Tags: orEmpty(k.Tags), Files: map[string][]library.File{},
 				Owner: k.Owner, OwnerName: name(k.Owner, k.OwnerName), Created: k.Created, Updated: k.Updated,
-				CanEdit: s.CanEditLook(me, k), Mine: k.Owner == me, Cleaned: k.Cleaned,
+				CanEdit: s.CanEditLook(me, k), Mine: k.Owner == me,
+			}
+			if (holds || x.Left[me] || av.Auto) && files.HasLook(k) {
+				lv.Local = "saved"
+				if x.Left[me] || skip[k.ID] {
+					lv.Local = "leaving"
+				}
 			}
 			for _, slot := range library.Slots {
 				lv.Files[slot.Key] = orEmpty(k.Files[slot.Key])
@@ -489,11 +498,11 @@ func onlyHere(s *library.State, id, slot string, before, list []library.File) er
 		}
 		for _, other := range s.Users(f.Hash) {
 			x := s.Assets[other]
-			if other == id || x.Cleaned != nil {
+			if other == id {
 				continue
 			}
 			for _, l := range s.LooksOf(other) {
-				if l.Cleaned == nil && slices.ContainsFunc(l.Files[slot], same) {
+				if slices.ContainsFunc(l.Files[slot], same) {
 					return fmt.Errorf("「%s」这张图已经在「%s」里了", f.Name, x.Name)
 				}
 			}
@@ -611,7 +620,7 @@ var (
 )
 
 func shownAsset(s *library.State, id string) *library.Asset {
-	if x := s.Assets[id]; x != nil && !x.Gone() {
+	if x := s.Assets[id]; x != nil && !x.Purged {
 		return x
 	}
 	return nil
@@ -695,82 +704,163 @@ func holdOff(asset, me string) library.Change {
 	return library.Change{Kind: library.KindHold, Key: library.HoldKey(asset, me), Data: library.HoldData{}}
 }
 
-// keep 把一项资产存到本机（on），或者清理本机存着的。
+// errAlwaysKept：管理员的电脑不能只清理本机的。
+var errAlwaysKept = errors.New("管理员的电脑存着全部资产，是最后的备份，不能只清理本机的")
+
+// keep 把一项资产、或者里面的一套造型存到本机（on），或者清理本机存着的。资产库里的不受影响。
 func (a *App) keep(id string, on bool) error {
 	lib, _ := a.lib.now()
 	if lib == nil {
 		return errNoLibrary
 	}
 	s, me := lib.State(), a.me().ID
-	x := shownAsset(s, id)
-	if x == nil {
+	asset := id
+	l := shownLook(s, id)
+	if l != nil {
+		asset = l.Asset
+	} else if shownAsset(s, id) == nil {
 		return errNoAsset
 	}
-	if on {
-		err := a.lib.askDownload(id, true)
-		a.lib.wake()
-		return err
+	if !on && a.isLibraryAdmin() {
+		return errAlwaysKept
 	}
-	if a.isLibraryAdmin() && x.Cleaned == nil {
-		return errors.New("管理员的电脑存着全部资产，是最后的备份。不要这项资产的话，请清理资产")
+	off := false // 整项都不要了
+	err := a.libCommit(func(s *library.State) ([]library.Change, error) {
+		x := shownAsset(s, asset)
+		if x == nil {
+			return nil, errNoAsset
+		}
+		h, holds := x.Holders[me]
+		if !on && !holds && !a.keeps(s, x) {
+			return nil, nil // 本来就没存
+		}
+		skip := s.PartOf(asset, h)
+		all := library.Skip{}
+		for _, k := range s.LooksOf(asset) {
+			all = all.With(k.ID)
+		}
+		switch {
+		case l == nil && on: // 整项都要
+			if len(skip) == 0 {
+				return nil, nil // 没存过的，存全了再写记录
+			}
+			skip = nil
+		case l != nil && on: // 只要这一套；已经存着几套的，加上它
+			if !holds && !a.keeps(s, x) {
+				skip = all
+			}
+			skip = skip.Without(l.ID)
+			if holds && !h.Skip[l.ID] {
+				return nil, nil
+			}
+		case l != nil:
+			skip = skip.With(l.ID)
+			off = len(skip) == len(all)
+		default:
+			off = true
+		}
+		if off {
+			return []library.Change{holdOff(asset, me)}, nil
+		}
+		have := ""
+		if !on && h.Have == s.DigestFor(asset, s.PartOf(asset, h)) {
+			have = s.DigestFor(asset, skip) // 只是少了一套，剩下的还是全的
+		}
+		return []library.Change{a.hold(s, asset, have, skip)}, nil
+	})
+	if err == nil && (on || off) {
+		err = a.lib.askDownload(asset, on)
+	}
+	a.lib.wake()
+	return err
+}
+
+// stopKeep 是取消正在进行的下载：已经存好的造型留着，一套都没有的就当没下载过。
+func (a *App) stopKeep(id string) error {
+	lib, files := a.lib.now()
+	if lib == nil {
+		return errNoLibrary
 	}
 	if err := a.lib.askDownload(id, false); err != nil {
 		return err
 	}
-	_, holds := x.Holders[me]
-	if !holds && !a.keeps(s, x) {
-		a.lib.wake()
-		return nil
-	}
-	return a.libCommit(func(*library.State) ([]library.Change, error) { return []library.Change{holdOff(id, me)}, nil })
+	defer a.lib.wake()
+	return a.libCommit(func(s *library.State) ([]library.Change, error) {
+		x := shownAsset(s, id)
+		if x == nil {
+			return nil, errNoAsset
+		}
+		skip, some := library.Skip{}, false
+		for _, l := range s.LooksOf(id) {
+			if one := len(files.Missing(s, id, others(s, l))); one > 0 || !files.HasLook(l) {
+				skip = skip.With(l.ID)
+			} else {
+				some = true
+			}
+		}
+		switch _, holds := x.Holders[a.me().ID]; {
+		case some:
+			return []library.Change{a.hold(s, id, s.DigestFor(id, skip), skip)}, nil
+		case holds:
+			return []library.Change{holdOff(id, a.me().ID)}, nil
+		}
+		return nil, nil
+	})
 }
 
-// clean 是创建人或管理员清理（只做标记）。清理整项资产时，自己存着的那份也一起清理；取消时重新存。
-func (a *App) clean(id string, on bool, reason string) error {
-	reason, err := checkText("原因", reason, 300, false)
-	if err != nil {
-		return err
+// others 是除了 l 以外的造型。
+func others(s *library.State, l *library.Look) library.Skip {
+	out := library.Skip{}
+	for _, k := range s.LooksOf(l.Asset) {
+		if k != l {
+			out = out.With(k.ID)
+		}
 	}
+	return out
+}
+
+// purge 是从资产库里删除，创建人和管理员能做。项目正在用的资产，创建人不能删，免得别人的项目里突然少了演员。
+// 自己电脑上的那份移到废纸篓；别人下载过的先留着，问他要不要清理，见 answerGone。
+func (a *App) purge(id string) error {
 	me := a.me().ID
 	return a.libCommit(func(s *library.State) ([]library.Change, error) {
-		mark := library.Change{Kind: library.KindClean, Key: id, Data: library.MarkData{On: on, Reason: reason}}
 		if l := shownLook(s, id); l != nil {
-			if !s.CanEditLook(me, l) {
-				return nil, errNotMine
+			switch {
+			case !s.CanEditLook(me, l):
+				return nil, errNotYours
+			case len(s.LooksOf(l.Asset)) == 1:
+				return nil, errors.New("这是最后一套造型，请直接删除整项资产")
 			}
-			return []library.Change{mark}, nil
+		} else {
+			x := shownAsset(s, id)
+			switch {
+			case x == nil:
+				return nil, errNoAsset
+			case !s.CanEdit(me, x.Owner):
+				return nil, errNotYours
+			}
+			if !a.isLibraryAdmin() {
+				for ref, assets := range s.Picked(a.validPick()) {
+					if name, ok := assets[id]; ok {
+						return nil, fmt.Errorf("项目「%s」正在用这项资产，请先从项目里移出，或者请管理员删除", cmp.Or(a.refName(ref), name))
+					}
+				}
+			}
 		}
-		x := shownAsset(s, id)
-		switch {
-		case x == nil:
-			return nil, errNoAsset
-		case !s.CanEdit(me, x.Owner):
-			return nil, errNotMine
-		case !on && x.Cleaned != nil && (s.NameHolder(x.Name, id) != nil || s.NameKept(x.Name, id)): // 清理以后名字让给别人了
-			return nil, fmt.Errorf("「%s」这个名字已经给别的资产用了，请先编辑这项资产、换个名字，再恢复", x.Name)
-		case !on:
-			return []library.Change{mark}, nil
-		case x.Cleaned != nil: // 创建人已经清理过，管理员再清理自己这份
-			return []library.Change{holdOff(id, me)}, nil
-		}
-		return []library.Change{mark, holdOff(id, me)}, nil
+		return []library.Change{{Kind: library.KindPurge, Key: id, Data: library.PurgeData{On: true}}}, nil
 	})
 }
 
-func (a *App) purge(id string) error {
-	if !a.isLibraryAdmin() {
-		return errAdmin
-	}
-	return a.libCommit(func(s *library.State) ([]library.Change, error) {
-		if l := shownLook(s, id); l != nil {
-			if len(s.LooksOf(l.Asset)) == 1 {
-				return nil, errors.New("这是最后一套造型，请直接彻底清理整项资产")
-			}
-		} else if shownAsset(s, id) == nil {
-			return nil, errNoAsset
+var errNotYours = errors.New("只有创建人和管理员可以删除")
+
+// refName 是自己参加的项目现在的名称。
+func (a *App) refName(ref string) string {
+	for _, pj := range a.active() {
+		if pj.linkRef() == ref {
+			return pj.config().Name
 		}
-		return []library.Change{{Kind: library.KindPurge, Key: id, Data: library.MarkData{On: true}}}, nil
-	})
+	}
+	return ""
 }
 
 // giveTo 是管理员分配创建人。原来由前一个创建人上传的造型一起换，新创建人的电脑会自动存一份。
@@ -978,7 +1068,9 @@ func (a *App) apiLibraryOpen(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dir := filepath.Join(files.Root(), library.SavedDir)
-	if id := r.PathValue("id"); id != "all" {
+	if id := r.PathValue("id"); id == "home" {
+		dir = files.Root()
+	} else if id != "all" {
 		if dir = files.Folder(id); dir == "" {
 			httpErr(w, errors.New("这项资产没有存在本机"), http.StatusNotFound)
 			return
@@ -1046,8 +1138,8 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		return nil, a.editLook(r.PathValue("id"), b)
 	})
 	type small struct {
-		On      bool     `json:"on"`
-		Reason  string   `json:"reason"`
+		On      bool `json:"on"`
+		Stop    bool
 		IDs     []string `json:"ids"`
 		Owner   string   `json:"owner"`
 		Project string   `json:"project"`
@@ -1065,8 +1157,13 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 			return nil, h(r.PathValue("id"), b)
 		})
 	}
-	act("keep/{id}", func(id string, b small) error { return a.keep(id, b.On) })
-	act("clean/{id}", func(id string, b small) error { return a.clean(id, b.On, b.Reason) })
+	act("keep/{id}", func(id string, b small) error {
+		if b.Stop {
+			return a.stopKeep(id)
+		}
+		return a.keep(id, b.On)
+	})
+	act("gone/{id}", func(id string, b small) error { return a.answerGone(id, b.On) })
 	act("purge/{id}", func(id string, _ small) error { return a.purge(id) })
 	act("owner", func(_ string, b small) error { return a.giveTo(b.IDs, b.Owner) })
 	act("picks", func(_ string, b small) error { return a.pickAssets(b.Project, b.Add, b.Remove) })

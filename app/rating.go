@@ -127,7 +127,7 @@ func (a *App) rateEngine() (*rating.Engine, *library.State, error) {
 
 // canRate：非人不参加评分，清理了的退出评分。
 func canRate(x *library.Asset) bool {
-	return x.Cleaned == nil && (x.Gender == "男" || x.Gender == "女") && slices.Contains(styles, x.Style)
+	return (x.Gender == "男" || x.Gender == "女") && slices.Contains(styles, x.Style)
 }
 
 // ratedPics 列出参加评分的图和造型。同一项资产的几套造型沿用同一张头部，只算一张。
@@ -142,9 +142,6 @@ func ratedPics(s *library.State) (pics []rating.Pic, looks []rating.Look) {
 		}
 		at := map[string]int{}
 		for _, l := range s.LooksOf(x.ID) {
-			if l.Cleaned != nil {
-				continue
-			}
 			look := rating.Look{ID: l.ID, Asset: x.ID, Style: x.Style, Gender: x.Gender}
 			add := func(kind, hash string) {
 				pool := rating.PoolOf(kind, x.Style, x.Gender)
@@ -634,7 +631,7 @@ type picScore struct {
 
 // fillScores 给一套造型填上人像分、氛围分和每张图的分数。
 func (v *lookView) fillScores(t *rating.Table, x *library.Asset, k *library.Look) {
-	v.Rated = canRate(x) && k.Cleaned == nil
+	v.Rated = canRate(x)
 	v.Scores = map[string]picScore{}
 	if t == nil || !v.Rated {
 		return

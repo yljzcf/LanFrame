@@ -26,7 +26,7 @@ function setState(next) {
     ...next,
     byId: new Map(next.assets.map((a) => [a.id, a])),
     byCode: new Map(next.assets.map((a) => [a.code, a])),
-    byName: Map.groupBy([...next.assets].filter((a) => !a.cleaned).sort((x, y) => x.created - y.created), (a) => nameKey(a.name)), // 清理了的不占名字
+    byName: Map.groupBy([...next.assets].sort((x, y) => x.created - y.created), (a) => nameKey(a.name)),
     lookById: new Map(next.looks.map((l) => [l.id, l])),
     looksOf: (id) => byLook.get(id) ?? [], // 从旧到新
     person: new Map(next.people.map((p) => [p.id, p])),
@@ -94,15 +94,19 @@ function topbar(page, side, results) {
     <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}${tab('rate', '评分')}</nav>
     ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico(results === undefined ? 'folder' : 'settings', 15)}${results === undefined ? '项目' : '筛选'}</button>` : ''}
     <span class="spacer"></span>
-    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('rating', 'star', '评分管理') + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}${notesBtn()}</nav>
-    <button type="button" class="me" data-act="me" title="用户名、设备码 ${esc(S.me.code)}、「资产库」文件夹">${ico('user', 15)}<span>${esc(S.me.name)}</span></button></header>`;
+    <span class="me" title="设备码 ${esc(S.me.code)}，重名时用来区分">${esc(S.me.name)}</span>
+    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('rating', 'star', '评分管理') + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}${notesBtn()}${btn('settings', '设置', 'data-act="setup" title="「资产库」文件夹、用户名、程序版本和更新"')}</nav></header>`;
 }
 
 function banners() {
   const bar = (key, text, button = '', cls = 'bad') => `<div class="banner ${cls}" role="alert" data-key="${key}"><span class="grow">${text}</span>${button}</div>`;
+  const [news, buttons] = updateBanner();
+  const gone = S.notes.filter((n) => n.kind === 'gone').length;
   return [
-    fails >= 3 && bar('off', '连不上程序，可能已经退出了。请重新打开程序，这里会自动恢复。没保存的内容还在，先别关网页。'),
+    news && bar('update', esc(news), buttons, 'news'),
+    fails >= 3 && !updatingTo && bar('off', '连不上程序，可能已经退出了。请重新打开程序，这里会自动恢复。没保存的内容还在，先别关网页。'),
     !S.ready && S.error && bar('home', esc(S.error), btn('folder', '指定', 'data-act="move-home" title="重新指定「资产库」文件夹在哪"')),
+    gone && bar('gone', `你下载过的 ${gone} 项已经从资产库里删除，要不要清理本机的？`, btn('search', '查看', 'data-act="notes" title="逐项选清理还是保留"'), ''),
     S.low && bar('low', '磁盘快满了，自动存的资产先停下了。腾出空间以后会接着存。', '<a href="#/storage">看看占了多少</a>', ''),
   ].filter(Boolean).join('');
 }
@@ -165,6 +169,7 @@ function render() {
   watchCards();
   paintBatch();
   paintCols();
+  paintLooks();
   mountRater();
   for (const d of [...dialogs]) d.paint();
 }
@@ -216,6 +221,7 @@ async function begin() {
   let ready = false;
   const poll = async () => {
     await refresh();
+    askHere();
     if (!S || !S.ready || ready) return;
     ready = true; // 资料第一次读到以后，才打开地址里说的窗口
     enter();

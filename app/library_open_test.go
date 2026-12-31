@@ -1,7 +1,9 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -129,5 +131,47 @@ func TestLibraryStaysHiddenUntilOpened(t *testing.T) {
 		if !strings.Contains(home(b), "lib-main.js") {
 			t.Error("重启以后还是开放的")
 		}
+	}
+}
+
+// 两边的“设置”都用 /api/here：没开放时不提「资产库」文件夹，不影响正在看的项目，别的电脑读不到。
+func TestHere(t *testing.T) {
+	all := libTeam(t, "莫", "小林")
+	mo, lin := all[0], all[1]
+	type here struct {
+		Home, Version, OS string
+		Me                struct{ ID, Code, Name string }
+		Update            *updateState
+	}
+	get := func(a *App) (h here) {
+		t.Helper()
+		if err := json.Unmarshal(localDo(a, http.MethodGet, "/api/here", "").Body.Bytes(), &h); err != nil {
+			t.Fatal(err)
+		}
+		return h
+	}
+	for _, a := range all {
+		if err := a.editConfig(func(c *Config) { c.LibraryDir = "/库" }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h := get(mo); h.Home != "/库" || h.Version != version || h.Me.Name != "莫" || h.Me.Code != store.DeviceCode(mo.me().ID) || h.Update == nil {
+		t.Errorf("管理员：%+v", h)
+	}
+	if err := lin.editConfig(func(c *Config) { c.LibraryOpen = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if h := get(lin); h.Home != "" || h.Me.Name != "小林" {
+		t.Errorf("还没开放的同事不该看到「资产库」文件夹：%+v", h)
+	}
+	lin.viewing = "正在看的"
+	if get(lin); lin.viewing != "正在看的" {
+		t.Error("不该改正在看哪个项目")
+	}
+	r := httptest.NewRequest(http.MethodGet, "http://192.168.1.2:28380/api/here", nil)
+	r.RemoteAddr = "192.168.1.9:5000"
+	w := httptest.NewRecorder()
+	if mo.routes().ServeHTTP(w, r); w.Code == http.StatusOK {
+		t.Error("别的电脑不该读得到")
 	}
 }

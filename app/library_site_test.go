@@ -31,14 +31,12 @@ func TestSiteIsReadOnly(t *testing.T) {
 	id := got["id"]
 	linkAll(t, all...)
 	settleLibs(all...)
-	ok(t, lin, "clean/"+id, obj{"on": true, "reason": "不用了"})
-	settleLibs(all...)
 	if w := visit(mo, "GET", "/", phone); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "lib-main.js") || w.Header().Get("Content-Security-Policy") == "" {
 		t.Fatalf("手机打开：%d", w.Code)
 	}
 	w := visit(mo, "GET", "/api/library", phone)
 	var v libraryView
-	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || !v.Readonly || len(v.Assets) != 1 || v.Assets[0].OwnerName != "小林" || v.Assets[0].Cleaned.Reason != "不用了" {
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || !v.Readonly || len(v.Assets) != 1 || v.Assets[0].OwnerName != "小林" || v.Looks[0].Local != "" {
 		t.Fatalf("%v %s", err, w.Body.String())
 	}
 	for _, secret := range []string{mo.me().ID, lin.me().ID, mo.config().LibraryDir + "x", "\"canEdit\":true", "\"mine\":true"} {
@@ -88,16 +86,16 @@ func TestSiteDownload(t *testing.T) {
 		names = append(names, f.Name)
 		in, _ := f.Open()
 		b, _ := io.ReadAll(in)
-		if want := map[bool][]byte{true: red, false: blue}[strings.Contains(f.Name, "头部")]; !bytes.Equal(b, want) {
+		if want := map[bool][]byte{true: red, false: blue}[strings.Contains(f.Name, "HEAD")]; !bytes.Equal(b, want) {
 			t.Errorf("%s 的内容不对", f.Name)
 		}
 	}
-	if !slices.Equal(names, []string{"林_晚 1/日常/头部正视图.png", "林_晚 1/日常/氛围图.png"}) {
+	if !slices.Equal(names, []string{"林_晚 1/日常/林_晚 1_日常_HEAD.png", "林_晚 1/日常/林_晚 1_日常_PIC1.png"}) {
 		t.Errorf("%v", names)
 	}
 	mo.commitMark(t, library.KindPurge, id)
 	if w := visit(mo, "GET", "/api/library/download/"+id, phone); w.Code != http.StatusNotFound {
-		t.Errorf("清理掉的：%d", w.Code)
+		t.Errorf("删除掉的：%d", w.Code)
 	}
 }
 

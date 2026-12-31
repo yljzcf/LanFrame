@@ -20,7 +20,7 @@ const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
 const AUDIO_ACCEPT = 'audio/*,.mp3,.wav,.m4a,.aac,.ogg,.flac';
 const MIN_LOOK_IMAGES = '每套造型至少保留一张头部正视图或氛围图';
 
-const splitTags = (s = '') => [...new Set(s.split(/[,，、\n]/).map((t) => t.trim()).filter(Boolean))];
+const splitTags = (s = '') => [...new Set(s.split(/[,，、;；\n]/).map((t) => t.trim()).filter(Boolean))];
 
 // guessSlot 按文件名猜图位，例如“林晚_头部三视图.png”
 function guessSlot(fileName) {
@@ -35,7 +35,7 @@ function guessSlot(fileName) {
 // uniqueFiles 去掉重复选的同一个文件
 const uniqueFiles = (list) => list.filter((f, i) => list.findIndex((x) => x.hash === f.hash) === i);
 
-// clearRule 决定一个图位的图能不能直接清理：free 可以，confirm 先问一句，blocked 是最后一张主图，不行
+// clearRule 决定一个图位的图能不能直接移除：free 可以，confirm 先问一句，blocked 是最后一张主图，不行
 function clearRule(files, slot) {
   if (!MAIN_SLOTS.includes(slot)) return 'free';
   if (files.headFront.length + files.mood.length <= 1) return 'blocked';
@@ -46,7 +46,7 @@ function clearRule(files, slot) {
 const assetLink = (a, query) => `#/c/${a.code}${query ? `?${esc(new URLSearchParams(query))}` : ''}`;
 const findAsset = (S, key = '') => S.byId.get(key) ?? S.byCode.get(key.toUpperCase());
 
-const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'new', mine: false };
+const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'random', mine: false }; // 默认随机，每次打开都先看到不一样的（用户定的）
 const hasFilters = (f) => !!(f.q || f.gender || f.style || f.project || f.tag || f.mine);
 const byName = (a, b) => a.localeCompare(b, 'zh', { numeric: true });
 
@@ -146,22 +146,19 @@ function myAssets(lib) {
     const owner = a.owner === me;
     const mine = (looks.get(a.id) ?? []).filter((l) => owner || l.owner === me).sort((x, y) => x.created - y.created);
     if (!owner && !mine.length) return [];
-    // 头部正视图和氛围图有一张就不算缺图，两张都有更好；其他图位是加分项，不提醒。清理了的不用再补
-    const suggest = a.cleaned ? [] : mine.filter((l) => !l.cleaned)
-      .map((look) => ({ look, slots: MAIN_SLOTS.filter((s) => !look.files[s].length) })).filter((x) => x.slots.length);
+    // 头部正视图和氛围图有一张就不算缺图，两张都有更好；其他图位是加分项，不提醒
+    const suggest = mine.map((look) => ({ look, slots: MAIN_SLOTS.filter((s) => !look.files[s].length) })).filter((x) => x.slots.length);
     return [{ a, owner, looks: mine, suggest, at: Math.max(a.updated, ...mine.map((l) => l.updated)) }];
   }).sort((x, y) => y.at - x.at);
 }
 
-// savedAssets 是「我下载的」：不是自己的、存在本机的，创建人已清理的排在前面。
-// 管理员的电脑自动存着全部，只列创建人已清理、等他也清理的
-const savedAssets = (lib) => lib.assets.filter((a) => (a.local || a.job) && !a.mine && (lib.me.admin ? a.cleaned : true))
-  .sort((x, y) => !!y.cleaned - !!x.cleaned || y.updated - x.updated);
+// savedAssets 是「我下载的」：不是自己的、存在本机的。管理员的电脑自动存着全部，不用列
+const savedAssets = (lib) => (lib.me.admin ? [] : lib.assets.filter((a) => (a.local || a.job) && !a.mine).sort((x, y) => y.updated - x.updated));
 
 // existingHeads 是这项资产已有的头部，同一张图只列一次
 function existingHeads(looks) {
   const heads = new Map();
-  for (const l of looks.filter((x) => !x.cleaned).sort((x, y) => x.created - y.created)) {
+  for (const l of [...looks].sort((x, y) => x.created - y.created)) {
     const key = [l.files.headFront[0]?.hash, l.files.headTurn[0]?.hash].join();
     if (key !== ',' && !heads.has(key)) heads.set(key, l);
   }
@@ -169,15 +166,15 @@ function existingHeads(looks) {
 }
 
 // keepState 是一项资产存在本机的情况，决定下载按钮的样子：
-//   none 没存；soon 会自动存，还没开始；busy 正在存；error 没存成，会再试；saved 存着；old 存着旧的一版；leaving 等着删
+//   none 没存；soon 会自动存，还没开始；busy 正在存；error 没存成，会再试；saved 存着；part 只存了几套造型；old 存着旧的一版；leaving 等着删
 function keepState(a) {
   if (a.local === 'leaving') return 'leaving';
   if (a.job) return a.job.error ? 'error' : 'busy';
-  if (a.local === 'saved') return 'saved';
+  if (a.local === 'saved' || a.local === 'part') return a.local;
   if (a.auto) return 'soon';
   return a.local === 'old' ? 'old' : 'none';
 }
-// 管理员的电脑是最后的备份，资产没清理过就不能只清理本机的
-const canDropLocal = (a, admin) => ['saved', 'old'].includes(a.local) && (!admin || !!a.cleaned);
+// 管理员的电脑是最后的备份，不能只清理本机的
+const canDropLocal = (a, admin) => !admin && ['saved', 'part', 'old'].includes(a.local);
 
 const minus = (a, b) => a.filter((x) => !b.includes(x));

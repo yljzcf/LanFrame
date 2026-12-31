@@ -74,12 +74,12 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	if err := f.Place(p.lib.State(), a, nil, os.RemoveAll); err != nil {
 		t.Fatal(err)
 	}
-	want := "林_晚/声线试听/试音.wav\n林_晚/造型 1 (2)/头部正视图.png\n林_晚/造型 1/头部正视图.png\n林_晚/造型 1/氛围图.png\n林_晚/造型 1/氛围图_2.png"
+	want := "林_晚/声线试听/林_晚_VOICE.wav\n林_晚/造型 1 (2)/林_晚_造型 1 (2)_HEAD.png\n林_晚/造型 1/林_晚_造型 1_HEAD.png\n林_晚/造型 1/林_晚_造型 1_PIC1.png\n林_晚/造型 1/林_晚_造型 1_PIC2.png"
 	if got := tree(root); got != want {
 		t.Fatalf("放成了：\n%s", got)
 	}
-	if left, _ := os.ReadDir(f.meta(stageDir)); len(left) != 0 || len(f.Missing(p.lib.State(), a)) != 0 {
-		t.Errorf("暂存里还剩 %d 个，缺 %d 个", len(left), len(f.Missing(p.lib.State(), a)))
+	if left, _ := os.ReadDir(f.meta(stageDir)); len(left) != 0 || len(f.Missing(p.lib.State(), a, nil)) != 0 {
+		t.Errorf("暂存里还剩 %d 个，缺 %d 个", len(left), len(f.Missing(p.lib.State(), a, nil)))
 	}
 
 	// 改名后文件夹不变；换下的图不留；重新打开还认得
@@ -95,7 +95,7 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := tree(root)
-	if got != "林_晚/声线试听/试音.wav\n林_晚/造型 1 (2)/头部正视图.png\n林_晚/造型 1/头部正视图.png\n林_晚/造型 1/氛围图.png" {
+	if got != "林_晚/声线试听/林_晚_VOICE.wav\n林_晚/造型 1 (2)/林_晚_造型 1 (2)_HEAD.png\n林_晚/造型 1/林_晚_造型 1_HEAD.png\n林_晚/造型 1/林_晚_造型 1_PIC1.png" {
 		t.Errorf("放成了：\n%s", got)
 	}
 	if _, ok := f.Path(mood.Hash); ok {
@@ -106,9 +106,9 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	}
 
 	// 用户改过的不当成原图，也不盖掉
-	at := f.abs("林_晚/造型 1/氛围图.png")
+	at := f.abs("林_晚/造型 1/林_晚_造型 1_PIC1.png")
 	os.WriteFile(at, []byte("我改过"), 0o644)
-	if _, ok := f.Path(x.Hash); ok || len(f.Missing(p.lib.State(), a)) != 1 {
+	if _, ok := f.Path(x.Hash); ok || len(f.Missing(p.lib.State(), a, nil)) != 1 {
 		t.Error("改过的不能当成原图")
 	}
 	os.WriteFile(f.PartPath(x.Hash), green, 0o644)
@@ -118,7 +118,7 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	if err := f.Place(p.lib.State(), a, nil, os.RemoveAll); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := os.ReadFile(at); string(b) != "我改过" || len(f.Missing(p.lib.State(), a)) != 0 {
+	if b, _ := os.ReadFile(at); string(b) != "我改过" || len(f.Missing(p.lib.State(), a, nil)) != 0 {
 		t.Errorf("用户改过的被盖掉了，或者没有重新放好：%s\n%s", b, tree(root))
 	}
 
@@ -133,10 +133,10 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	if err := f.Drop(p.lib.State(), a, os.RemoveAll); err != nil {
 		t.Fatal(err)
 	}
-	if got := tree(root); got != "林_晚/我的笔记.txt\n林_晚/造型 1/氛围图.png" {
+	if got := tree(root); got != "林_晚/我的笔记.txt\n林_晚/造型 1/林_晚_造型 1_PIC1.png" {
 		t.Errorf("清理后剩下：\n%s", got)
 	}
-	if f.Folder(a) != "" || len(f.Missing(p.lib.State(), a)) != 3 {
+	if f.Folder(a) != "" || len(f.Missing(p.lib.State(), a, nil)) != 3 {
 		t.Error("清理后不该还算存着")
 	}
 }
@@ -164,7 +164,7 @@ func TestFilesFollowEditsWithoutCopies(t *testing.T) {
 	}
 	d.Files = map[string][]File{"headFront": {red}, "bodyFront": {blue}}
 	p.do(t, Change{Kind: KindLook, Key: l, Data: d})
-	if got := place(); got != "林晚/造型 1/全身正视图.png\n林晚/造型 1/头部正视图.png" {
+	if got := place(); got != "林晚/造型 1/林晚_造型 1_BODY.png\n林晚/造型 1/林晚_造型 1_HEAD.png" {
 		t.Errorf("换图位：\n%s", got)
 	}
 	// 两张对换：都还在，内容跟着图位走
@@ -172,7 +172,7 @@ func TestFilesFollowEditsWithoutCopies(t *testing.T) {
 		d.Files = files
 		p.do(t, Change{Kind: KindLook, Key: l, Data: d})
 		place()
-		for key, name := range map[string]string{"headFront": "头部正视图", "bodyFront": "全身正视图"} {
+		for key, name := range map[string]string{"headFront": "林晚_造型 1_HEAD", "bodyFront": "林晚_造型 1_BODY"} {
 			if got, _ := hashFile(f.abs("林晚/造型 1/" + name + ".png")); got != files[key][0].Hash {
 				t.Errorf("%s 的内容不对", name)
 			}
@@ -187,7 +187,7 @@ func TestFilesFollowEditsWithoutCopies(t *testing.T) {
 	d.Files = map[string][]File{"headFront": {green}, "bodyFront": {blue}}
 	p.do(t, Change{Kind: KindLook, Key: l, Data: d})
 	place()
-	at := f.abs("林晚/造型 1/头部正视图.png")
+	at := f.abs("林晚/造型 1/林晚_造型 1_HEAD.png")
 	if got, _ := hashFile(at); got != red.Hash {
 		t.Error("新图还没来，旧的不能先删")
 	}
@@ -199,7 +199,7 @@ func TestFilesFollowEditsWithoutCopies(t *testing.T) {
 	if err := f.Place(p.lib.State(), a, nil, func(path string) error { gone = append(gone, filepath.Base(path)); return os.Remove(path) }); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := hashFile(at); got != green.Hash || !slices.Equal(gone, []string{"头部正视图.png"}) {
+	if got, _ := hashFile(at); got != green.Hash || !slices.Equal(gone, []string{"林晚_造型 1_HEAD.png"}) {
 		t.Errorf("新图来了要换上，旧的只移走那一张：%v", gone)
 	}
 	mine := f.abs("林晚/造型 1/我的.txt")
@@ -217,7 +217,7 @@ func TestFilesFollowEditsWithoutCopies(t *testing.T) {
 		if err := f.Rebuild(p.lib.State()); err != nil {
 			t.Fatal(err)
 		}
-		if len(f.Missing(p.lib.State(), a)) != 0 || place() != before {
+		if len(f.Missing(p.lib.State(), a, nil)) != 0 || place() != before {
 			t.Errorf("索引坏了以后没有认回来：\n%s", tree(root))
 		}
 	}
@@ -239,7 +239,7 @@ func TestCommittedFilesSurviveSweep(t *testing.T) {
 	if _, ok := f.Path(dropped.Hash); ok {
 		t.Error("没有提交的要清掉")
 	}
-	if err := f.Place(p.lib.State(), a, nil, os.RemoveAll); err != nil || len(f.Missing(p.lib.State(), a)) != 0 {
+	if err := f.Place(p.lib.State(), a, nil, os.RemoveAll); err != nil || len(f.Missing(p.lib.State(), a, nil)) != 0 {
 		t.Errorf("原图丢了：%v", err)
 	}
 }
@@ -320,5 +320,130 @@ func TestUnusedThumbsAreSwept(t *testing.T) {
 	f.SweepThumbs(map[string]bool{used.Thumb: true})
 	if !f.HasThumb(used.Thumb) || f.HasThumb(old.Thumb) || !f.HasThumb(fresh.Thumb) {
 		t.Error("只清没有用处的，刚上传的先留着")
+	}
+}
+
+// 0.8.10 以前放好的文件换成新的叫法，内容和位置都不变，用户自己的文件不动；索引没了，新旧两种叫法都认得出来。
+func TestOldNamesAreChanged(t *testing.T) {
+	p := team(t, "莫")[0]
+	root := t.TempDir()
+	f, _ := OpenFiles(root)
+	f.Rebuild(p.lib.State())
+	var pics []File
+	for i := range 4 {
+		pics = append(pics, stage(t, f, pngOf(color.RGBA{uint8(40 * i), 0, 90, 255}, 30, 40), "a.png", "image/"))
+	}
+	a, _ := p.create(t, "林晚", map[string][]File{"headFront": {pics[0]}, "headTurn": {pics[1]}, "mood": {pics[2], pics[3]}})
+	s := p.lib.State()
+	if err := f.Place(s, a, nil, os.RemoveAll); err != nil {
+		t.Fatal(err)
+	}
+	want := "林晚/造型 1/林晚_造型 1_HEAD.png\n林晚/造型 1/林晚_造型 1_HEAD3.png\n林晚/造型 1/林晚_造型 1_PIC1.png\n林晚/造型 1/林晚_造型 1_PIC2.png"
+	if got := tree(root); got != want || f.Misnamed(a) {
+		t.Fatalf("%s", got)
+	}
+	// 退回以前的叫法
+	old := map[string]string{"林晚_造型 1_HEAD.png": "头部正视图.png", "林晚_造型 1_HEAD3.png": "头部三视图.png", "林晚_造型 1_PIC1.png": "氛围图.png", "林晚_造型 1_PIC2.png": "氛围图_2.png"}
+	for i := range f.idx.Spots {
+		sp := &f.idx.Spots[i]
+		at := "林晚/造型 1/" + old[filepath.Base(sp.At)]
+		if err := os.Rename(f.abs(sp.Rel), f.abs(at)); err != nil {
+			t.Fatal(err)
+		}
+		sp.At, sp.Rel = at, at
+	}
+	f.save()
+	mine := f.abs("林晚/造型 1/我的.psd")
+	os.WriteFile(mine, []byte("x"), 0o644)
+	for _, lost := range []bool{false, true} {
+		if lost { // 索引也没了
+			os.Remove(f.meta(indexName))
+			os.Remove(f.meta(indexName + ".bak"))
+		}
+		g, err := OpenFiles(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g.Rebuild(s)
+		if g.Misnamed(a) != !lost || len(g.Missing(s, a, nil)) != 0 {
+			t.Fatalf("索引没了 %v：没有认出来", lost)
+		}
+		if err := g.Place(s, a, nil, func(path string) error { t.Errorf("改名时不该清掉 %s", path); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		if got := tree(root); got != "林晚/造型 1/我的.psd\n"+want || g.Misnamed(a) {
+			t.Errorf("换成新的叫法：\n%s", got)
+		}
+		for i, name := range []string{"HEAD", "HEAD3", "PIC1", "PIC2"} {
+			if got, _ := hashFile(g.abs("林晚/造型 1/林晚_造型 1_" + name + ".png")); got != pics[i].Hash {
+				t.Errorf("%s 的内容不对", name)
+			}
+		}
+	}
+}
+
+// 一套造型单独清理：只动它的文件夹，别的造型、用户自己的文件和别的资产都不受影响；没清理的那几套照常放。
+func TestLooksAreDroppedOneByOne(t *testing.T) {
+	p := team(t, "莫")[0]
+	root := t.TempDir()
+	f, _ := OpenFiles(root)
+	f.Rebuild(p.lib.State())
+	red, blue := stage(t, f, pngOf(color.RGBA{200, 0, 0, 255}, 30, 40), "a.png", "image/"), stage(t, f, pngOf(color.RGBA{0, 0, 200, 255}, 30, 40), "b.png", "image/")
+	a, one := p.create(t, "林晚", map[string][]File{"headFront": {red}})
+	two := NewLookID(p.ID)
+	p.do(t, Change{Kind: KindLook, Key: two, Data: LookData{Asset: a, Name: "红裙", Files: map[string][]File{"headFront": {red}, "mood": {blue}}, Owner: p.ID}})
+	s := p.lib.State()
+	place := func(skip Skip) {
+		t.Helper()
+		if err := f.Place(p.lib.State(), a, skip, os.RemoveAll); err != nil {
+			t.Fatal(err)
+		}
+	}
+	place(nil)
+	first, both := "林晚/造型 1/林晚_造型 1_HEAD.png", "林晚/红裙/林晚_红裙_HEAD.png\n林晚/红裙/林晚_红裙_PIC1.png\n林晚/造型 1/林晚_造型 1_HEAD.png"
+	if got := tree(root); got != both || !f.HasLook(s.Looks[two]) {
+		t.Fatalf("%s", got)
+	}
+	place(Skip{two: true})
+	if got := tree(root); got != both {
+		t.Errorf("放别的造型时，不归它管的先不动：\n%s", got)
+	}
+	if err := f.DropLook(s, s.Looks[two], os.RemoveAll); err != nil || tree(root) != first || f.HasLook(s.Looks[two]) || !f.HasLook(s.Looks[one]) {
+		t.Errorf("%v\n%s", err, tree(root))
+	}
+	if _, err := os.Stat(f.abs("林晚/红裙")); err == nil {
+		t.Error("空文件夹要一起清掉")
+	}
+	if len(f.Missing(s, a, Skip{two: true})) != 0 || len(f.Missing(s, a, nil)) != 1 {
+		t.Error("缺的图算错了")
+	}
+	// 重新下载；里面放了自己的文件，再清理时留着
+	os.WriteFile(f.PartPath(blue.Hash), pngOf(color.RGBA{0, 0, 200, 255}, 30, 40), 0o644)
+	if err := f.PutPart(blue.Hash); err != nil {
+		t.Fatal(err)
+	}
+	place(nil)
+	if got := tree(root); got != both {
+		t.Errorf("重新下载：\n%s", got)
+	}
+	os.WriteFile(f.abs("林晚/红裙/我的.txt"), []byte("x"), 0o644)
+	p.do(t, Change{Kind: KindPurge, Key: two, Data: PurgeData{On: true}})
+	s = p.lib.State()
+	place(nil)
+	if !f.HasLook(s.Looks[two]) || !strings.Contains(tree(root), "林晚_红裙_PIC1") {
+		t.Error("资产库里删除了的，问过用户才能清")
+	}
+	three := NewLookID(p.ID)
+	p.do(t, Change{Kind: KindLook, Key: three, Data: LookData{Asset: a, Name: "红裙", Files: map[string][]File{"headFront": {red}}, Owner: p.ID}})
+	place(nil)
+	if !strings.Contains(tree(root), "林晚/红裙 (2)/林晚_红裙 (2)_HEAD.png") {
+		t.Errorf("同名的新造型不能和还没清掉的混在一起：\n%s", tree(root))
+	}
+	if err := f.DropLook(s, s.Looks[two], os.RemoveAll); err != nil || strings.Contains(tree(root), "林晚_红裙_") || !strings.Contains(tree(root), "林晚/红裙/我的.txt") {
+		t.Errorf("用户自己的文件要留着：%v\n%s", err, tree(root))
+	}
+	s = p.lib.State()
+	if err := f.ForgetLook(s, s.Looks[three]); err != nil || f.HasLook(s.Looks[three]) || !strings.Contains(tree(root), "红裙 (2)_HEAD") {
+		t.Error("保留：文件不动，以后不再管它")
 	}
 }

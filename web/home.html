@@ -7,6 +7,7 @@
 <title>MOREnMO 资产仓库</title>
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/static/lib.css">
+<link rel="stylesheet" href="/static/setup.css">
 <link rel="stylesheet" href="/static/rate.css">
 </head>
 <body>
@@ -35,6 +36,9 @@
   <symbol id="i-retry" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15.4-6.4L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.4 6.4L3 16"/><path d="M3 21v-5h5"/></symbol>
   <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M8 8h.01M16 8h.01M12 12h.01M8 16h.01M16 16h.01" stroke-width="2.6"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-update" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 4-4 4 4"/><path d="M12 16V8"/></symbol>
+  <symbol id="i-notes" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
   <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15 4v16"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></symbol>
@@ -45,6 +49,7 @@
   <symbol id="i-sort" viewBox="0 0 24 24"><path d="M3 6h12M3 11h9M3 16h5"/><path d="M18 9v11m-4-4 4 4 4-4"/></symbol>
   <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></symbol>
   <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
 </svg>
 <!-- 整个页面都画在这里，见 lib-main.js 的 render；窗口用 <dialog>，接在 body 后面 -->
@@ -52,6 +57,7 @@
 <div id="toasts" class="toasts" role="status" popover="manual"></div>
 <script src="/static/lib-route.js"></script>
 <script src="/static/lib-ui.js"></script>
+<script src="/static/setup.js"></script>
 <script src="/static/lib-catalog.js"></script>
 <script src="/static/lib-gallery.js"></script>
 <script src="/static/lib-images.js"></script>
@@ -67,6 +73,7 @@
 <script src="/static/lib-batch.js"></script>
 <script src="/static/lib-old.js"></script>
 <script src="/static/lib-admin.js"></script>
+<script src="/static/lib-setup.js"></script>
 <script src="/static/lib-start.js"></script>
 <script src="/static/lib-main.js"></script>
 </body>

@@ -94,26 +94,26 @@ function renderPerms() {
       : S.me.name ? btn('x', '关闭', 'data-pm="next"') : btn('start', '继续', 'class="primary" data-pm="next" title="填用户名，加入项目"'));
 }
 
-// 程序的图标在哪，两个系统的叫法不一样
-const trayPlace = () => (S.os === 'windows' ? '右下角的托盘' : '屏幕顶部的菜单栏');
-
 // ---------- 设置 ----------
-// 上面列出所有项目，每个一块：第一行是项目名、负责人、加入码、总共占用，第二行是自动备份的开关和备份占用，下面是共享文件夹。
-// 只有自动备份和共享文件夹是每个项目各设各的，别的都是这台电脑的，写在下面的框里和最后一行。
+// 最上面是「资产库」文件夹（有资产库时），接着列出所有项目，每个一块：第一行是项目名、负责人、加入码、总共占用，
+// 第二行是自动备份的开关和备份占用，下面是共享文件夹。再下面是用户和程序版本，和资产库的“设置”是同一套，见 setup.js。
 
+// 项目都在「资产库」文件夹里，上面已经写了它在哪，这里只写后半截
+const shortDir = (dir) => (S.home && dir.startsWith(S.home) && /^[\\/]/.test(dir.slice(S.home.length)) ? dir.slice(S.home.length + 1) : dir);
 const setupLead = (p) => (p.lead ? personName(p.lead, p.leadName) : '暂无');
 const setupCard = (p) => {
-  const field = (label, value) => `<span class="su-field"><span class="muted">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
-  const size = (label, key) => `<span class="su-size"><span class="muted">${label}</span><b data-su-size="${key}">…</b></span>`;
+  const field = (label, value) => `<span class="su-field"><span class="su-label">${label}</span><b title="${esc(value)}">${esc(value)}</b></span>`;
+  const size = (label, key) => `<span class="su-size"><span class="su-label">${label}</span><b data-su-size="${key}">…</b></span>`;
   return `<div class="su-pj" data-su="${esc(p.id)}">
     ${field('项目名', p.name)}${field('负责人', setupLead(p))}${field('项目加入码', p.code)}${size('总共占用', 'total')}
-    <span class="su-auto"><label class="toggle" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅"><input type="checkbox" data-su-auto ${p.auto.on ? 'checked' : ''}>自动备份</label>
+    <span class="su-auto"><label class="su-toggle" title="同事分享的视频、图片、音频，自动备份一份到你的“备份”文件夹：他不在线时也能看，播放更流畅"><input type="checkbox" data-su-auto ${p.auto.on ? 'checked' : ''}>自动备份</label>
       <label>单个不超过 <input type="text" inputmode="numeric" data-su-limit maxlength="7" value="${p.auto.limitMB}" title="超过这个大小的不自动备份，要的话选中它点“备份”"> MB</label></span>
     ${size('备份占用', 'backups')}
-    <div class="hint su-note"></div>
-    <div class="su-dir-row"><span class="muted">共享文件夹</span><span class="su-dir">${esc(p.shareDir)}</span>${p.error ? '<span class="su-bad">打不开</span>' : ''}
-      <span class="muted">分享文件夹</span>${btn('folder', '打开', 'class="mini" data-su-act="open" title="打开“分享”文件夹，要给同事看的放进去"')}
-      ${btn('swap', '更换', 'class="mini" data-su-act="change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')}</div>
+    <div class="su-note"></div>
+    <div class="su-dir-row"><span class="su-label">共享文件夹</span><span class="su-dir" title="${esc(p.shareDir)}">${esc(shortDir(p.shareDir))}</span>${p.error ? '<span class="su-bad">打不开</span>' : ''}
+      <span class="su-label">分享文件夹</span>${suBtn('folder', '打开', 'data-su-act="open" title="打开“分享”文件夹，要给同事看的放进去"')}
+      ${!S.home ? suBtn('swap', '更换', 'data-su-act="change" title="换一个共享文件夹，批注会一起带过去，原来的文件夹留着"')
+    : p.error ? suBtn('swap', '指定', 'data-su-act="change" title="文件夹改名或者挪走了的话，在资产库文件夹里重新指定"') : ''}</div>
     <div class="su-pick"></div></div>`;
 };
 
@@ -193,21 +193,13 @@ function renderSetupProjects() {
 function openSetup(folder) {
   if (!S.project) return; // 刚换了标签页，程序这时没有回应
   const list = S.projects;
-  const ips = (S.addrs || []).map((a) => `<code>${esc(a)}</code>`).join(' ') || '<span class="muted">没有检测到局域网地址</span>';
   openModal('setup', `
     <h2>设置</h2>
-    <div class="su-list">${list.map(setupCard).join('')}</div>
-    <p class="hint" id="su-disk"></p>
-    <p class="hint">自动备份只保存同事分享的视频、图片和音频的最新版本。${shareScope}</p>
-    <div class="su-pj su-mine">
-      <label class="su-field"><span class="muted">用户名</span><input type="text" id="su-name" maxlength="20" placeholder="同事看到的名字" value="${esc(S.me.name)}"></label>
-      <span class="su-field" title="重名时用来区分"><span class="muted">设备码</span><b>${esc(S.me.code)}</b></span>
-      <span class="su-field su-ips"><span class="muted">本机 IP</span><span>${ips}</span></span>
-      <div class="su-ver"><span class="muted">程序版本</span><div class="row" id="su-update"></div></div>
-    </div>
+    <div class="su-list">${S.home ? homeCard(S.home, 'data-su-act="home"') : ''}${list.map(setupCard).join('')}
+    <p class="su-hint"><span id="su-disk"></span>自动备份只保存同事分享的视频、图片和音频的最新版本。${shareScope}</p>
+    ${userCard(S)}</div>
     <div class="modal-actions su-foot"><span class="error" id="su-err"></span>
-      <label class="toggle"><input type="checkbox" data-toggle="autostart" ${S.toggles?.autostart ? 'checked' : ''} ${S.toggles?.autostartSupported ? '' : 'disabled'}>开机启动</label>
-      <label class="toggle" title="开机启动时不打开浏览器，图标在${trayPlace()}"><input type="checkbox" data-toggle="silentStart" ${S.toggles?.silentStart ? 'checked' : ''} ${S.toggles?.autostart ? '' : 'disabled'}>静默运行</label>
+      ${startToggles(S.toggles)}
       <span class="spacer"></span>${btn('x', '取消', 'id="su-cancel"')}${btn('save', '保存', 'class="primary" id="su-ok"')}</div>`,
   { dirty: () => !saving && (formDirty() || moved()) });
   const err = $('#su-err');
@@ -218,14 +210,15 @@ function openSetup(folder) {
   let picker = null; // 正在给 moving 这个项目选新的共享文件夹，一次只换一个
   let moving = null;
   const moved = () => !!picker?.path && picker.path !== moving.shareDir;
+  const hideChange = (p, on) => { const b = card(p.id).querySelector('[data-su-act=change]'); if (b) b.hidden = on; }; // 有资产库的，打不开时才有
   const change = (p) => {
     if (moving) { // 换成给另一个项目选
       card(moving.id).querySelector('.su-pick').innerHTML = '';
-      card(moving.id).querySelector('[data-su-act=change]').hidden = false;
+      hideChange(moving, false);
     }
     moving = p;
     card(p.id).querySelector('.su-pick').innerHTML = pickerHTML('su-picker');
-    card(p.id).querySelector('[data-su-act=change]').hidden = true;
+    hideChange(p, true);
     save.disabled = true;
     picker = mountPicker('su-picker', p.shareDir, err);
     picker.onpick = () => { save.disabled = saving || !picker.path; };
@@ -233,7 +226,8 @@ function openSetup(folder) {
   };
   box.onclick = (e) => {
     const act = e.target.closest('[data-su-act]')?.dataset.suAct;
-    const p = act && list.find((x) => x.id === e.target.closest('.su-pj').dataset.su);
+    if (act === 'home') post('/api/library/open/home').catch((e2) => showError(err, e2));
+    const p = act && list.find((x) => x.id === e.target.closest('.su-pj')?.dataset.su);
     if (!p || saving) return;
     if (act === 'open') post(inP('/open-share', p.id)).catch((e2) => showError(err, e2));
     if (act === 'change') change(p);
@@ -244,11 +238,7 @@ function openSetup(folder) {
   renderUpdateSettings();
   renderSetupProjects();
   if (!list.every((p) => p.usage || p.error)) refresh(); // 平时的轮询不算占了多少
-  const silent = $('[data-toggle=silentStart]');
-  const startup = $('[data-toggle=autostart]');
-  startup.onchange = () => { silent.disabled = !startup.checked; };
-  box.onchange = box.oninput = renderSetupProjects;
-  const controls = [...document.querySelectorAll('#modal-box [data-toggle]')];
+  box.onchange = box.oninput = () => { linkToggles(box); renderSetupProjects(); };
   save.onclick = async () => {
     if (saving || (picker && !picker.path)) return;
     const nickname = $('#su-name').value.trim();
@@ -268,8 +258,7 @@ function openSetup(folder) {
     if (move && !await checkFolder(picker, moving.error ? '原来的文件夹现在打不开，里面的批注可能带不过去，同事那里有的以后会同步回来。'
       : '批注和版本记录会一起带过去，原来的文件夹留着不动。里面的文件不会搬，要接着分享的，请自己放进新文件夹的“分享”里。')) return;
     if (saving || !save.isConnected) return; // 确认的时候窗口已经关了
-    const changes = controls.filter((box) => box.checked !== box.defaultChecked)
-      .map((box) => ({ name: box.dataset.toggle, on: box.checked }));
+    const changes = changedToggles(box);
     saving = save.disabled = true;
     let applied = false;
     try {

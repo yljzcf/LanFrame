@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"errors"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +35,7 @@ func upgraded(t *testing.T, base string, names ...string) *App {
 
 func addNamed(t *testing.T, a *App, code, name, dir string) *Project {
 	t.Helper()
+	os.MkdirAll(dir, 0o755)
 	pj, _, err := a.addProject(t.Context(), newProject{Code: code, Name: name, Dir: dir, Join: true})
 	if err != nil {
 		t.Fatal(err)
@@ -133,9 +137,12 @@ func TestMoveRetriesLater(t *testing.T) {
 			t.Errorf("回来以后要挪：%s", c.ShareDir)
 		}
 	}
-	// 用户以后自己选别处的项目不挪
+	// 已经定在别处的项目（比如另一块硬盘上）不挪
 	other := t.TempDir()
-	addNamed(t, b, "别处的 123456", "别处", other)
+	pj := addNamed(t, b, "别处的 123456", "别处", filepath.Join(b.config().LibraryDir, library.ReviewDir, "别处"))
+	if err := b.editConfig(func(c *Config) { c.project(pj.id).ShareDir = other }); err != nil {
+		t.Fatal(err)
+	}
 	c := openAgain(t, b)
 	c.settleHome()
 	if got, _ := c.projectConfig(c.active()[2].id); got.ShareDir != other {
@@ -233,5 +240,166 @@ func TestNewUserChoosesHome(t *testing.T) {
 	// 新建项目时，默认停在「内部审片」里
 	if b := localDo(a, http.MethodGet, "/api/fs", "").Body.String(); !strings.Contains(b, `"path":"`+filepath.ToSlash(filepath.Join(base, "资产库", "内部审片"))+`"`) || !strings.Contains(b, `"label":"内部审片"`) {
 		t.Error(b)
+	}
+}
+
+// 有资产库以后，审片项目的文件夹只能放在「资产库」里面：更换、新建、加入都一样，网页上也选不出去。
+func TestProjectsStayInLibrary(t *testing.T) {
+	base, out := t.TempDir(), t.TempDir()
+	a := upgraded(t, base, "星河")
+	a.settleHome()
+	home := a.config().LibraryDir
+	review := filepath.Join(home, library.ReviewDir)
+	a = openAgain(t, a)
+	for _, d := range []string{filepath.Join(out, "外面"), filepath.Join(review, "新位置"), filepath.Join(home, "另放")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(review, "快捷方式") // 看着在里面，其实在外面
+	if err := os.Symlink(filepath.Join(out, "外面"), link); err != nil {
+		link = ""
+	}
+	for _, d := range []string{filepath.Join(out, "外面"), base, home + "旁边", link} {
+		if d == "" {
+			continue
+		}
+		os.MkdirAll(d, 0o755)
+		if _, err := a.pj().changeFolder(d); err == nil || !strings.Contains(err.Error(), "资产库") {
+			t.Errorf("不该能换到 %s：%v", d, err)
+		}
+		if _, _, err := a.addProject(t.Context(), newProject{Code: "另一个 123456", Name: "别的", Dir: d}); err == nil || !strings.Contains(err.Error(), "资产库") {
+			t.Errorf("不该能用 %s：%v", d, err)
+		}
+	}
+	for _, d := range []string{home, review, filepath.Join(home, library.SavedDir), library.MetaDir(home)} {
+		os.MkdirAll(d, 0o755)
+		if _, err := a.pj().changeFolder(d); err == nil {
+			t.Errorf("%s 不能给项目用", d)
+		}
+	}
+	for _, d := range []string{filepath.Join(review, "新位置"), filepath.Join(home, "另放")} {
+		if _, err := a.pj().changeFolder(d); err != nil || a.pj().config().ShareDir != d {
+			t.Errorf("在里面应该能换到 %s：%v", d, err)
+		}
+	}
+	if _, _, err := a.addProject(t.Context(), newProject{Code: "另一个 123456", Name: "别的", Dir: out, NewFolder: true}); err != nil || a.active()[1].config().ShareDir != filepath.Join(review, "别的") {
+		t.Errorf("新建的不管给了什么位置，都在「内部审片」里：%v", err)
+	}
+
+	type listing struct {
+		Path, Parent, Within, System string
+		Dirs                         []struct{ Name string }
+		Roots                        []struct{ Label, Path string }
+	}
+	list := func(q string) (l listing) {
+		t.Helper()
+		w := localDo(a, http.MethodGet, "/api/fs?"+q, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &l); err != nil || w.Code != http.StatusOK {
+			t.Fatal(w.Code, w.Body.String())
+		}
+		return l
+	}
+	at := func(dir string) listing { return list("for=project&path=" + url.QueryEscape(dir)) }
+	for _, d := range []string{"", out, base} { // 指到外面的，从「内部审片」开始
+		if l := at(d); l.Path != review || l.System == "" || l.Parent != home || len(l.Roots) != 2 {
+			t.Errorf("%q：%+v", d, l)
+		}
+	}
+	l := at(home)
+	if l.Parent != "" || l.Within != home || l.System == "" {
+		t.Errorf("到「资产库」就是最上面了：%+v", l)
+	}
+	for _, d := range l.Dirs {
+		if d.Name == library.SavedDir {
+			t.Error("不该列出「资产保存」")
+		}
+	}
+	if l := at(filepath.Join(review, "新位置")); l.System != "" || l.Parent != review {
+		t.Errorf("%+v", l)
+	}
+	if l := list("path=" + url.QueryEscape(out)); l.Path != out || l.Within != "" { // 别处用的不受限制，比如导出恢复文件
+		t.Errorf("%+v", l)
+	}
+
+	// 以前就放在别处的照常能用
+	outside := filepath.Join(out, "外面")
+	if err := a.editConfig(func(c *Config) { c.Projects[0].ShareDir = outside }); err != nil {
+		t.Fatal(err)
+	}
+	a = openAgain(t, a)
+	if err := a.project(a.config().Projects[0].ID).tryOpen(); err != nil {
+		t.Error("放在别处的项目要照常打开：", err)
+	}
+
+	setVar(t, &libraryAdmin, "别人") // 还没开放的同事不受限制
+	if err := a.editConfig(func(c *Config) { c.LibraryOpen = nil }); err != nil {
+		t.Fatal(err)
+	}
+	if a.withinRoot(out) != nil || at(out).Path != out {
+		t.Error("还没开放时和以前一样")
+	}
+}
+
+// 新项目的文件夹由程序建：同名的加编号；有这个项目以前的文件夹时先问，不沿用就另外建一个；「资产库」不见了不能重新建一个空的。
+func TestProjectFolderIsMadeForYou(t *testing.T) {
+	base := t.TempDir()
+	a := upgraded(t, base, "星河")
+	a.settleHome()
+	home := a.config().LibraryDir
+	at := func(n string) string { return filepath.Join(home, library.ReviewDir, n) }
+	os.MkdirAll(at("雾里"), 0o755) // 用户自己放的，和项目没有关系
+	add := func(q newProject) (string, error) {
+		t.Helper()
+		q.NewFolder, q.Join = true, true
+		pj, _, err := a.addProject(t.Context(), q)
+		if err != nil {
+			return "", err
+		}
+		a.dl.bg.Wait()
+		return pj.config().ShareDir, nil
+	}
+	if dir, err := add(newProject{Code: "同名的 123456", Name: "星河"}); err != nil || dir != at("星河 (2)") {
+		t.Errorf("和别的项目同名：%s %v", dir, err)
+	}
+	if dir, err := add(newProject{Code: "雾里的 123456", Name: "雾里"}); err != nil || dir != at("雾里 (2)") {
+		t.Errorf("已经有同名的文件夹：%s %v", dir, err)
+	}
+	if entries, _ := os.ReadDir(at("雾里")); len(entries) != 0 {
+		t.Error("动了用户自己的文件夹")
+	}
+
+	again := newProject{Code: "雾里的 123456", Name: "雾里"}
+	if err := a.removeProject(a.active()[2].id); err != nil {
+		t.Fatal(err)
+	}
+	var previous *previousFolder
+	if _, err := add(again); !errors.As(err, &previous) || previous.dir != realPath(at("雾里 (2)")) {
+		t.Fatalf("以前的文件夹要先问：%v", err)
+	}
+	again.Fresh = true
+	if dir, err := add(again); err != nil || dir != at("雾里 (3)") {
+		t.Errorf("不沿用就另外建：%s %v", dir, err)
+	}
+	if err := a.removeProject(a.active()[2].id); err != nil {
+		t.Fatal(err)
+	}
+	reuse, _, err := a.addProject(t.Context(), newProject{Code: "雾里的 123456", Name: "雾里", Dir: previous.dir, Join: true})
+	if err != nil || realPath(reuse.config().ShareDir) != previous.dir {
+		t.Errorf("沿用：%v", err)
+	}
+	a.dl.bg.Wait()
+
+	for _, pj := range a.active() {
+		a.detach(pj.id)
+	}
+	if err := os.Rename(home, home+"x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := add(newProject{Code: "再来一个 123456", Name: "新的"}); err == nil || !strings.Contains(err.Error(), "找不到「资产库」") {
+		t.Error(err)
+	}
+	if isDir(home) {
+		t.Error("不能重新建一个空的「资产库」")
 	}
 }

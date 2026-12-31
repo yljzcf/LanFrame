@@ -62,6 +62,7 @@ func (a *App) routes() http.Handler {
 	// 只给本机网页用的接口
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/state", a.apiState)
+	api.HandleFunc("GET /api/here", a.apiHere)
 	api.HandleFunc("POST /api/setup", a.apiSetup)
 	a.libraryAPI(api) // 资产库，见 library_api.go
 	a.ratingAPI(api)  // 评分，见 rating.go、rating_admin.go
@@ -404,8 +405,34 @@ func (pj *Project) peerAddImage(w http.ResponseWriter, r *http.Request) {
 // ---- 本机接口 ----
 
 // apiState 是网页轮询的状态：本机的、所有项目的概况，和正在看的项目（p）的详细情况。网页看得见时带着 v。
+// here 是这台电脑的情况，资产库和审片的“设置”都要：版本和更新、用户、地址、启动选项，见 web/setup.js。
+func (a *App) here() map[string]any {
+	c, me := a.config(), a.me()
+	home := ""
+	if a.libraryOn() { // 还没开放的同事不知道有资产库
+		home = c.LibraryDir
+	}
+	return map[string]any{
+		"me": map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
+		"toggles": map[string]bool{
+			"autostart":          platform.AutostartEnabled(),
+			"autostartSupported": platform.AutostartSupported(),
+			"silentStart":        c.SilentStart,
+		},
+		"home":     home, // 「资产库」文件夹
+		"addrs":    a.lanAddrs(),
+		"os":       runtime.GOOS,
+		"version":  version,
+		"update":   a.updateState(),
+		"mismatch": a.mismatch(), // 在线但版本不能互通的电脑
+	}
+}
+
+// apiHere 给资产库网页用。不走 /api/state：那边会顺便记下正在看哪个项目，影响先同步谁。
+func (a *App) apiHere(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.here()) }
+
 func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
-	c, me, active := a.config(), a.me(), a.active()
+	active := a.active()
 	if r.URL.Query().Get("v") != "" { // 网页看得见，不是在后台的标签页里
 		a.upd.pageVisible()
 	}
@@ -451,26 +478,14 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 			cur = pj
 		}
 	}
-	resp := map[string]any{
-		"me":      map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
-		"formats": media.Formats(),
-		"toggles": map[string]bool{
-			"autostart":          platform.AutostartEnabled(),
-			"autostartSupported": platform.AutostartSupported(),
-			"silentStart":        c.SilentStart,
-		},
-		"library":   a.libraryOn(), // 有没有资产库，没有时左上角不能切换
-		"port":      a.port,
-		"addrs":     a.lanAddrs(),
-		"os":        runtime.GOOS,
-		"version":   version,
-		"update":    a.updateState(),
-		"perms":     a.permsView(),
-		"notify":    a.push.now(), // 程序自己能不能弹系统通知，见 notify_push.go
-		"downloads": a.downloadsView(),
-		"projects":  projects,
-		"mismatch":  a.mismatch(), // 在线但版本不能互通的电脑
-	}
+	resp := a.here()
+	resp["formats"] = media.Formats()
+	resp["library"] = a.libraryOn() // 有没有资产库，没有时左上角不能切换
+	resp["port"] = a.port
+	resp["perms"] = a.permsView()
+	resp["notify"] = a.push.now() // 程序自己能不能弹系统通知，见 notify_push.go
+	resp["downloads"] = a.downloadsView()
+	resp["projects"] = projects
 	if s := a.notice.text(); s != "" {
 		resp["notice"] = s
 	}
@@ -573,17 +588,25 @@ func isDir(p string) bool {
 }
 
 // apiFS 给网页里的文件夹选择器用：浏览器拿不到本地路径，所以由程序列出目录。
+// apiFS 列出一个文件夹里的文件夹，给网页上选位置用。for=project 是给审片项目选的：有资产库的只能在「资产库」里面选。
 func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 	home, _ := os.UserHomeDir()
 	p := r.URL.Query().Get("path")
+	within := ""
+	if r.URL.Query().Get("for") == "project" {
+		if within = a.projectRoot(); within != "" && !isDir(within) {
+			httpErr(w, errors.New("找不到「资产库」文件夹（"+within+"），请先到资产库里重新指定它的位置"), http.StatusBadRequest)
+			return
+		}
+	}
 	review := ""
 	if root := a.config().LibraryDir; root != "" {
 		if d := filepath.Join(root, library.ReviewDir); isDir(d) {
 			review = d
 		}
 	}
-	if p == "" {
-		p = cmp.Or(review, home)
+	if p == "" || within != "" && !inside(realPath(within), realPath(p)) {
+		p = cmp.Or(review, within, home)
 	}
 	p = filepath.Clean(p)
 	if isWindows && strings.HasPrefix(p, `\\`) {
@@ -602,14 +625,18 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 		Path  string `json:"path"`
 	}
 	dirs := []item{}
+	top := within != "" && inside(realPath(p), realPath(within)) // 已经在最上面
 	for _, e := range entries {
+		if top && e.Name() == library.SavedDir {
+			continue // 资产存在这里，不能给项目用
+		}
 		if e.IsDir() && !strings.HasPrefix(e.Name(), ".") && !strings.HasPrefix(e.Name(), "$") && !store.IsSyncDir(e.Name()) {
 			dirs = append(dirs, item{Name: e.Name(), Path: filepath.Join(p, e.Name())})
 		}
 	}
 	sort.Slice(dirs, func(i, j int) bool { return dirs[i].Name < dirs[j].Name })
 	parent := filepath.Dir(p)
-	if parent == p {
+	if parent == p || top {
 		parent = ""
 	}
 	roots := []item{{Label: "个人文件夹", Path: home}, {Label: "桌面", Path: store.DesktopDir()}}
@@ -619,12 +646,21 @@ func (a *App) apiFS(w http.ResponseWriter, r *http.Request) {
 	for _, v := range platform.Volumes() {
 		roots = append(roots, item{Label: v.Name, Path: v.Path})
 	}
+	if within != "" {
+		roots = []item{{Label: homeName, Path: within}}
+		if review != "" {
+			roots = append(roots, item{Label: library.ReviewDir, Path: review})
+		}
+	}
 	// system：桌面这类系统文件夹不能用；movable：选它做共享文件夹时，有多少项会挪进"分享"，网页上先让用户确认
 	system, movable := systemFolder(p), 0
+	if top || review != "" && within != "" && realPath(p) == realPath(review) {
+		system = "「" + library.ReviewDir + "」" // 里面放着各个项目，要另外建一个
+	}
 	if system == "" {
 		movable = store.MovableCount(p)
 	}
-	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": movable, "system": system})
+	writeJSON(w, map[string]any{"path": p, "parent": parent, "dirs": dirs, "roots": roots, "movable": movable, "system": system, "within": within})
 }
 
 func (a *App) apiAddPeer(w http.ResponseWriter, r *http.Request) {

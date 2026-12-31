@@ -59,6 +59,7 @@ function createDialog(asset) {
   if (!asset && (scope?.pid || scope?.old)) v.projects = [pidOf(scope)];
   let step = '';
   let typed = false; // 填过字
+  const tags = tagBox([], () => d.paint(), () => { typed = true; });
   const named = asset ? null : nameField({ gender: () => v.gender, paint: () => d.paint() });
   const target = () => S.byId.get(asset);
   const heads = () => (asset ? existingHeads(S.looksOf(asset)) : []);
@@ -105,7 +106,7 @@ function createDialog(asset) {
           ${pic(l.files.headFront[0] ?? l.files.headTurn[0], '')}<span>${esc(l.name)}</span></button>`).join('')}</div>` : ''}</div>` : ''}
       <div class="main-files" data-key="main">${primary('headFront', '头部正视图')}${primary('mood', asset ? '氛围图' : '角色氛围图')}</div>
       <p class="image-hint">头部正视图和氛围图有一张就行，最好两张都有。氛围图可多选。</p>
-      <div class="tags-row" data-key="tags">${field('标签', '<input name="tags" data-input="typed" placeholder="选填，用逗号分隔" autocomplete="off">')}</div>
+      <div class="tags-row" data-key="tags"><div class="field"><span>标签</span>${tags.view()}</div></div>
       <button type="button" class="expand-form" aria-expanded="${v.expanded}" aria-controls="optional-fields" data-act="expand">${ico(v.expanded ? 'up' : 'down', 16)}${v.expanded ? '收起' : '更多'}<small>${extras && !v.expanded ? `已添加 ${extras} 个文件` : asset ? '三视图、全身图' : '三视图、全身图、造型名、声线'}</small></button>
       <div id="optional-fields"${attr(!v.expanded, 'hidden')}><div class="grid">
         ${extra('extraMood', '其他氛围图')}${extra('bodyTurn', '全身三视图')}${extra('headTurn', '头部三视图')}
@@ -141,10 +142,10 @@ function createDialog(asset) {
       step = '保存中…';
       const files = {};
       for (const [key, list] of Object.entries(bySlot)) files[key] = kept(key) ? [kept(key)] : uniqueFiles(list.map((x) => x.done));
-      const look = { name: asset ? values.name : values.lookName ?? '', tags: asset ? splitTags(values.tags) : [], files };
+      const look = { name: asset ? values.name : values.lookName ?? '', tags: asset ? tags.take(d.el) : [], files };
       if (asset) created = await post('/api/library/looks', { ...look, asset });
       else {
-        created = await post('/api/library/assets', { ...named.body(), gender: v.gender, style: v.style, tags: splitTags(values.tags),
+        created = await post('/api/library/assets', { ...named.body(), gender: v.gender, style: v.style, tags: tags.take(d.el),
           voices: uniqueFiles(st.at('voice').map((x) => x.done)), look, projects: v.projects });
       }
     });
@@ -160,9 +161,9 @@ function createDialog(asset) {
     toast(`已创建「${S.byId.get(created.id)?.name ?? values.name.trim()}」`);
     const look = S.lookById.get(created.look);
     if (look && !look.files[ui.mode].length) ui.mode = ui.mode === 'mood' ? 'headFront' : 'mood'; // 只传了另一类图时，切过去才看得到
-    if (onGallery()) {
+    if (onGallery()) { // 平时是随机顺序，刚建好的换成最新的在前，不然找不到
       const current = ui.filters.project, used = S.byId.get(created.id)?.projects ?? [];
-      setFilters({ ...blankFilters, project: current && (current === 'none' ? !used.length : used.includes(current)) ? current : '' });
+      setFilters({ ...blankFilters, sort: 'new', project: current && (current === 'none' ? !used.length : used.includes(current)) ? current : '' });
     } else render();
     return undefined;
   }
@@ -171,9 +172,11 @@ function createDialog(asset) {
     title: asset ? '新增造型' : '新建资产',
     cls: `create-dialog ${asset ? 'new-look' : 'new-character'}`,
     view,
-    dirty: () => typed || st.all().length > 0,
+    tagBox: tags,
+    dirty: () => typed || st.all().length > 0 || !!$('[data-input=tag]', d.el)?.value.trim(),
     forms: { create: submit },
     inputs: {
+      ...tags.inputs,
       typed(el) {
         typed = true;
         if (st.error || d.error) st.error = d.error = '';
@@ -182,6 +185,7 @@ function createDialog(asset) {
       project(el) { v.projects = toggle(v.projects, el.value, el.checked); d.paint(); },
     },
     acts: {
+      ...tags.acts,
       ...nameActs((el) => { typed = true; st.error = d.error = ''; return named; }),
       trait(el) { v[el.dataset.keyOf] = el.dataset.value; st.error = ''; d.paint(); },
       head(el) { v.headFrom = el.dataset.value === 'same' ? heads()[0].id : ''; st.error = ''; d.paint(); },

@@ -43,7 +43,7 @@ function projectPage(p) {
 function assetCard(a) {
   const looks = S.looksOf(a.id), photo = photoOf(looks);
   return `<li data-key="${a.id}"><a class="card info" href="${assetLink(a)}">
-    <div class="gallery-image ${photo?.slot ?? ''}">${photo ? pic(photo.file, a.name, true) : '<span class="no-pic">还没有图片</span>'}${cleanedTag(a.cleaned)}</div>
+    <div class="gallery-image ${photo?.slot ?? ''}">${photo ? pic(photo.file, a.name, true) : '<span class="no-pic">还没有图片</span>'}</div>
     <div class="card-info"><b title="${esc(a.name)}">${esc(a.name)}</b><small>${looks.length} 套造型</small></div></a></li>`;
 }
 
@@ -51,13 +51,13 @@ function assetCard(a) {
 const checkList = (groups, value, off = '') => groups.map(([name, list]) => `${groups.length > 1 ? `<small class="group" data-key="g-${name}">${name}</small>` : ''}${list
   .map((p) => `<label data-key="${pidOf(p)}"><input type="checkbox" data-live data-input="project" value="${pidOf(p)}"${attr(value.includes(pidOf(p)), 'checked')}${off}>${esc(p.name)}</label>`).join('')}`).join('');
 
-// projectSelect 是摊开勾选的一栏。old 是能不能选旧项目
+// projectSelect 是摊开勾选的一栏，专门调整项目的窗口用。old 是能不能选旧项目
 function projectSelect(value, old = true) {
   const groups = projectGroups(old);
   if (!groups.length) return '';
   return `<div class="field full" data-key="projects"><span>所属项目 <small>可多选</small></span><div class="project-options" role="group" aria-label="所属项目">${checkList(groups, value)}</div></div>`;
 }
-// projectPicker 是下拉的一栏，点开勾选，能选几个。新建资产、批量上传时用
+// projectPicker 是下拉的一栏，点开勾选，能选几个。新建、编辑资产和批量上传时用
 function projectPicker(value, off = false) {
   const groups = projectGroups(), chosen = groups.flatMap(([, list]) => list).filter((p) => value.includes(pidOf(p)));
   return !groups.length ? '<span class="multi-none">暂无项目</span>' : `<details class="multi${off ? ' off' : ''}"><summary aria-label="所属项目"><span>${chosen.length ? nameList(chosen.map((p) => p.name)) : '选填'}</span>${ico('down', 15)}</summary>
@@ -103,7 +103,7 @@ function pickAssets(ref) {
   const state = () => {
     const used = (a) => a.projects.includes(ref);
     const picked = (a) => marks.get(a.id) ?? used(a);
-    const all = [...S.assets].sort((x, y) => !!x.cleaned - !!y.cleaned || y.created - x.created);
+    const all = [...S.assets].sort((x, y) => y.created - x.created);
     // 对照最新数据算差异，挑选期间别人改过也不会重复提交
     return { all, picked, add: all.filter((a) => picked(a) && !used(a)).map((a) => a.id), remove: all.filter((a) => !picked(a) && used(a)).map((a) => a.id) };
   };
@@ -122,7 +122,7 @@ function pickAssets(ref) {
         const looks = S.looksOf(a.id), photo = photoOf(looks), on = picked(a);
         // 没有图可看时才写名字，否则认不出是谁
         return `<li data-key="${a.id}"><button type="button" class="card" data-act="mark" data-id="${a.id}" aria-pressed="${on}" aria-label="${esc(a.name)}"${attr(d.busy, 'disabled')}>
-          ${photo && !broken.has(photo.file.thumb) ? `<div class="gallery-image ${photo.slot}">${pic(photo.file, '', true)}` : `<div class="gallery-image no-photo"><span>${esc(a.name)}</span>`}${cleanedTag(a.cleaned)}${on ? pickedMark : photo ? scoreMark(looks.find((l) => l.files[photo.slot].includes(photo.file)), photo.slot, photo.file) : ''}</div></button></li>`;
+          ${photo && !broken.has(photo.file.thumb) ? `<div class="gallery-image ${photo.slot}">${pic(photo.file, '', true)}` : `<div class="gallery-image no-photo"><span>${esc(a.name)}</span>`}${on ? pickedMark : photo ? scoreMark(looks.find((l) => l.files[photo.slot].includes(photo.file)), photo.slot, photo.file) : ''}</div></button></li>`;
       };
       const changes = [add.length && `新选 ${add.length}`, remove.length && `移出 ${remove.length}`].filter(Boolean).join('，');
       return `<div class="pick-search"><input type="search" data-focus aria-label="搜索公共资产" placeholder="搜索资产名、造型、标签或上传人" autocomplete="off" data-input="find"></div>

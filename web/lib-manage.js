@@ -1,6 +1,7 @@
 'use strict';
 
-// 清理、彻底清理、清理本机的、分配创建人和项目。
+// 删除、清理本机的、分配创建人和项目。
+// 「删除」是从资产库里删除，创建人和管理员能做，所有人都看不到了；「清理」只清理自己电脑上存着的。界面上不能混着说
 
 const nameList = (list) => list.map(esc).join('、');
 // usage 列出一项资产哪些项目在用、谁还存着
@@ -11,78 +12,42 @@ function usage(a) {
     <div><dt>存着的人</dt><dd>${people.length ? nameList(people) : '没有'}</dd></div></dl>`;
 }
 
-// lastCopy：没有别人存着。管理员这时清理，资产马上就没了（见 state.go 的 Gone）；创建人清理时还要等管理员的电脑
-const lastCopy = (a) => !a.holders.some((h) => h.id !== S.me.id);
 // leaveGone 在正看着的资产消失以后回到首页
 function leaveGone(id) {
   if (!S.byId.has(id) && ui.route.parts[0] === 'c' && ui.route.parts[1] === id) location.hash = '#/';
 }
 
-// cleanDialog 是创建人和管理员的清理，只做标记。lookId 是从哪套造型点进来的，可以改成清理整项资产
-function cleanDialog(id, lookId = '') {
-  const canWhole = S.byId.get(id).canEdit && !S.byId.get(id).cleaned;
-  let whole = !lookId || (canWhole && S.looksOf(id).length === 1);
-  openDialog({
-    title: '清理',
-    view(d) {
-      const a = S.byId.get(id), l = S.lookById.get(lookId);
-      if (!a || (lookId && !l)) return '';
-      const word = cleanedWord(S.me.admin && a.owner !== S.me.id);
-      const local = !['saved', 'old'].includes(a.local) ? ''
-        : !a.safe && !S.me.admin ? `你电脑上的那份会等管理员的电脑收全以后，再移到${S.trash}。` : `你电脑上的那份会移到${S.trash}。`;
-      return `<form data-form="clean"><div class="body request-body">
-        ${lookId && canWhole ? field('范围', `<select data-live data-input="scope"${attr(d.busy, 'disabled')}><option value="look"${attr(!whole, 'selected')}>只清理这套造型 · ${esc(l.name)}</option><option value="asset"${attr(whole, 'selected')}>整项资产 · ${esc(a.name)}</option></select>`)
-    : `<p><b>${esc(whole ? a.name : `${a.name} · ${l.name}`)}</b></p>`}
-        ${whole && S.me.admin && lastCopy(a) ? `<p class="error">没有别人存着这项资产，清理以后会马上从所有人的资产库里消失。</p><p class="dim">${local}</p>`
-    : whole ? `<p>资产不会马上消失：它会带上「${word}」标记，正在用它的项目不受影响。${local}</p><p class="dim">存着的人都清理以后，它才从资产库里消失。</p>`
-    : '<p>这套造型会带上标记，图片都保留，正在用它的项目不受影响。</p><p class="dim">要让它消失，请管理员彻底清理。</p>'}
-        ${usage(a)}
-        ${field('原因（选填）', `<textarea name="reason" maxlength="300" rows="3"${attr(d.busy, 'disabled')}></textarea>`)}
-        ${errorLine(d)}</div>
-        <footer>${cancelBtn(d)}${submitBtn(d, 'trash', '清理', '', { danger: true })}</footer></form>`;
-    },
-    inputs: { scope(el) { whole = el.value === 'asset'; dialogOf(el).paint(); } },
-    forms: {
-      async clean({ reason }, form) {
-        const d = dialogOf(form);
-        if (!await d.run(() => post(`/api/library/clean/${whole ? id : lookId}`, { on: true, reason }))) return;
-        d.close();
-        toast(S.byId.has(id) ? '已清理，带上了标记' : '已清理，资产已经从资产库里消失');
-        leaveGone(id);
-      },
-    },
-  });
-}
-
-// purgeDialog 是管理员的彻底清理。最后一套造型不能单独清理，引导去清理整项资产
+// purgeDialog 从资产库里删除。最后一套造型不能单独删，引导去删整项资产
 function purgeDialog(id, lookId = '') {
   const a = S.byId.get(id), l = S.lookById.get(lookId);
   if (l && S.looksOf(id).length === 1) {
+    const can = a.canEdit && (S.me.admin || !a.projects.length);
     openDialog({
       title: '这是最后一套造型',
-      view: (d) => `<div class="body request-body"><p>「${esc(a.name)}」只剩「${esc(l.name)}」这一套造型，不能单独彻底清理。</p><p class="dim">不要的话，点「继续」，彻底清理整项资产。</p></div>
-        <footer>${cancelBtn(d)}${btn('right', '继续', 'data-act="whole" title="彻底清理整项资产，下一步还会再确认"', 'danger')}</footer>`,
+      view: (d) => `<div class="body request-body"><p>「${esc(a.name)}」只剩「${esc(l.name)}」这一套造型，不能单独删除。</p><p class="dim">${can ? '不要的话，点「继续」，删除整项资产。' : a.canEdit ? '有项目正在用这项资产，请先从项目里移出，或者请管理员删除。' : '不要的话，请创建人或者管理员删除整项资产。'}</p></div>
+        <footer>${can ? cancelBtn(d) + btn('right', '继续', 'data-act="whole" title="删除整项资产，下一步还会再确认"', 'danger') : btn('check', '好的', 'data-act="close"', 'primary')}</footer>`,
       acts: { whole(el) { dialogOf(el).close(); purgeDialog(id); } },
     });
     return;
   }
   let sure = false;
   openDialog({
-    title: l ? `彻底清理造型「${l.name}」？` : `彻底清理「${a.name}」？`,
+    title: l ? `删除造型「${l.name}」？` : `删除「${a.name}」？`,
     view(d) {
       const now = S.byId.get(id);
       if (!now || (lookId && !S.lookById.get(lookId))) return '';
-      return `<div class="body request-body"><p>${l ? '这套造型' : '这项资产'}会马上从所有人的资产库里消失，正在用它的项目里也看不到了。别人已经下载的文件不会删。</p>
+      return `<div class="body request-body"><p>${l ? '这套造型' : '这项资产'}会从资产库里删除，所有人都看不到了，不能恢复。</p>
+        <p class="dim">你电脑上的那份会移到${S.trash}。下载过的人会收到提醒，自己决定要不要清理本机的。</p>
         ${usage(now)}
         <label class="mine-only"><input type="checkbox" data-live data-input="sure"${attr(sure, 'checked')}${attr(d.busy, 'disabled')}>我知道这样做不能恢复</label>${errorLine(d)}</div>
-        <footer>${cancelBtn(d)}${okBtn(d, 'trash', '删除', 'data-act="purge" title="从所有人的资产库里彻底清理，不能恢复"', { off: !sure, danger: true })}</footer>`;
+        <footer>${cancelBtn(d)}${okBtn(d, 'trash', '删除', 'data-act="purge" title="从资产库里删除，不能恢复"', { off: !sure, danger: true })}</footer>`;
     },
     dirty: () => false,
     inputs: { sure(el) { sure = el.checked; dialogOf(el).paint(); } },
     acts: {
       async purge(el) {
         const d = dialogOf(el);
-        if (!await d.run(() => post(`/api/library/purge/${lookId || id}`), '已彻底清理')) return;
+        if (!await d.run(() => post(`/api/library/purge/${lookId || id}`), '已从资产库里删除')) return;
         d.close();
         leaveGone(id);
       },
@@ -90,27 +55,19 @@ function purgeDialog(id, lookId = '') {
   });
 }
 
-// dropLocal 只清理这台电脑上存着的
+const keepLocal = (id, body, ok) => act(`keep-${id}`, () => post(`/api/library/keep/${id}`, body), ok);
+// dropLocal 清理这台电脑上存着的一项资产、或者一套造型。能重新下载，文件也在废纸篓里，不用再问一遍
 function dropLocal(id) {
-  const a = S.byId.get(id);
-  const alone = a.cleaned && lastCopy(a);
-  confirmDo({
-    title: `清理本机的「${a.name}」？`, icon: 'trash', action: '清理', danger: true, ok: a.mine && !a.safe ? '等管理员的电脑收全后清理' : '已清理本机资产',
-    body: `<p>只清理这台电脑上存着的：文件夹会移到${S.trash}，你自己放进去的其他文件不会动。${a.mine && !a.safe ? '管理员的电脑还没收全原图，会等收全以后再移。' : ''}</p>
-      <p class="${alone ? 'error' : 'dim'}">${alone ? `没有别人存着了，清理以后，这项资产${S.me.admin ? '会' : '可能会'}从所有人的资产库里消失。` : '资产还在资产库里，需要时可以再下载。'}</p>`,
-    run: () => post(`/api/library/keep/${id}`, { on: false }),
-    then: () => leaveGone(id),
-  });
+  const a = S.byId.get(S.lookById.get(id)?.asset ?? id);
+  return keepLocal(id, { on: false }, a.mine && !a.safe ? '等管理员的电脑收全以后清理' : `已清理本机的，移到了${S.trash}`);
 }
-const keepLocal = (id, on, ok) => act(`keep-${id}`, () => post(`/api/library/keep/${id}`, { on }), ok);
 
 Object.assign(acts, {
-  clean: ({ dataset: d }) => cleanDialog(d.id, d.look),
-  'clean-undo': ({ dataset: d }) => act(`clean-${d.id}`, () => post(`/api/library/clean/${d.id}`, { on: false }), '已恢复，去掉了标记'),
   purge: ({ dataset: d }) => purgeDialog(d.id, d.look),
   'drop-local': ({ dataset: d }) => dropLocal(d.id),
-  download: ({ dataset: d }) => keepLocal(d.id, true),
-  'download-stop': ({ dataset: d }) => keepLocal(d.id, false, '已取消'),
+  download: ({ dataset: d }) => keepLocal(d.id, { on: true }),
+  'download-stop': ({ dataset: d }) => keepLocal(d.id, { stop: true }, '已取消'),
+  gone: ({ dataset: d }) => act(`gone-${d.id}`, () => post(`/api/library/gone/${d.id}`, { on: !!d.clean }), d.clean ? `已清理，移到了${S.trash}` : '留在本机了，以后由你自己管'),
   'open-local': ({ dataset: d }) => act(`open-${d.id}`, () => post(`/api/library/open/${d.id}`)),
   owner: ({ dataset: d }) => assignOwner([d.id]),
 });

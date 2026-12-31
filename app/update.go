@@ -437,7 +437,13 @@ func (a *App) checkUpdate(k updateKick) {
 		if err != nil {
 			log.Printf("更新：检查 GitHub 失败：%v", err)
 		} else if a.isLibraryAdmin() {
-			a.fetchEarly(public)
+			if err := a.fetchEarly(public); err != nil {
+				log.Printf("更新：没能查到还没发布给同事的版本：%v", err)
+				u.mu.Lock()
+				u.next = now.Add(updateRetry)
+				u.err = "没能查到只给你测试的新版本：" + sourceError("GitHub", err)
+				u.mu.Unlock()
+			}
 		}
 	}
 	// 3. 下载安装包
@@ -499,21 +505,22 @@ func (a *App) updatePeers(exact string) []Device {
 }
 
 // fetchEarly 在管理员的电脑上看看有没有比 public 新、还没对大家发布的版本。
-func (a *App) fetchEarly(public string) {
+func (a *App) fetchEarly(public string) error {
 	u := a.upd
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	data, err := update.Get(ctx, u.github, update.AllURL(), 4<<20)
 	if err == nil {
 		v := update.Newest(data)
+		if v == "" {
+			return errors.New("版本列表读不出来")
+		}
 		if !update.Newer(v, public) || !u.wanted(v) {
-			return
+			return nil
 		}
 		_, err = a.fetchManifest(u.github, update.FileURL(v, "update.json"), "GitHub（还没对大家发布）")
 	}
-	if err != nil {
-		log.Printf("更新：没能查到还没发布的版本：%v", err)
-	}
+	return err
 }
 
 // early：缓存里的版本还没有对大家发布。只有管理员的电脑会有这样的版本；还没查过 GitHub、说不准时也算，先不往外说。

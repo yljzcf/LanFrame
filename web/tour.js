@@ -323,7 +323,7 @@ const helpTopics = () => [
     { at: '#tabs .tab.active', side: 'bottom', icon: 'layers', title: '一个标签就是一个项目', html: '各有自己的文件夹、批注和成员，互不相通。没在看的也照常分享和同步。' },
     { at: '#tabs .active [data-tab-act]', side: 'bottom', icon: 'more', title: '项目菜单', html: '“邀请”复制邀请链接。“改名”以后所有成员都会看到，文件夹的名字不变。“退出”以后不再分享和同步，电脑上的文件夹保留。' },
     { at: '#btn-add', side: 'bottom', icon: 'plus', title: '加入或新建项目', html: '局域网里的项目会自己列出来，选一个，填上加入码就能加入。也可以点“新建”，每个项目用不同的加入码。' },
-    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: '每个项目一块：看负责人、加入码和占了多少空间，打开“分享”文件夹，更换共享文件夹，开关自动备份。改过的点“保存”才生效。' },
+    { at: '#btn-settings', side: 'bottom', icon: 'settings', title: '项目的设置', html: `每个项目一块：看负责人、加入码和占了多少空间，打开“分享”文件夹，${S.home ? '' : '更换共享文件夹，'}开关自动备份。改过的点“保存”才生效。` },
   ] },
   { icon: 'users', title: '成员', brief: '请同事加入，找不到人时', steps: [
     STEPS.invite(),

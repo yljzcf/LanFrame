@@ -96,13 +96,13 @@ const (
 	AskFree    = "free"    // 腾出来了，马上换过来
 	AskGiven   = "given"   // 换好了
 	AskRefused = "refused" // 对方不让
-	AskOver    = ""        // 不算数了：自己又改了名，或者资产清理了
+	AskOver    = ""        // 不算数了：自己又改了名，或者资产删除了
 )
 
 func (s *State) AskState(q *Ask) string {
 	a := s.Assets[q.Asset]
 	switch key := NameKey(a.Name); {
-	case a.Gone() || a.Cleaned != nil:
+	case a.Purged:
 		return AskOver
 	case key == NameKey(q.Want):
 		return AskGiven
@@ -124,7 +124,7 @@ func (s *State) AskState(q *Ask) string {
 func (s *State) NameHolder(name, self string) (holder *Asset) {
 	key := NameKey(name)
 	for _, a := range s.Assets {
-		if a.ID != self && a.Cleaned == nil && !a.Gone() && NameKey(a.Name) == key && (holder == nil || earlier(a, holder)) {
+		if a.ID != self && !a.Purged && NameKey(a.Name) == key && (holder == nil || earlier(a, holder)) {
 			holder = a
 		}
 	}
@@ -150,14 +150,11 @@ func (s *State) CanAsk(name, self string) bool {
 	return !strings.HasSuffix(name, WaitSuffix) && s.NameHolder(name+WaitSuffix, self) == nil
 }
 
-// Clashes 是和别的资产重名、又是后用上的那些，要换名字。清理过又恢复的，从恢复时算起。
+// Clashes 是和别的资产重名、又是后用上的那些，要换名字。
 func (s *State) Clashes() []*Asset {
 	first := map[string]*Asset{}
 	var out []*Asset
 	for _, a := range s.byAge() {
-		if a.Cleaned != nil {
-			continue
-		}
 		if key := NameKey(a.Name); first[key] == nil {
 			first[key] = a
 		} else {

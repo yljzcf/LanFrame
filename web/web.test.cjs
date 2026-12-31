@@ -2006,9 +2006,9 @@ test('不按用户分组、一个文件都没有时，照样说怎么放文件�
 test('设置里每个项目一块：项目名、负责人、加入码、总共占用，再是自动备份的开关和备份占用', () => {
   const { run } = load();
   run(`S.people=[]; indexPeople?.()`);
-  const card = run(`setupCard({id:'乙',name:'牛仔裤',code:'加入码<1>',shareDir:'/片子/牛仔裤',lead:'x',leadName:'小丙',error:true,auto:{on:false,limitMB:300}})`);
-  assert.match(card, /项目名[^]*牛仔裤[^]*负责人[^]*小丙[^]*项目加入码[^]*加入码&lt;1&gt;[^]*总共占用[^]*data-su-size="total"[^]*data-su-auto >自动备份[^]*data-su-limit[^>]*value="300"[^]*备份占用<\/span><b data-su-size="backups"[^]*\/片子\/牛仔裤[^]*打不开[^]*data-su-act="open"[^]*data-su-act="change"/);
-  assert.match(run(`setupCard({id:'甲',name:'歌后',code:'1',shareDir:'/歌后',auto:{on:true,limitMB:500}})`), /暂无[^]*data-su-auto checked>/);
+  const card = run(`setupCard({id:'乙',name:'红裙子',code:'加入码<1>',shareDir:'/片子/红裙子',lead:'x',leadName:'小丙',error:true,auto:{on:false,limitMB:300}})`);
+  assert.match(card, /项目名[^]*红裙子[^]*负责人[^]*小丙[^]*项目加入码[^]*加入码&lt;1&gt;[^]*总共占用[^]*data-su-size="total"[^]*data-su-auto >自动备份[^]*data-su-limit[^>]*value="300"[^]*备份占用<\/span><b data-su-size="backups"[^]*\/片子\/红裙子[^]*打不开[^]*data-su-act="open"[^]*data-su-act="change"/);
+  assert.match(run(`setupCard({id:'甲',name:'星河',code:'1',shareDir:'/星河',auto:{on:true,limitMB:500}})`), /暂无[^]*data-su-auto checked>/);
 });
 
 test('设置里自动备份的情况：平时不说话，在传、在等、没成功、磁盘满了、改了没保存的各有说法，不混进别的项目', () => {
@@ -2358,4 +2358,35 @@ test('资产库还没开放时，左上角只是程序的名字；开放以后�
     run(`S.library = ${library}; showBrand()`);
     assert.deepEqual([el('#brand').hidden, el('#btn-assets').hidden], [library, !library]);
   }
+});
+
+test('“设置”从上到下：「资产库」文件夹、各个项目、用户和程序版本；没有资产库的同事看不到第一项', () => {
+  const { run, el } = load();
+  run(`S={...S,me:{id:'me',name:'小林',code:'AAAA-0001'},os:'darwin',home:'/库',project:{},toggles:{},addrs:[],update:{},downloads:[],projects:[{id:'甲',name:'星河',code:'1',shareDir:'/库/内部审片/星河',auto:{on:true,limitMB:500}},{id:'乙',name:'别处的',code:'2',shareDir:'/库2/别处的',auto:{on:true,limitMB:500}}]}; indexPeople?.(); refresh=async()=>{}; openSetup()`);
+  const html = el('#modal-box').innerHTML;
+  assert.doesNotMatch(html, /data-su-act="change"/, '位置是定好的，不用更换');
+  assert.match(run(`setupCard({...S.projects[0],error:'不见了'})`), /打不开[^]*data-su-act="change"[^]*指定/);
+  assert.match(html, /资产库文件夹[^]*data-su-act="home"[^]*项目名[^]*星河[^]*>内部审片\/星河<[^]*>\/库2\/别处的<[^]*id="su-disk"[^]*用户名[^]*设备码[^]*程序版本[^]*开机启动[^]*静默运行/);
+  run(`S.home=''; openSetup()`);
+  assert.doesNotMatch(el('#modal-box').innerHTML, /资产库/);
+  assert.match(el('#modal-box').innerHTML, /data-su-act="change"[^]*更换/);
+  assert.equal(run(`S.home='C:\\\\库'; shortDir('C:\\\\库\\\\内部审片\\\\星河')`), '内部审片\\星河');
+});
+
+test('有资产库时，新建、加入项目不用选位置；有以前的文件夹时可以沿用或者另建', async () => {
+  const { run, el } = load();
+  run(`${picker} S.home='/库'; S.projects=[{id:'甲',name:'甲',shareDir:'/别处/甲'}]; let answer; const sent=[]; refresh=async()=>{}; switchProject=async()=>true;
+    api=async(p,o)=>{ if(p==='/api/projects') { sent.push(JSON.parse(o.body)); return answer(); } return {projects:[],mismatch:[],devices:0}; };
+    openPick(); openJoin({ref:'r1',name:'品牌商单',online:['小张']})`);
+  assert.doesNotMatch(el('#pk-form').innerHTML, /data-pk="folder"|pf-picker|pf-new/);
+  assert.match(el('#pf-dir').innerHTML, /内部审片\/品牌商单/);
+  el('#pf-code').value = '春天 0001';
+  run(`answer=()=>{throw Object.assign(Error('/库/内部审片/品牌商单'),{status:412})}`);
+  await run('submitForm()');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(sent[0])')), { code: '春天 0001', name: '品牌商单', dir: '/库/内部审片', newFolder: true, join: true, ref: 'r1' });
+  assert.equal(el('#pf-existing').hidden, false);
+  run(`answer=()=>({id:'乙'})`);
+  await run(`onPickClick({target:{closest:()=>({dataset:{pk:'fresh'}})}})`);
+  assert.deepEqual(JSON.parse(run('JSON.stringify(sent[1])')), { code: '春天 0001', name: '品牌商单', dir: '/库/内部审片', newFolder: true, join: true, ref: 'r1', fresh: true });
+  assert.equal(run('modalKind'), null);
 });

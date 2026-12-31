@@ -161,19 +161,13 @@ func (a *App) visitorView() *libraryView {
 	if !v.Ready {
 		out.Error = "资产库现在打不开，请告诉管理员"
 	}
-	hide := func(m *library.Mark) *library.Mark {
-		if m == nil {
-			return nil
-		}
-		return &library.Mark{ByName: m.ByName, At: m.At, Reason: m.Reason, Admin: m.Admin}
-	}
 	for i := range out.Assets {
 		x := &out.Assets[i]
-		x.Owner, x.CanEdit, x.Mine, x.Holders, x.Local, x.Auto, x.Job, x.Cleaned = "", false, false, []holderView{}, "", false, nil, hide(x.Cleaned)
+		x.Owner, x.CanEdit, x.Mine, x.Holders, x.Local, x.Auto, x.Job = "", false, false, []holderView{}, "", false, nil
 	}
 	for i := range out.Looks {
 		x := &out.Looks[i]
-		x.Owner, x.CanEdit, x.Mine, x.Cleaned = "", false, false, hide(x.Cleaned)
+		x.Owner, x.CanEdit, x.Mine, x.Local = "", false, false, ""
 	}
 	for i := range out.Projects {
 		out.Projects[i].PID, out.Projects[i].People = "", []string{}

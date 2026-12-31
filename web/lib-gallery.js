@@ -46,9 +46,6 @@ function watchCards() {
   }
 }
 
-// cleanedWord 说清楚是谁清理的：创建人、上传人自己，还是管理员替他清理的
-const cleanedWord = (byAdmin) => (byAdmin ? '管理员已清理' : '原主已清理');
-const cleanedTag = (mark) => (mark ? `<span class="cleaned-tag" title="${esc(who(mark.by, mark.byName))} 在 ${when(mark.at)} 清理的">${cleanedWord(mark.admin)}</span>` : '');
 const pickedMark = `<span class="picked">${ico('check', 72)}</span>`;
 
 // scoreMark 是鼠标停在图片上时盖的一层，写着这张图的分数。不参加评分的不盖；手机没有鼠标，点进资产页看
@@ -63,7 +60,7 @@ function gallery({ pictures }, mode) {
   return `<ul class="cards${ui.cols && !compact.matches ? ' set' : ''}"${ui.cols ? ` style="--cols:${ui.cols}"` : ''}>${pictures.map(({ a, l, file, index }) => {
     const alt = `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
     const on = ui.bulk?.has(a.id);
-    const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${cleanedTag(a.cleaned || l.cleaned)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
+    const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
     return `<li data-key="${l.id}-${file.hash}">${ui.bulk
       ? `<button type="button" class="card" data-act="bulk-pick" data-id="${a.id}" aria-pressed="${!!on}" aria-label="${esc(a.name)}">${body}</button>`
       : `<a class="card" href="${assetLink(a, { look: l.id, image: file.hash })}">${body}</a>`}</li>`;
@@ -82,7 +79,7 @@ acts.mode = (el) => { ui.mode = el.dataset.mode; render(); };
 // ---------- 列数 ----------
 
 // 左下角的滑杆调瀑布流的列数，记在这台电脑的浏览器里。没调过时按窗口宽度自动排；窄窗口、手机上不用它
-const COLS = 'library-cols', MIN_COLS = 2, MAX_COLS = 12;
+const COLS = 'library-cols', MIN_COLS = 2, MAX_COLS = 9;
 function savedCols() {
   try { const n = Number(localStorage.getItem(COLS)); return n >= MIN_COLS && n <= MAX_COLS ? Math.round(n) : 0; } catch { return 0; }
 }

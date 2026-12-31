@@ -207,7 +207,7 @@ const focusPick = () => (rowEl(pickSel) || $('#pk-new')).focus();
 // stepBack 是按 Esc、点窗口外面：一次退一层。退到最外面再退，就是进入上次用的项目；一个项目都没有时关不掉
 function stepBack() {
   if (form?.busy) { toast('正在加入，请稍候'); return; }
-  if (form && !$('#pf-folder').hidden) { showFolder(false); return; }
+  if (form && $('#pf-folder')?.hidden === false) { showFolder(false); return; }
   if (modalKind !== 'pick') { leaveForm(); return; }
   if (form) { closeJoin(); return; }
   if (activeProjects().length && S.me.name) closeModal();
@@ -261,6 +261,7 @@ async function onPickClick(e) {
     folder: () => showFolder($('#pf-folder').hidden),
     again: () => { form.previous = ''; showFolder(true); },
     reuse: () => submitForm(form.previous),
+    fresh: () => submitForm('', null, true),
     use: () => (form.used.have ? goProject(form.used.id) : submitForm('', form.used)),
     connect: connectIP,
     retry: () => seekInvite(),
@@ -338,19 +339,29 @@ function whoIs(r) {
 
 const codeHTML = (value, hint, tip = '') => `<div class="pf-line"><label for="pf-code">项目加入码</label><input type="text" id="pf-code" maxlength="80" autocomplete="off" spellcheck="false" placeholder="${tip}" value="${esc(value)}">
     <p class="pk-tip">${hint}</p></div>`;
-// 共享文件夹平时只占一行，默认的位置就能用，点“更换”才展开
-const folderHTML = (hint) => `<div class="pf-line"><span class="pf-label">共享文件夹</span><span class="pf-dir" id="pf-dir"></span>${btn('swap', '更换', 'class="mini" id="pf-change" data-pk="folder" title="换个位置放共享文件夹"')}
+// 有资产库的，项目的文件夹由程序在「内部审片」里自动建，和项目同名，不用选。只写出来在哪
+const previousHTML = (where, buttons) => `<div class="pf-box" id="pf-existing" hidden><p>${where}已经有这个项目的文件夹，多半是以前加入时留下的。沿用的话，里面的文件会重新共享给同项目的人，包括后来放进去的；直接放在这个文件夹里的，会移到“分享”里。</p>
+    <p class="pf-path" id="pf-previous"></p>
+    <div class="row">${buttons}${btn('folder', '沿用', 'data-pk="reuse" title="接着用原来的文件夹，里面的文件会重新共享"')}</div></div>`;
+// 没有资产库的：共享文件夹平时只占一行，默认的位置就能用，点“更换”才展开
+const folderHTML = (hint) => (S.home ? `<div class="pf-line"><span class="pf-label">共享文件夹</span><span class="pf-dir" id="pf-dir"></span>
+    <p class="pk-tip">在资产库文件夹里自动建好。给同事看的文件放进“分享”子文件夹。${shareScope}</p></div>
+  ${previousHTML('「内部审片」里', btn('plus', '另建', 'id="pf-again" data-pk="fresh" title="原来的文件夹留着不动，另外建一个新的"'))}` : `<div class="pf-line"><span class="pf-label">共享文件夹</span><span class="pf-dir" id="pf-dir"></span>${btn('swap', '更换', 'class="mini" id="pf-change" data-pk="folder" title="换个位置放共享文件夹"')}
     <p class="pk-tip">给同事看的文件放进“分享”子文件夹。${shareScope}${hint}</p></div>
   <div id="pf-folder" hidden>${pickerHTML('pf-picker')}
     <label class="toggle" title="取消勾选就直接用选中的文件夹"><input type="checkbox" id="pf-new" checked><span>在这里新建文件夹</span></label></div>
-  <div class="pf-box" id="pf-existing" hidden><p>这个位置已经有这个项目的文件夹，多半是以前加入时留下的。沿用的话，里面的文件会重新共享给同项目的人，包括后来放进去的；直接放在这个文件夹里的，会移到“分享”里。</p>
-    <p class="pf-path" id="pf-previous"></p>
-    <div class="row">${btn('swap', '重选', 'id="pf-again" data-pk="again" title="换个位置放共享文件夹"')}${btn('folder', '沿用', 'data-pk="reuse" title="接着用原来的文件夹，里面的文件会重新共享"')}</div></div>`;
+  ${previousHTML('这个位置', btn('swap', '重选', 'id="pf-again" data-pk="again" title="换个位置放共享文件夹"'))}`);
 
 // mountForm 开始填一份。上一份还没回来的结果，靠 form 换了人认出来丢掉
 function mountForm(f) {
   form = f;
   f.previous = '';
+  if (S.home) { // 位置是定好的，不用选
+    const path = `${S.home}${S.home.includes('\\') ? '\\' : '/'}内部审片`;
+    f.picker = { path, roots: [{ label: '内部审片', path }] };
+    renderForm();
+    return;
+  }
   f.picker = mountPicker('pf-picker', parentDir(activeProjects().at(-1)?.shareDir), $('#pf-err')); // 默认放在上一个项目旁边
   f.picker.onpick = () => {
     if (form !== f) return;
@@ -372,13 +383,16 @@ function shortPath(path, roots) {
   return root ? (root.label + path.slice(root.path.replace(/[\\/]$/, '').length)).replace(/[\\/]$/, '') : path;
 }
 
+// makesFolder：是新建一个和项目同名的文件夹，还是直接用选中的
+const makesFolder = () => !!S.home || $('#pf-new').checked;
+
 function renderForm() {
   const f = form;
   if (!f?.picker) return;
   const { path, roots } = f.picker;
   const name = f.used?.name || (f.kind === 'create' ? $('#pf-name').value.trim() : f.name);
   const sep = path.includes('\\') ? '\\' : '/';
-  const dir = path && $('#pf-new').checked ? `${path.endsWith(sep) ? path : path + sep}${folderName(name)}` : path;
+  const dir = path && makesFolder() ? `${path.endsWith(sep) ? path : path + sep}${folderName(name)}` : path;
   $('#pf-dir').innerHTML = dir ? `<bdi>${esc(shortPath(dir, roots))}</bdi>` : f.picker.failed ? '请选一个位置' : '正在读取…';
   $('#pf-dir').title = dir;
   $('#pf-existing').hidden = !f.previous;
@@ -390,16 +404,17 @@ function renderForm() {
 }
 
 function showFolder(on) {
+  if (S.home) return;
   $('#pf-folder').hidden = !on;
   renderForm();
   if (on) $('#pf-folder').scrollIntoView({ block: 'nearest' });
   (on ? $('#pf-picker [tabindex]') || $('#pf-folder') : $('#pf-change')).focus();
 }
 
-// submitForm 加入或新建。reuse 是确认过要沿用的旧文件夹；other 是新建时发现码是别人的，改成加入它
-async function submitForm(reuse = '', other = null) {
+// submitForm 加入或新建。reuse 是确认过要沿用的旧文件夹；other 是新建时发现码是别人的，改成加入它；fresh 是不沿用，另外建一个
+async function submitForm(reuse = '', other = null, fresh = false) {
   const f = form;
-  if (!f || f.busy || (!reuse && !other && $('#pf-ok').disabled)) return;
+  if (!f || f.busy || (!reuse && !other && !fresh && $('#pf-ok').disabled)) return;
   const modal = modalId;
   const err = $('#pf-err');
   const need = (sel, text) => { err.textContent = text; $(sel).focus(); };
@@ -408,7 +423,7 @@ async function submitForm(reuse = '', other = null) {
   const name = other?.name || (creating ? $('#pf-name').value.trim() : f.name);
   if (creating && !name) { need('#pf-name', '给项目起个名称'); return; }
   if (!code) { need('#pf-code', creating ? '自己定一个加入码，同事靠它加入' : '填上加入码'); return; }
-  const newFolder = !reuse && $('#pf-new').checked;
+  const newFolder = !reuse && makesFolder();
   f.busy = true; // 从这里起再点就不算了，不然会加两次
   const here = () => modal === modalId && form === f; // 确认、存用户名的时候窗口可能已经关了
   if (!((reuse || newFolder || await checkFolder(f.picker)) && here() && await useNick() && here())) {
@@ -419,7 +434,7 @@ async function submitForm(reuse = '', other = null) {
   renderForm();
   let r;
   try {
-    r = await post('/api/projects', { code, name, dir: reuse || f.picker.path, newFolder, join: !creating, ref: f.ref });
+    r = await post('/api/projects', { code, name, dir: reuse || f.picker.path, newFolder, join: !creating, ref: f.ref, ...(fresh && { fresh }) });
   } catch (e) {
     f.busy = false;
     if (!here()) { tell(e.message); return; }

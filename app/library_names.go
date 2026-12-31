@@ -138,6 +138,7 @@ func (a *App) libraryNotes(s *library.State, name func(id, old string) string) [
 			add(noteView{ID: x.ID + "/clash/" + library.NameKey(x.Name), Kind: "clash", At: x.Updated, Name: x.Name, Asset: x.ID, Other: t.ID, By: name(t.Owner, t.OwnerName)})
 		}
 	}
+	out = append(out, a.goneNotes(s, name)...)
 	slices.SortFunc(out, func(x, y noteView) int {
 		if x.At != y.At {
 			return int(max(min(y.At-x.At, 1), -1))
@@ -147,6 +148,34 @@ func (a *App) libraryNotes(s *library.State, name func(id, old string) string) [
 		}
 		return 1
 	})
+	return out
+}
+
+// goneNotes：别人从资产库里删除了、本机还存着的，问要不要清理本机的。选了以后就不再列出，见 answerGone。
+func (a *App) goneNotes(s *library.State, name func(id, old string) string) (out []noteView) {
+	_, files := a.lib.now()
+	if files == nil {
+		return nil
+	}
+	add := func(id, asset, title string, r library.Removal) {
+		out = append(out, noteView{ID: "gone/" + id, Kind: "gone", At: r.At, Name: title, Asset: asset, Other: id, By: name(r.By, r.ByName), New: true})
+	}
+	for id, x := range s.Assets {
+		if files.Folder(id) == "" {
+			continue
+		}
+		if x.Purged {
+			if x.Removed.By != a.me().ID {
+				add(id, id, "资产「"+x.Name+"」", x.Removed)
+			}
+			continue
+		}
+		for _, l := range s.AllLooks(id) {
+			if l.Purged && l.Removed.By != a.me().ID && files.HasLook(l) {
+				add(l.ID, id, "造型「"+x.Name+" / "+l.Name+"」", l.Removed)
+			}
+		}
+	}
 	return out
 }
 
@@ -261,6 +290,8 @@ func noteText(n noteView) string {
 		return fmt.Sprintf("「%s」腾出来了，你的资产已经改名", n.Name)
 	case "refused":
 		return fmt.Sprintf("%s没有让出「%s」这个名字", n.By, n.Name)
+	case "gone":
+		return n.By + "从资产库里删除了" + n.Name + "，要不要清理本机的？"
 	}
 	return fmt.Sprintf("「%s」和%s的资产重名了，请换一个名字", n.Name, n.By)
 }

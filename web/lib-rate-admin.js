@@ -25,7 +25,7 @@ const POOL_NAMES = { head: '人像', mood: '氛围' };
 const poolName = (pool) => { const [kind, style, gender] = pool.split('/'); return `${POOL_NAMES[kind]} · ${style} · ${gender}`; };
 const percent = (n) => `${Math.round(100 * n)}%`;
 const personName = (id) => (S.person.has(id) ? who(id, '') : id === S.me.id ? S.me.name : '不认识的人');
-// picInfo 从图的编号（类型/画风/性别/哈希）找出是哪项资产的哪张图。已经清理的找不到
+// picInfo 从图的编号（类型/画风/性别/哈希）找出是哪项资产的哪张图。已经删除的找不到
 let picIndex = { of: null };
 function picInfo(id) {
   if (picIndex.of !== S) {
@@ -35,7 +35,7 @@ function picInfo(id) {
   const [kind, , , hash] = id.split('/');
   return picIndex.map.get(`${kind === 'head' ? 'headFront' : 'mood'}/${hash}`);
 }
-const picCell = (id) => { const x = picInfo(id); return x ? `<a class="ra-pic" href="${assetLink(x.a, { look: x.l.id })}">${pic(x.file, '')}<span>${esc(x.a.name)}</span></a>` : '<span class="dim">已清理的图</span>'; };
+const picCell = (id) => { const x = picInfo(id); return x ? `<a class="ra-pic" href="${assetLink(x.a, { look: x.l.id })}">${pic(x.file, '')}<span>${esc(x.a.name)}</span></a>` : '<span class="dim">已删除的图</span>'; };
 const table = (heads, rows, none = '还没有') => (rows.length ? `<div class="scroll"><table class="ra-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<p class="dim">${none}</p>`);
 const cells = (list) => `<tr>${list.map((c) => `<td>${c}</td>`).join('')}</tr>`;
 

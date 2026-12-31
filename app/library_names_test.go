@@ -142,18 +142,12 @@ func TestClashNotes(t *testing.T) {
 	}
 }
 
-// 清理以后名字让给别人了，恢复时要先换个名字；“-1”也不会多出一个。
-func TestRestoreTakenName(t *testing.T) {
-	all := libTeam(t, "莫", "小林")
-	a := all[1]
+// 删除以后名字马上空出来，别的资产能用。
+func TestDeletedNameIsFree(t *testing.T) {
+	a := libTeam(t, "莫", "小林")[1]
 	id := ok(t, a, "assets", named2("Clara", stagePic(t, a, red, "a.png"), false))["id"]
-	linkAll(t, all...)
-	settleLibs(all...)
-	ok(t, a, "clean/"+id, obj{"on": true})
+	ok(t, a, "purge/"+id, obj{})
 	other := ok(t, a, "assets", named2("Clara", stagePic(t, a, blue, "b.png"), false))["id"]
-	deny(t, a, "请先编辑这项资产", "clean/"+id, obj{"on": false})
-	ok(t, a, "assets/"+id, obj{"name": "Nora", "gender": "女", "style": "写实"})
-	ok(t, a, "clean/"+id, obj{"on": false})
 	if len(a.state().Clashes()) != 0 || a.state().Assets[other].Name != "Clara" {
 		t.Error("不该有重名")
 	}

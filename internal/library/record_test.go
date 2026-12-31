@@ -3,6 +3,7 @@ package library
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -158,10 +159,9 @@ func TestOnlyOwnerAndAdminCanEdit(t *testing.T) {
 	grab.Name, grab.Owner, grab.OwnerName = "抢来的", zhe.ID, "阿哲"
 	ld := zhe.lib.State().Looks[l].LookData
 	ld.Name = "改掉"
-	zhe.do(t, Change{Kind: KindAsset, Key: a, Data: grab}, Change{Kind: KindLook, Key: l, Data: ld}, Change{Kind: KindClean, Key: a, Data: MarkData{On: true}}, Change{Kind: KindPurge, Key: a, Data: MarkData{}},
+	zhe.do(t, Change{Kind: KindAsset, Key: a, Data: grab}, Change{Kind: KindLook, Key: l, Data: ld}, Change{Kind: KindPurge, Key: l, Data: PurgeData{On: true}}, Change{Kind: KindPurge, Key: a, Data: PurgeData{On: true}},
 		Change{Kind: KindHold, Key: HoldKey(a, lin.ID), Data: HoldData{}},
 		Change{Kind: KindAsset, Key: NewAssetID(lin.ID), Data: AssetData{Name: "冒名", Owner: lin.ID}})
-	lin.do(t, Change{Kind: KindPurge, Key: a, Data: MarkData{}}) // 创建人也不能彻底清理
 	give := lin.lib.State().Assets[a].AssetData
 	give.Owner, give.OwnerName = zhe.ID, "阿哲" // 只有管理员能换创建人
 	lin.do(t, Change{Kind: KindAsset, Key: a, Data: give})
@@ -169,7 +169,7 @@ func TestOnlyOwnerAndAdminCanEdit(t *testing.T) {
 	same(t, ps...)
 	s := mo.lib.State()
 	x := s.Assets[a]
-	if len(s.Assets) != 1 || x.Name != "林晚" || x.Owner != lin.ID || x.Cleaned != nil || x.Purged || len(x.Holders) != 1 || s.Looks[l].Name != "造型 1" {
+	if len(s.Assets) != 1 || x.Name != "林晚" || x.Owner != lin.ID || x.Purged || s.Looks[l].Purged || len(x.Holders) != 1 || s.Looks[l].Name != "造型 1" {
 		t.Errorf("没有权限的改动生效了：%+v %+v", x, s.Looks[l])
 	}
 	give.Owner = zhe.ID
@@ -188,66 +188,63 @@ func TestOnlyOwnerAndAdminCanEdit(t *testing.T) {
 	}
 }
 
-func TestCleanedAssetStaysUntilEveryoneCleans(t *testing.T) {
+// 清理只管自己那份，谁都清理了资产也还在；创建人和管理员删除以后才从所有人那里消失。
+func TestOnlyDeletingRemovesAsset(t *testing.T) {
 	ps := team(t, "莫", "小林", "阿哲")
 	mo, lin, zhe := ps[0], ps[1], ps[2]
-	a, _ := lin.create(t, "林晚", map[string][]File{"mood": {img("a")}})
+	a, one := lin.create(t, "林晚", map[string][]File{"mood": {img("a")}})
+	two := NewLookID(lin.ID)
+	lin.do(t, Change{Kind: KindLook, Key: two, Data: LookData{Asset: a, Name: "红裙", Files: map[string][]File{"mood": {img("b")}}, Owner: lin.ID}})
 	meet(t, ps...)
-	hold := func(p *person, on bool) {
-		p.do(t, Change{Kind: KindHold, Key: HoldKey(a, p.ID), Data: HoldData{On: on}})
+	hold := func(p *person, d HoldData) {
+		p.do(t, Change{Kind: KindHold, Key: HoldKey(a, p.ID), Data: d})
 	}
-	hold(mo, true)
-	hold(zhe, true)
-	lin.do(t, Change{Kind: KindClean, Key: a, Data: MarkData{On: true, Reason: "重复了"}})
-	hold(lin, false)
-	meet(t, ps...)
-	if x := zhe.lib.State().Assets[a]; x.Gone() || x.Cleaned == nil || x.Cleaned.ByName != "小林" || len(x.Holders) != 2 || x.Saves != 1 {
-		t.Fatalf("创建人清理后要留着，带标记：%+v", x)
-	}
-	if !mo.lib.State().Assets[a].Left[lin.ID] || mo.lib.State().Safe(a) {
+	hold(mo, HoldData{On: true})
+	if mo.lib.State().Safe(a) {
 		t.Error("没有写明存的是哪一版，不能算收全了")
 	}
-	mo.do(t, Change{Kind: KindHold, Key: HoldKey(a, mo.ID), Data: HoldData{On: true, Have: mo.lib.State().Digest(a)}})
-	if !mo.lib.State().Safe(a) {
-		t.Error("管理员收全了")
+	hold(mo, HoldData{On: true, Have: mo.lib.State().Digest(a), Skip: []string{one}})
+	if s := mo.lib.State(); !s.Safe(a) || len(s.Assets[a].Holders[mo.ID].Skip) != 0 {
+		t.Error("管理员的电脑总要存全，不能只存一部分")
 	}
-	hold(mo, false)
-	meet(t, ps...)
-	if zhe.lib.State().Assets[a].Gone() {
-		t.Fatal("阿哲还存着，不能消失")
+	// 只存一部分：写明没存哪几套，和存全的分得开
+	s := zhe.lib.State()
+	part := Skip{one: true}
+	hold(zhe, HoldData{On: true, Have: s.DigestFor(a, part), Skip: []string{one, "乱写的"}})
+	s = zhe.lib.State()
+	h := s.Assets[a].Holders[zhe.ID]
+	if !maps.Equal(s.PartOf(a, h), part) || h.Have != s.DigestFor(a, part) || h.Have == s.Digest(a) || len(s.FilesFor(a, part)) != 1 || s.Assets[a].Saves != 1 {
+		t.Errorf("只存了一部分：%+v", h)
 	}
-	hold(zhe, false)
+	for _, p := range []*person{lin, zhe, mo} {
+		hold(p, HoldData{})
+	}
 	meet(t, ps...)
+	same(t, ps...)
+	if x := zhe.lib.State().Assets[a]; x.Purged || len(x.Holders) != 0 || x.Left[mo.ID] || !x.Left[lin.ID] {
+		t.Fatalf("都清理了自己那份，资产也要在，管理员的电脑还要再存：%+v", x)
+	}
+	zhe.do(t, Change{Kind: KindPurge, Key: two, Data: PurgeData{On: true}}, Change{Kind: KindClean, Key: a, Data: PurgeData{On: true}})
+	lin.do(t, Change{Kind: KindPurge, Key: two, Data: PurgeData{On: true}})
+	meet(t, ps...)
+	if s := mo.lib.State(); len(s.LooksOf(a)) != 1 || !s.Looks[two].Purged || s.Looks[two].Removed.By != lin.ID || len(s.AllLooks(a)) != 2 || len(s.Drops) != 1 || s.Drops[0].Name != "林晚 / 红裙" {
+		t.Errorf("创建人能删造型，别人不能，旧的清理标记不起作用：%+v", s.Drops)
+	}
+	lin.do(t, Change{Kind: KindPurge, Key: a, Data: PurgeData{On: true}})
+	hold(zhe, HoldData{On: true})
+	meet(t, ps...)
+	same(t, ps...)
 	for _, p := range ps {
-		if !p.lib.State().Assets[a].Gone() || len(p.lib.State().Shown()) != 0 || len(p.lib.State().Thumbs()) != 0 {
-			t.Errorf("都清理了，%s 那里还看得到", p.name)
+		if s := p.lib.State(); !s.Assets[a].Purged || s.Assets[a].Removed.ByName != "小林" || len(s.Shown()) != 0 || len(s.Thumbs()) != 0 {
+			t.Errorf("创建人删除以后，%s 那里还看得到", p.name)
 		}
 	}
-	// 管理员没开机、谁都没下载过：创建人清理了也要留着
-	c, _ := lin.create(t, "周屿", map[string][]File{"mood": {img("c")}})
-	lin.do(t, Change{Kind: KindClean, Key: c, Data: MarkData{On: true}}, Change{Kind: KindHold, Key: HoldKey(c, lin.ID), Data: HoldData{}})
-	if lin.lib.State().Assets[c].Gone() {
-		t.Error("管理员还没清理，不能消失")
-	}
-	lin.do(t, Change{Kind: KindClean, Key: c, Data: MarkData{}})
-	if x := lin.lib.State().Assets[c]; x.Cleaned != nil || len(x.Left) != 0 {
-		t.Error("取消清理以后要恢复原样")
-	}
+	b, _ := zhe.create(t, "顾沉", map[string][]File{"mood": {img("c")}})
 	meet(t, ps...)
-	mo.do(t, Change{Kind: KindPurge, Key: c, Data: MarkData{}})
+	mo.do(t, Change{Kind: KindPurge, Key: b, Data: PurgeData{On: true}})
 	meet(t, ps...)
-	// 没有清理标记的，谁都没存也不消失；管理员可以直接彻底清理
-	b, _ := zhe.create(t, "顾沉", map[string][]File{"mood": {img("b")}})
-	zhe.do(t, Change{Kind: KindHold, Key: HoldKey(b, zhe.ID), Data: HoldData{}})
-	meet(t, ps...)
-	if mo.lib.State().Assets[b].Gone() {
-		t.Error("没有清理过的不能消失")
-	}
-	mo.do(t, Change{Kind: KindPurge, Key: b, Data: MarkData{}})
-	zhe.do(t, Change{Kind: KindHold, Key: HoldKey(b, zhe.ID), Data: HoldData{On: true}})
-	meet(t, ps...)
-	if !zhe.lib.State().Assets[b].Gone() {
-		t.Error("彻底清理以后，别人存着也不再列出")
+	if !zhe.lib.State().Assets[b].Purged {
+		t.Error("管理员能删别人的")
 	}
 }
 
@@ -258,11 +255,11 @@ func TestLastLookNeedsWholeAsset(t *testing.T) {
 	two := NewLookID(lin.ID)
 	lin.do(t, Change{Kind: KindLook, Key: two, Data: LookData{Asset: a, Name: "红裙", Files: map[string][]File{"mood": {img("b")}}, Owner: lin.ID}})
 	meet(t, ps...)
-	mo.do(t, Change{Kind: KindPurge, Key: one, Data: MarkData{}})
-	mo.do(t, Change{Kind: KindPurge, Key: two, Data: MarkData{}})
+	mo.do(t, Change{Kind: KindPurge, Key: one, Data: PurgeData{On: true}})
+	mo.do(t, Change{Kind: KindPurge, Key: two, Data: PurgeData{On: true}})
 	meet(t, ps...)
 	if got := lin.lib.State().LooksOf(a); len(got) != 1 || got[0].ID != two {
-		t.Errorf("最后一套造型不能单独彻底清理：%v", got)
+		t.Errorf("最后一套造型不能单独删除：%v", got)
 	}
 }
 

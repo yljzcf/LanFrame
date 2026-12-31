@@ -133,7 +133,7 @@ func TestLibraryPages(t *testing.T) {
 	ok(t, a, "looks/"+look, obj{"name": "日常", "files": obj{"headFront": []any{head}, "mood": []any{next}}, "updated": before})
 	a.libraryWork()
 	_, files := a.lib.now()
-	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "氛围图.png")); err != nil || !bytes.Equal(b, picture2(3)) {
+	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "林晚_日常_PIC1.png")); err != nil || !bytes.Equal(b, picture2(3)) {
 		t.Errorf("文件也要换成新的：%v", err)
 	}
 	if _, ok := files.Path(mood.Hash); ok {
@@ -198,10 +198,10 @@ func TestLibraryPermissions(t *testing.T) {
 	settleLibs(all...)
 	edit := person("改名", obj{})
 	deny(t, zhe, "只有创建人和管理员", "assets/"+id, edit)
-	deny(t, zhe, "只有创建人和管理员", "clean/"+id, obj{"on": true})
+	deny(t, zhe, "只有创建人和管理员", "purge/"+id, obj{})
+	deny(t, zhe, "只有创建人和管理员", "purge/"+look, obj{})
 	deny(t, zhe, "只有资产创建人", "looks/"+look, obj{"name": "x", "files": obj{"mood": []any{f}}})
 	for _, a := range []*App{lin, zhe} {
-		deny(t, a, "只有管理员", "purge/"+id, obj{})
 		deny(t, a, "只有管理员", "owner", obj{"ids": []string{id}, "owner": a.me().ID})
 		deny(t, a, "只有管理员", "notify", obj{"url": ""})
 		deny(t, a, "只有管理员", "key/export", obj{"dir": t.TempDir()})
@@ -237,57 +237,9 @@ func TestLibraryPermissions(t *testing.T) {
 	}(), obj{})
 	ok(t, mo, "purge/"+id, obj{})
 	if view(t, mo).asset(id) != nil {
-		t.Error("彻底清理后还在")
+		t.Error("删除以后还在")
 	}
 	deny(t, mo, "已经不在了", "keep/"+id, obj{"on": true})
-}
-
-func TestCleanFlowOnPages(t *testing.T) {
-	all := libTeam(t, "莫", "小林", "阿哲")
-	mo, lin, zhe := all[0], all[1], all[2]
-	id := ok(t, lin, "assets", person("林晚", obj{"mood": []any{stagePic(t, lin, red, "a.png")}}))["id"]
-	linkAll(t, all...)
-	settleLibs(all...)
-	ok(t, zhe, "keep/"+id, obj{"on": true})
-	if j := view(t, zhe).asset(id).Job; j == nil {
-		t.Error("点了下载要马上看到在下载")
-	}
-	settleLibs(all...)
-	ok(t, lin, "clean/"+id, obj{"on": true, "reason": "换了一版"})
-	settleLibs(all...)
-	x := view(t, zhe).asset(id)
-	if x == nil || x.Cleaned == nil || x.Cleaned.Admin || x.Cleaned.Reason != "换了一版" || x.Local != "saved" || len(x.Holders) != 2 {
-		t.Fatalf("%+v", x)
-	}
-	// 清理以后名字空出来
-	again := ok(t, lin, "assets", person("林晚", obj{"mood": []any{stagePic(t, lin, blue, "b.png")}}))["id"]
-	ok(t, mo, "clean/"+id, obj{"on": true}) // 管理员清理自己那份
-	settleLibs(all...)
-	if x := view(t, lin).asset(id); x == nil || len(x.Holders) != 1 {
-		t.Fatal("阿哲还存着，不能消失")
-	}
-	deny(t, lin, "请先编辑这项资产", "clean/"+id, obj{"on": false}) // 名字已经给新的那项用了
-	ok(t, lin, "assets/"+id, person("林晚旧版", nil))
-	ok(t, lin, "clean/"+id, obj{"on": false}) // 又要用了：管理员重新从阿哲那里存一份
-	settleLibs(all...)
-	if x := view(t, mo).asset(id); x.Cleaned != nil || x.Local != "saved" || !x.Safe {
-		t.Fatalf("取消清理：%+v", x)
-	}
-	ok(t, lin, "clean/"+id, obj{"on": true})
-	ok(t, mo, "clean/"+id, obj{"on": true})
-	ok(t, mo, "clean/"+again, obj{"on": true})
-	if x := view(t, mo).asset(again); x == nil || x.Cleaned == nil || !x.Cleaned.Admin {
-		t.Error("管理员替别人清理的，要写明是管理员")
-	}
-	ok(t, mo, "clean/"+again, obj{"on": false})
-	settleLibs(all...)
-	ok(t, zhe, "keep/"+id, obj{"on": false})
-	settleLibs(all...)
-	for _, a := range all {
-		if view(t, a).asset(id) != nil || view(t, a).asset(again) == nil {
-			t.Error("都清理了就消失，另一项不受影响")
-		}
-	}
 }
 
 func TestProjectPicks(t *testing.T) {
@@ -411,7 +363,7 @@ func TestOldProjects(t *testing.T) {
 	deny(t, mo, "已经不在了", "old/"+ref, obj{"name": "x"})
 }
 
-func TestGroupIsToldAboutCleaning(t *testing.T) {
+func TestGroupIsToldAboutDeleting(t *testing.T) {
 	all := libTeam(t, "莫", "小林")
 	mo, lin := all[0], all[1]
 	var sent []string
@@ -427,7 +379,7 @@ func TestGroupIsToldAboutCleaning(t *testing.T) {
 	t.Cleanup(func() { postGroup = old })
 	one, two, three := addAsset(t, lin, "甲", red), addAsset(t, lin, "乙", blue), addAsset(t, mo, "丙", picture2(9))
 	linkAll(t, all...)
-	ok(t, lin, "clean/"+one, obj{"on": true})
+	ok(t, lin, "purge/"+one, obj{})
 	settleLibs(all...)
 	deny(t, mo, "地址不对", "notify", obj{"url": "https://example.com/x"})
 	ok(t, mo, "notify", obj{"url": "https://open.larksuite.com/open-apis/bot/v2/hook/test"})
@@ -435,14 +387,14 @@ func TestGroupIsToldAboutCleaning(t *testing.T) {
 	if len(sent) != 0 {
 		t.Errorf("设好以前的不补发：%v", sent)
 	}
-	ok(t, mo, "clean/"+three, obj{"on": true}) // 自己清理的不用说
-	ok(t, lin, "clean/"+two, obj{"on": true, "reason": "换人"})
+	ok(t, mo, "purge/"+three, obj{}) // 自己删除的不用说
+	ok(t, lin, "purge/"+two, obj{})
 	fail = true
 	settleLibs(all...)
 	fail = false
 	settleLibs(all...)
 	settleLibs(all...)
-	if len(sent) != 1 || !strings.Contains(sent[0], "小林 清理了资产「乙」；原因：换人") {
+	if len(sent) != 1 || !strings.Contains(sent[0], "小林 从资产库里删除了资产「乙」") {
 		t.Errorf("断网恢复后发一次，只发一次：%v", sent)
 	}
 	if w := localDo(mo, http.MethodGet, "/api/library/notify", ""); strings.Contains(w.Body.String(), "hook") || !strings.Contains(w.Body.String(), "true") {
@@ -497,9 +449,11 @@ func TestAdminKeyMovesToNewComputer(t *testing.T) {
 func TestLibraryLogAndStorage(t *testing.T) {
 	a := libTeam(t, "莫")[0]
 	id := addAsset(t, a, "林晚", red)
-	ok(t, a, "clean/"+id, obj{"on": true})
+	look := ok(t, a, "looks", obj{"asset": id, "name": "红裙", "files": obj{"mood": []any{stagePic(t, a, blue, "b.png")}}})["id"]
+	ok(t, a, "purge/"+look, obj{})
+	a.libraryWork()
 	log := a.libraryLog()
-	if len(log) != 4 || log[0].What != "清理了自己存的" || log[3].What != "新建" || log[3].Target != "林晚" || log[3].Code == "" {
+	if len(log) != 4 || log[0].What != "删除造型" || log[0].Target != "林晚 / 红裙" || log[3].What != "新建" || log[3].Target != "林晚" || log[3].Code == "" {
 		t.Errorf("%+v", log)
 	}
 	v, err := a.libraryStorage()

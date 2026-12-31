@@ -9,7 +9,7 @@ func named(p *person, id, name string) Change {
 	return Change{Kind: KindAsset, Key: id, Data: AssetData{Name: name, Owner: p.ID}}
 }
 
-// 编码四位、不重复；抢到同一个时先建的保留；彻底清理了的不再给别人用。
+// 编码四位、不重复；抢到同一个时先建的保留；删除了的不再给别人用。
 func TestCodes(t *testing.T) {
 	p := team(t, "莫")[0]
 	re := regexp.MustCompile(`^[0-9A-Z]{4}$`)
@@ -32,9 +32,9 @@ func TestCodes(t *testing.T) {
 	}
 	for c := range seen {
 		gone := p.lib.State().codes[c]
-		p.do(t, Change{Kind: KindPurge, Key: gone, Data: MarkData{On: true}})
+		p.do(t, Change{Kind: KindPurge, Key: gone, Data: PurgeData{On: true}})
 		if p.lib.State().codes[c] != gone {
-			t.Error("彻底清理了的编码也要占着")
+			t.Error("删除了的编码也要占着")
 		}
 		break
 	}
@@ -81,7 +81,7 @@ func TestAskRules(t *testing.T) {
 		t.Error("不分大小写")
 	}
 
-	// 改名、清理都算腾出来；腾出来的只留给等着的那项
+	// 改名就算腾出来；腾出来的只留给等着的那项
 	free := func(c Change) {
 		t.Helper()
 		lin.pull(t, zhe)
@@ -90,11 +90,6 @@ func TestAskRules(t *testing.T) {
 		if state(lin) != AskFree || !s.NameKept("CLARA", "") || s.NameKept("clara", mine) {
 			t.Error(state(lin), "应该腾出来了，并且只留给等着的那项")
 		}
-	}
-	free(Change{Kind: KindClean, Key: clara, Data: MarkData{On: true}})
-	lin.do(t, Change{Kind: KindClean, Key: clara, Data: MarkData{On: false}})
-	if state(lin) != AskWait {
-		t.Error("取消清理，又占着了")
 	}
 	free(named(lin, clara, "Nora"))
 	zhe.pull(t, lin)

@@ -330,6 +330,19 @@ test('邀请的短链接在浏览器里转成程序认得的写法，加入码�
   assert.equal(vm.runInContext('joinTarget("http://localhost:28380/", "")', ctx), 'http://localhost:28380/');
 });
 
+test('项目标签的菜单：「资产」打开资产库里这个项目的资产页，回来时接着看刚才的文件', () => {
+  const { run, el, session } = load();
+  run(`let went=''; location.assign=(u)=>{went=u}; S.projects=[{id:'甲',name:'甲'},{id:'乙',name:'乙'}]; cur={fp:'fp',owner:'b'}; frame=12; el0={getBoundingClientRect:()=>({left:0,bottom:0}),classList:{add(){},remove(){}},setAttribute(){}}`.replace('el0=', 'globalThis.el0='));
+  el('#tab-menu').querySelector = () => ({ focus() {} });
+  run("openTabMenu('乙', el0)");
+  assert.match(el('#tab-menu').innerHTML, /data-menu="assets"[^]*资产[^]*邀请[^]*改名[^]*退出/);
+  el('#tab-menu').fire('click', { target: { closest: () => ({ dataset: { menu: 'assets' } }) } });
+  assert.equal(run('went'), '/#/projects/乙');
+  assert.deepEqual(JSON.parse(session.get('assets-back')), { project: '甲', owner: 'b', fp: 'fp', frame: 12 });
+  run('toAssets()');
+  assert.equal(run('went'), '/');
+});
+
 test('上下键切换左侧文件：按看到的顺序，到头就停；打字、写批注、开着窗口时不管', () => {
   const { run } = load();
   run(`let picked=[]; const row=(fp,on)=>({dataset:{owner:'b',fp},classList:{contains:()=>on===fp}}); let on=''; cur=null;

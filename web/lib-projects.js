@@ -12,6 +12,8 @@ const pidOf = (p) => p.pid || p.ref;
 // projectGroups 是能选的项目，分成几组
 const projectGroups = (old = true) => [['当前项目', myProjects()], ['旧项目', old ? oldProjects() : []]].filter(([, list]) => list.length);
 const projectLink = (p) => (S.readonly || p.old ? `#/?project=${p.ref}` : `#/projects/${p.ref}`);
+// refOf 认地址里的项目：审片那边只知道自己这台电脑上的编号（pid）
+const refOf = (key = '') => S.projects.find((p) => p.pid && p.pid === key)?.ref ?? key;
 const toggle = (list, value, on) => (on ? [...new Set([...list, value])] : list.filter((x) => x !== value));
 const pickBtn = (p) => `<button type="button" class="btn" data-act="pick-assets" data-ref="${p.ref}" title="给「${esc(p.name)}」选用资产，也能移出">选用资产</button>`;
 

@@ -1044,6 +1044,15 @@ test('资产页的分享：一行介绍加短链接', async () => {
   assert.deepEqual(got, [`${page.run('S.me.name')}给你分享了「甲」：http://MOREnMO.local/AB12`]);
 });
 
+test('审片那边打开项目的资产页，用的是本机的项目编号，换成共用的标记', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲', { projects: ['r'] })], [look('l1', '甲', { headFront: ['h1'] })], { projects: [{ ref: 'r', pid: 'local1', name: '演示', people: [], active: true }] }) });
+  assert.equal(page.run('refOf("local1")'), 'r');
+  assert.equal(page.run('refOf("r")'), 'r');
+  assert.equal(page.run('refOf()'), '');
+  assert.equal(page.run('refOf("没有的")'), '没有的');
+});
+
 test('项目页分成角色和场景两块，选用资产时能切换', () => {
   const page = load();
   page.run('setState(lib)', { lib: library([asset('甲', { projects: ['r'] }), scene('走廊', { projects: ['r'] }), scene('码头')], [look('l1', '甲', { headFront: ['h1'] }), look('s1', '走廊', { mood: ['a', 'b'] }), look('s2', '码头', { mood: ['d'] })], { projects: [{ ref: 'r', name: '剧', pid: 'p', active: true, people: [] }] }) });

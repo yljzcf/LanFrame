@@ -76,7 +76,7 @@ const compact = matchMedia('(max-width: 820px)');
 const onGallery = () => !ui.route.parts.length || ui.route.parts[0] === 'new';
 const scopeProject = () => { // 正在看哪个项目，新建资产时默认选用到它
   const [page, ref] = ui.route.parts;
-  return S.projects.find((p) => p.ref === (page === 'projects' ? ref : onGallery() ? ui.filters.project : ''));
+  return S.projects.find((p) => p.ref === (page === 'projects' ? refOf(ref) : onGallery() ? ui.filters.project : ''));
 };
 let shownImages = { pictures: [], count: 0 }; // 现在列出来的图，批量管理的“全选”用
 const currentImages = () => shownImages;
@@ -120,7 +120,7 @@ const missingPage = () => `<main class="page"><div class="empty"><h1>没有这�
 function workspace() {
   const [page = '', key] = ui.route.parts;
   const id = page === 'c' ? findAsset(S, key)?.id ?? key : key;
-  const ref = page === 'projects' ? id ?? '' : '';
+  const ref = page === 'projects' ? refOf(id) : '';
   const assigning = page === 'batch' && S.me.admin && ui.batchTab === 'assign';
   const isGallery = onGallery() || assigning; // 左侧有筛选、右侧是瀑布流的两页
   if (assigning) ui.bulk ??= new Set(); else ui.bulk = null;
@@ -197,6 +197,7 @@ function enter() {
   if (page === 'logs' || page === 'storage') load(page === 'logs' ? 'log' : page);
   if (S.readonly) return;
   if (page === 'new' && !dialogs.length) newAsset();
+  if (page === 'projects' && key && refOf(key) !== key) { history.replaceState(null, '', `#/projects/${refOf(key)}`); ui.route = resolveRoute(location.hash); }
   const asset = page === 'c' && findAsset(S, key);
   if (asset && key !== asset.code) history.replaceState(null, '', location.hash.replace(key, asset.code)); // 长编号、小写都换成编码
   if (addLook && asset) addTo(asset.id);

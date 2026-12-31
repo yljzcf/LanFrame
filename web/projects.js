@@ -43,7 +43,8 @@ function openTabMenu(id, at) {
   if (same) return; // 再点一次收起
   tabMenuFor = id;
   const el = $('#tab-menu');
-  el.innerHTML = btn('users', '邀请', 'role="menuitem" data-menu="share" title="复制邀请链接（含加入码），只发给要加入的人"')
+  el.innerHTML = btn('image', '资产', 'role="menuitem" data-menu="assets" title="到资产库看这个项目选用的资产，也能选用、移出"')
+    + btn('users', '邀请', 'role="menuitem" data-menu="share" title="复制邀请链接（含加入码），只发给要加入的人"')
     + btn('rename', '改名', 'role="menuitem" data-menu="rename" title="改项目名称，所有成员都会看到"')
     + btn('x', '退出', 'role="menuitem" class="danger" data-menu="remove" title="退出这个项目，电脑上的文件夹保留"');
   el.hidden = false;
@@ -65,6 +66,7 @@ $('#tab-menu').addEventListener('click', (e) => {
   const act = e.target.closest('[data-menu]')?.dataset.menu;
   const id = tabMenuFor;
   closeTabMenu();
+  if (act === 'assets') toAssets(id);
   if (act === 'share') shareProject(id);
   if (act === 'rename') renameProject(id);
   if (act === 'remove') removeProject(id);

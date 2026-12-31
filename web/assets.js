@@ -3,10 +3,12 @@
 // 切换到资产库（home.html）。同一个标签页里打开，点资产库的 logo 或“内部审片”会回到这里。
 // 正在写的批注由 drafts.js 在离开时存下，存不了的浏览器会先问要不要离开。
 const VIEW_KEY = 'assets-back'; // 切换前在看哪个文件、哪一帧，只在这个标签页里有效
-$('#btn-assets').onclick = () => {
+// toAssets 打开资产库。project 是要看哪个项目的资产，不给就到首页
+function toAssets(project = '') {
   try { sessionStorage.setItem(VIEW_KEY, JSON.stringify({ project: pid, owner: cur?.owner, fp: cur?.fp, frame })); } catch { /* 存不了就回来自己选 */ }
-  location.assign('/');
-};
+  location.assign(project ? `/#/projects/${project}` : '/');
+}
+$('#btn-assets').onclick = () => toAssets();
 
 // 切换回来：接着看刚才的文件。只用一次，之后刷新照常
 let backTo = null;

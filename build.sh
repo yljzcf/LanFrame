@@ -34,8 +34,12 @@ GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -ldflags "$LDFLAGS" -o 
 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -ldflags "$LDFLAGS" -o dist/mac-amd64 ./app
 lipo -create -output "$APP/Contents/MacOS/lan-video-review" dist/mac-arm64 dist/mac-amd64
 rm dist/mac-arm64 dist/mac-amd64
-# 看图写标签的小程序，见 app/describe.go。要 macOS 27 的开发工具才编译得了；旧系统上不会运行它
-xcrun swiftc -parse-as-library -O -target arm64-apple-macos27.0 tools/describe/describe.swift -o "$APP/Contents/MacOS/lan-describe"
+# 看图写标签的小程序，见 app/describe.go。旧系统上不会运行它。要 macOS 27 的开发工具才编译得了，所以用预先编好的，见 tools/describe/make.sh
+if [ "$(shasum -a 256 tools/describe/describe.swift | cut -d' ' -f1)" != "$(cat tools/describe/lan-describe.source)" ]; then
+    echo "describe.swift 改过，请先运行 tools/describe/make.sh" >&2
+    exit 1
+fi
+cp tools/describe/lan-describe "$APP/Contents/MacOS/"
 cp packaging/Info.plist "$APP/Contents/"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"

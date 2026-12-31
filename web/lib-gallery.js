@@ -62,7 +62,7 @@ const scoreMark = (l, slot, f) => {
 // gallery 是首页的瀑布流：每张图单独成卡，点击进入资产详情。分配时点击是勾选整项资产
 function gallery({ pictures }, mode) {
   return `<ul class="cards${compact.matches ? '' : ' set'}" style="--cols:${ui.cols[colsFor(mode)]}">${pictures.map(({ a, l, file, index }) => {
-    const alt = a.scene ? `${a.name} · ${l.name}` : `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
+    const alt = a.scene ? `${a.name} · ${l.name}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}` : `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
     const on = ui.bulk?.has(a.id);
     const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
     return `<li data-key="${l.id}-${file.hash}">${ui.bulk
@@ -120,7 +120,7 @@ function libraryPage(data, images) {
   const name = project === 'none' ? '未关联项目' : data.titles.get(project), what = data.scene ? '场景' : slotName(ui.mode);
   return `<main class="library">
     <header class="library-header">
-      <div class="library-title"><h1>资产仓库</h1><span aria-live="polite">${data.scene ? `${count} 个场景` : `${count} 项资产 · ${pictures.length} 张图`}</span>${otherHint(images.only)}</div>
+      <div class="library-title"><h1>资产仓库</h1><span aria-live="polite">${data.scene ? `${count} 个场景 · ${pictures.length} 张图` : `${count} 项资产 · ${pictures.length} 张图`}</span>${otherHint(images.only)}</div>
       ${newAssetBtn(data.scene)}
       ${data.scene ? '' : modeSwitch()}
     </header>

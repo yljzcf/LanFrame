@@ -877,7 +877,7 @@ test('检查：列出全库放得不像的，标过没错的、非人的不列�
 
 const scene = (id, over = {}) => asset(id, { scene: true, gender: '室内', ...over });
 
-test('场景：和角色分开看，瀑布流每个变体出一张封面，筛选换成室内外，右上角没有三种图的切换', () => {
+test('场景：和角色分开看，瀑布流和角色一样，每张图都单独出，筛选换成室内外，右上角没有三种图的切换', () => {
   const page = load();
   page.run('setState(lib)', { lib: library([asset('甲', { tags: ['冷'] }), scene('走廊', { tags: ['医院'] }), scene('码头', { gender: '室外' })], [
     look('l1', '甲', { headFront: ['h1'], mood: ['m1', 'm2'] }), look('s1', '走廊', { mood: ['a', 'a2', 'a3'] }, { name: '夜晚', tags: ['夜晚'] }), look('s2', '走廊', { mood: ['b'] }, { name: '白天', tags: ['白天'] }), look('s3', '码头', { mood: ['d'] })]) });
@@ -886,11 +886,11 @@ test('场景：和角色分开看，瀑布流每个变体出一张封面，筛�
   const html = () => page.run('(() => { const d = catalog(S, ui.filters, modeNow()); return filtersPanel(d.tags) + libraryPage(d, { ...galleryImages(d, modeNow()), only: 0 }); })()');
   assert.match(html(), /只看我的[^]*class="switcher"[^]*角色[^]*场景[^]*性别[^]*画风[^]*氛围图[^]*头部图[^]*全身图/);
   page.run("ui.filters.sort = 'score'; ui.filters.gender = '女'; render = () => {}; scrollTo = () => {}; acts['filter-scene']({ dataset: { value: '1' } })");
-  assert.deepEqual(names(), ['a', 'b', 'd'], '每个变体只出封面');
-  assert.match(html(), /室内外[^]*室内[^]*室外[^]*画风[^]*医院[^]*2 个场景[^]*data-act="new-scene"[^]*look=s1/);
+  assert.deepEqual(names(), ['a', 'a2', 'a3', 'b', 'd'], '每张图都单独出');
+  assert.match(html(), /室内外[^]*室内[^]*室外[^]*画风[^]*医院[^]*2 个场景 · 5 张图[^]*data-act="new-scene"[^]*look=s1/);
   assert.doesNotMatch(html(), /性别|头部图|全身图|评分最高|>冷</);
   page.run("setFilters({ tag: '夜晚' })");
-  assert.deepEqual(names(), ['a'], '靠标签找到那个变体');
+  assert.deepEqual(names(), ['a', 'a2', 'a3'], '靠标签找到那个变体');
   page.run("acts['clear-filters']()");
   assert.equal(page.run('ui.filters.scene'), true, '重置筛选，还在场景里');
   assert.equal(page.json('onlyOther(S, ui.filters, "mood")'), 0);

@@ -118,14 +118,13 @@ const scoreOf = (l, slot, f) => l.scores?.[`${slot}/${f.hash}`];
 function galleryImages(data, mode, sort = '', seed = 0) {
   const first = new Map();
   const keyOfPicture = (l, f) => `${l.asset}/${f.hash}`;
-  const shown = (l) => (data.scene ? l.files[mode].slice(0, 1) : l.files[mode]); // 场景的每个变体只出封面，点进去看全部（用户定的）
   for (const l of data.looks) {
-    for (const f of shown(l)) {
+    for (const f of l.files[mode]) {
       const old = first.get(keyOfPicture(l, f));
       if (!old || l.created < old.created) first.set(keyOfPicture(l, f), l);
     }
   }
-  const pictures = data.looks.flatMap((l) => shown(l).map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
+  const pictures = data.looks.flatMap((l) => l.files[mode].map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
     .filter(({ file, index, l }) => first.get(keyOfPicture(l, file)) === l && l.files[mode].findIndex((x) => x.hash === file.hash) === index);
   if (sort === 'score') {
     const at = new Map(pictures.map((p) => [p, scoreOf(p.l, mode, p.file)?.score ?? -1]));

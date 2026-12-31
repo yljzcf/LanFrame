@@ -1,6 +1,7 @@
 'use strict';
 
-// 新建资产、新增造型的窗口，分两页（用户定的，以前收在“更多”里，很多人看不到）：第一页是必填的和主图，第二页是选填的图和声线。
+// 新建资产、新增造型的窗口（用户定的）：中间是必填的和主图；点「更多」在右边展开选填的图和声线，展开以后才有「创建」，
+// 免得有人不知道还能传这些；点「切图」在左边打开切图，见 lib-cut.js。
 // 选好的文件先留在网页里，点创建时才上传。
 
 let stagedSeq = 0;
@@ -27,6 +28,7 @@ function makeStaged() {
         if (slot === 'mood' && (addedMood || (!target && st.at('mood').length))) slot = 'extraMood';
         const single = slot !== 'extraMood' && slot !== 'voice';
         if (!slot) problems.push(`无法识别「${file.name}」，请拖到对应图位`);
+        else if (slot === 'voice' && file.type.startsWith('image/')) problems.push('声线要放音频，不能放图片');
         else if (file.size > MAX_FILE_MB << 20) problems.push(`「${file.name}」超过 ${MAX_FILE_MB} MB`);
         else if (slot !== 'voice' && file.type && !IMAGE_ACCEPT.split(',').includes(file.type)) problems.push('请选择 JPG、PNG、WebP 或 GIF 图片');
         else if (single && !target && st.at(slot).length) problems.push(`${slotName(slot)}只保留一张，请在对应图位更换`);
@@ -55,7 +57,8 @@ const newAsset = () => createDialog(null);
 // createDialog 新建资产，给了 asset（编号）时是给它新增造型
 function createDialog(asset) {
   const st = makeStaged();
-  const v = { gender: '', style: '', projects: [], headFrom: '', page: 1 };
+  const v = { gender: '', style: '', projects: [], headFrom: '', more: false };
+  const cutter = makeCutter(() => d.paint());
   const scope = scopeProject();
   if (!asset && (scope?.pid || scope?.old)) v.projects = [pidOf(scope)]; // 在项目里新建的，直接加入这个项目
   let step = '';
@@ -67,7 +70,7 @@ function createDialog(asset) {
   const source = () => heads().find((l) => l.id === v.headFrom);
   const kept = (slot) => (slot === 'headFront' || slot === 'headTurn' ? source()?.files[slot][0] : undefined); // 这个图位沿用的图
 
-  const HINTS = { headFront: '纯色背景', mood: '环境背景' };
+  const HINTS = { headFront: '纯色背景', mood: '环境背景', bodyTurn: '正面或几个角度' };
   // box 是一个图位的大格子，两页都用
   const box = (slot, title) => {
     const chosen = st.at(slot)[0], same = kept(slot), more = slot === 'mood' ? st.at('extraMood').length : 0;
@@ -75,11 +78,25 @@ function createDialog(asset) {
       return `<div class="primary-file" data-key="${slot}-same"><div class="file-title">${title}</div>
         <div class="file-target reused">${pic(same, title)}<span class="replace">沿用「${esc(source().name)}」</span></div></div>`;
     }
-    return `<div class="primary-file" data-key="${slot}"><div class="file-title">${title}<small>${more ? `共 ${more + 1} 张，其他的在下一页` : HINTS[slot] ?? '单张'}</small></div>
+    return `<div class="primary-file" data-key="${slot}"><div class="file-title">${title}<small>${more ? `共 ${more + 1} 张，其他的在「更多」里` : HINTS[slot] ?? '单张'}</small></div>
       <div class="file-target">${dropZone('file', { accept: IMAGE_ACCEPT, label: `${chosen ? '更换' : '上传'}${title}`, cls: chosen ? 'filled' : '', multiple: slot === 'mood', arg: slot },
     chosen ? `<img src="${chosen.url}" alt="${esc(chosen.file.name)}"><span class="replace">更换图片</span>`
       : `${ico(slotIcon(slot), 34)}<span><b>点击上传</b> 或拖入</span>`)}
-      ${chosen ? removeBtn(chosen, title, 16) : ''}</div></div>`;
+      ${chosen ? removeBtn(chosen, title, 16) : ''}</div>${fitTip(slot, chosen)}</div>`;
+  };
+  // fitTip 是选进来的图不像这个图位时的提醒，见 lib-sight.js
+  const fitTip = (slot, x) => {
+    const m = x && !x.fine && misfit(slot, x.sight);
+    if (!m) return '';
+    const to = m.to && !kept(m.to) ? m.to : '', swap = to && st.at(to).length > 0;
+    return `<div class="fit-tip" role="alert"><span>这张${m.text}</span>${to ? btn('swap', moveText(to, swap), `data-act="fit-move" data-file="${x.key}" data-to="${to}" title="${swap ? '和' : '挪到'}「${slotName(to)}」${swap ? '里的对换' : ''}"`, 'quiet mini') : ''}${btn('check', '没错', `data-act="fit-ok" data-file="${x.key}" title="没有放错"`, 'quiet mini')}</div>`;
+  };
+  const lookAtNew = () => { // 刚选进来的，问一问像不像
+    for (const x of st.all()) {
+      if (!SLOT_KINDS[x.slot] || x.sight !== undefined) continue;
+      x.sight = '';
+      sightOf(x.file).then((kind) => { x.sight = kind; if (kind) d.paint(); });
+    }
   };
   const removeBtn = (x, title, size) => `<button type="button" class="remove-file" data-act="remove" data-file="${x.key}" aria-label="移除${esc(title)}">${ico('x', size)}</button>`;
   const moreMoods = () => {
@@ -94,9 +111,7 @@ function createDialog(asset) {
   const batchPick = () => `<div class="primary-file" data-key="batch"><div class="file-title">批量选择<small>按文件名自动归位</small></div>
       <div class="file-target">${dropZone('file', { accept: IMAGE_ACCEPT, multiple: true, label: '一次选多张图片' }, `${ico('layers', 28)}<span><b>一次选多张</b> 或拖入</span>`)}</div></div>`;
 
-  // 两页都留在窗口里，只藏起来，来回切换时填过的不会丢
-  const firstPage = (hs, from) => `<section data-key="page1"${attr(v.page !== 1, 'hidden')}>
-      ${asset ? field(`造型名${must}`, `<input name="name" data-focus maxlength="${MAX_LOOK_NAME}" autocomplete="off" placeholder="如 红色礼服" data-input="typed">`)
+  const basics = (hs, from) => `${asset ? field(`造型名${must}`, `<input name="name" data-focus maxlength="${MAX_LOOK_NAME}" autocomplete="off" placeholder="如 红色礼服" data-input="typed">`)
     : `<div class="grid name-row"><div class="field"><span>资产名${must}</span><div class="with-dice"><input name="name" data-focus maxlength="${MAX_ASSET_NAME}" autocomplete="off" placeholder="输入资产名" aria-label="资产名" data-input="typed">${diceBtn()}</div></div>
         ${field('造型名', `<input name="lookName" data-input="typed" value="${FIRST_LOOK}" maxlength="${MAX_LOOK_NAME}" autocomplete="off">`)}${named.note()}</div>
       <div class="grid traits">${traits(v.gender, v.style)}</div>`}
@@ -107,23 +122,27 @@ function createDialog(asset) {
       <div class="main-files" data-key="main">${box('headFront', '头部正视图')}${box('mood', asset ? '氛围图' : '角色氛围图')}</div>
       <p class="image-hint">头部正视图和氛围图有一张就行，最好两张都有。氛围图可多选。</p>
       <div class="tags-row" data-key="tags"><div class="field"><span>标签</span>${tags.view()}</div></div>
-      ${v.projects.length ? `<p class="image-hint" data-key="to">创建后加入项目「${esc(scope.name)}」。</p>` : ''}</section>`;
-  const secondPage = () => `<section class="more-files" data-key="page2"${attr(v.page !== 2, 'hidden')}>
-      <p class="image-hint">这一页都是选填，没有的可以以后再补。</p>
-      <div class="main-files">${box('headTurn', '头部多视图')}${asset ? batchPick() : voices()}${box('bodyFront', '全身正视图')}${box('bodyTurn', '全身多视图')}${moreMoods()}</div></section>`;
+      ${v.projects.length ? `<p class="image-hint" data-key="to">创建后加入项目「${esc(scope.name)}」。</p>` : ''}`;
+  const extras = () => `<p class="image-hint">这些都是选填，没有的可以以后再补。</p>
+      <div class="main-files">${box('headTurn', '头部多视图')}${asset ? batchPick() : voices()}<div class="full" data-key="body">${box('bodyTurn', '全身图')}</div>${moreMoods()}</div>`;
 
   function view(d) {
     if (asset && !target()) return '';
-    const error = st.error || d.error, first = v.page === 1;
-    return `<form data-form="create" novalidate><div class="body"><fieldset${attr(d.busy, 'disabled')}>${firstPage(heads(), source())}${secondPage()}</fieldset></div>
-      <footer>${error ? `<p class="error" role="alert" data-key="error">${esc(error)}</p>` : ''}
-        <small class="destination" role="status">${step ? `<span>${step}</span>` : ''}</small>
-        ${first ? cancelBtn(d) : btn('back', '上一步', `data-act="page-back"${attr(d.busy, 'disabled')}`)}${first ? submitBtn(d, 'start', '下一步', '') : submitBtn(d, 'check', '创建', '')}</footer></form>`;
+    const error = st.error || d.error, off = attr(d.busy, 'disabled');
+    const said = error ? `<p class="error" role="alert" data-key="error">${esc(error)}</p>` : '';
+    const head = (title, act, label) => `<header><h2>${title}</h2><button type="button" class="icon-btn" data-act="${act}" aria-label="${label}"${off}>${ico('x', 20)}</button></header>`;
+    return `${cutter.view(d.busy)}<form data-form="create" novalidate data-key="form"><section class="pane main-pane" data-key="main-pane">${head(asset ? '新增造型' : '新建资产', 'close', '关闭')}
+        <div class="body"><fieldset${off}>${basics(heads(), source())}</fieldset></div>
+        <footer>${v.more ? '' : said}${btn('scissors', '切图', `data-act="cut-open" aria-pressed="${cutter.c.open}" title="把一张拼在一起的图切成几块，再拖进图位"${off}`)}<span class="spacer"></span>
+          ${cancelBtn(d)}${v.more ? '' : btn('right', '更多', `data-act="more" title="多视图、声线、全身图和其他氛围图，展开以后再创建"${off}`, 'primary')}</footer></section>
+      ${v.more ? `<section class="pane more-pane more-files" data-key="more-pane" aria-label="更多">${head('更多', 'more', '收起')}
+        <div class="body"><fieldset${off}>${extras()}</fieldset></div>
+        <footer>${said}<small class="destination" role="status">${step ? `<span>${step}</span>` : ''}</small>${submitBtn(d, 'check', '创建', '')}</footer></section>` : ''}</form>`;
   }
-  const turn = (page) => { v.page = page; d.paint(); $('.body', d.el).scrollTop = 0; };
 
   async function submit(values) {
-    const fail = (text) => { st.error = text; turn(1); }; // 检查的都是第一页的
+    if (!v.more) { v.more = true; d.paint(); return undefined; } // 在输入框里按了回车
+    const fail = (text) => { st.error = text; d.paint(); };
     const mood = [...st.at('mood'), ...st.at('extraMood')];
     if (!values.name.trim()) return fail(`请填写${asset ? '造型名' : '资产名'}`);
     if (named?.problem()) return fail(`「${values.name.trim()}」已被使用，请换一个名字`);
@@ -131,7 +150,6 @@ function createDialog(asset) {
     if (!asset && !v.style) return fail('请选择画风');
     if (!st.at('headFront').length && !mood.length && !kept('headFront')) return fail(MIN_LOOK_IMAGES);
     st.error = d.error = '';
-    if (v.page === 1) { turn(2); return undefined; }
     let created;
     const bySlot = Object.fromEntries(SLOTS.map(({ key }) => [key, key === 'mood' ? mood : kept(key) ? [] : st.at(key)]));
     const items = [...Object.values(bySlot).flat(), ...st.at('voice')];
@@ -169,13 +187,15 @@ function createDialog(asset) {
     return undefined;
   }
 
+  let unbind = null;
   const d = openDialog({
     title: asset ? '新增造型' : '新建资产',
-    note: () => `第 ${v.page} 步，共 2 步`,
+    bare: true,
+    painted: (d) => cutter.fit(d.el),
     cls: `create-dialog ${asset ? 'new-look' : 'new-character'}`,
     view,
     tagBox: tags,
-    dirty: () => typed || st.all().length > 0 || !!$('[data-input=tag]', d.el)?.value.trim(),
+    dirty: () => typed || !!cutter.c.root || st.all().length > 0 || !!$('[data-input=tag]', d.el)?.value.trim(),
     forms: { create: submit },
     inputs: {
       ...tags.inputs,
@@ -187,23 +207,39 @@ function createDialog(asset) {
     },
     acts: {
       ...tags.acts,
+      ...cutter.acts,
+      'cut-open'() { cutter.toggle(); },
+      more() { v.more = !v.more; st.error = d.error = ''; d.paint(); if (v.more) $('.more-pane', d.el)?.scrollIntoView({ block: 'nearest' }); },
       ...nameActs((el) => { typed = true; st.error = d.error = ''; return named; }),
       trait(el) { v[el.dataset.keyOf] = el.dataset.value; st.error = ''; d.paint(); },
       head(el) { v.headFrom = el.dataset.value === 'same' ? heads()[0].id : ''; st.error = ''; d.paint(); },
       'head-from'(el) { v.headFrom = el.dataset.id; d.paint(); },
       remove(el) { st.remove(el.dataset.file); d.paint(); },
-      'page-back'() { st.error = d.error = ''; turn(1); },
+      'fit-ok'(el) { st.all().find((x) => x.key === el.dataset.file).fine = true; d.paint(); },
+      'fit-move'(el) {
+        const x = st.all().find((i) => i.key === el.dataset.file), { to } = el.dataset, from = x.slot;
+        for (const y of st.at(to)) y.slot = from;
+        x.slot = to;
+        if (to !== 'headFront') v.more = true; // 展开给他看放到哪了
+        d.paint();
+        toast(`已放进「${slotName(to)}」`);
+      },
     },
     drops: {
+      cut: ([file]) => cutter.load(file),
       file(files, slot) {
         d.error = '';
         st.add(files, slot || undefined);
+        lookAtNew();
         d.paint();
       },
     },
     closed() {
       st.clear();
+      cutter.close();
+      unbind?.();
       if (ui.route.parts[0] === 'new') location.replace('#/');
     },
   });
+  if (d.open) unbind = cutter.bind(d.el);
 }

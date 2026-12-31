@@ -11,7 +11,7 @@ const ui = {
   mineOnly: '',
   cols: savedCols(),          // 瀑布流排几列，{ body, rest }，见 COLS
   seed: Math.floor(Math.random() * 2 ** 32), // 随机顺序用的，每次打开、刷新网页都不同
-  batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，old 旧项目
+  batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，check 检查放错的图，old 旧项目
   bulk: null,                 // 分配时选中的资产编号，不在分配时是空的
 };
 
@@ -140,7 +140,7 @@ function workspace() {
         : page === 'storage' ? storagePage()
           : page === 'logs' && S.me.admin ? logPage()
             : page === 'rating' && S.me.admin ? ratingAdminPage(key)
-            : page === 'batch' && S.me.admin ? (ui.batchTab === 'old' ? oldPage() : batchPage())
+            : page === 'batch' && S.me.admin ? (ui.batchTab === 'old' ? oldPage() : ui.batchTab === 'check' ? checkPage() : batchPage())
               : missingPage();
   if (!S.ready && page !== 'projects') content = `<main class="page"><div class="empty"><p>${S.error ? '资产库现在打不开，处理好上面的问题就能恢复。' : '正在打开资产库…'}</p></div></main>`;
   const panel = `<div class="side-scroll">${side}</div>`;
@@ -191,6 +191,7 @@ function enter() {
   if (!S?.ready) return;
   if (page === 'rate' && key === 'mine') loadMyRates();
   if (page === 'rating' && S.me.admin) loadRa();
+  if (page === 'batch' && S.me.admin && ui.batchTab === 'check') loadCheck();
   if (page === 'logs' || page === 'storage') load(page === 'logs' ? 'log' : page);
   if (S.readonly) return;
   if (page === 'new' && !dialogs.length) newAsset();

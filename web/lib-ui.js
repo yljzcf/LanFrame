@@ -201,9 +201,11 @@ function lightZone(zone) {
   zone?.classList.add('over');
   dragAt = zone;
 }
+// carried 是正从切图里拖着的图块 { file, done() }，见 lib-cut.js，和拖文件进来一样放
+let carried = null;
 // 拖到别处松手时，浏览器会离开网页去打开那个文件，一律拦下
 document.addEventListener('dragover', (e) => {
-  if (!e.dataTransfer.types.includes('Files')) return;
+  if (!carried && !e.dataTransfer.types.includes('Files')) return;
   e.preventDefault();
   const zone = zoneAt(e);
   e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
@@ -211,11 +213,11 @@ document.addEventListener('dragover', (e) => {
 });
 document.addEventListener('dragleave', (e) => { if (!dragAt?.contains(e.relatedTarget)) lightZone(null); });
 document.addEventListener('drop', (e) => {
-  if (!e.dataTransfer.types.includes('Files')) return;
+  if (!carried && !e.dataTransfer.types.includes('Files')) return;
   e.preventDefault();
   const zone = zoneAt(e);
   lightZone(null);
-  if (zone?.hasAttribute('data-folder')) dropFolders(zone, e.dataTransfer); // 见 lib-batch.js
+  if (carried) { if (zone) { takeFiles(zone, [carried.file]); carried.done(); } } else if (zone?.hasAttribute('data-folder')) dropFolders(zone, e.dataTransfer); // 见 lib-batch.js
   else if (zone) takeFiles(zone, [...e.dataTransfer.files]);
 });
 
@@ -260,6 +262,7 @@ const dialogs = []; // 开着的窗口，后开的在上面
 //   key(e)       按键，只有最上面的窗口收到
 //   dirty()      有没有还没保存的东西，不给时看输入框改过没有。有的话，按 Esc、点外面时先问一句
 //   painted(d)   每次画完以后
+//   bare         窗口里分几块、各有各的标题栏，view 给出全部内容
 //   closed()     关掉以后收拾
 // 返回的 d：busy 时关不掉、按钮不能点；run(fn, ok) 做一件事，出错写在 d.error 里
 function openDialog(o) {
@@ -276,7 +279,7 @@ function openDialog(o) {
     const title = typeof o.title === 'function' ? o.title(d) : o.title;
     const note = o.note?.(d); // 标题旁边的小字
     el.setAttribute('aria-label', title);
-    patch(el, `<header><h2>${note ? `<span>${esc(title)}</span><small>${esc(note)}</small>` : esc(title)}</h2><button type="button" class="icon-btn" data-act="close" aria-label="关闭"${attr(d.busy, 'disabled')}>${ico('x', 20)}</button></header>${body}`);
+    patch(el, o.bare ? body : `<header><h2>${note ? `<span>${esc(title)}</span><small>${esc(note)}</small>` : esc(title)}</h2><button type="button" class="icon-btn" data-act="close" aria-label="关闭"${attr(d.busy, 'disabled')}>${ico('x', 20)}</button></header>${body}`);
     o.painted?.(d);
   };
   d.close = () => {

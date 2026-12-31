@@ -60,6 +60,7 @@ type App struct {
 	port     int
 	homeAt   string // 启动参数里指定的「资产库」文件夹
 	bugs     bugs   // 提的 bug，见 bug.go
+	sights   sights // 认过的图，见 sight.go
 	peers    *Peers
 	sessions *sessions    // 发给同事的通行证，见 auth.go
 	client   *http.Client // 访问其他电脑的小请求

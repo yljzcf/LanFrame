@@ -13,7 +13,7 @@ const extOf = (name) => (name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
 let batchSeq = 0;
 
 // placeSlots 给一套造型的图片定图位：先按文件名认，单张的图位有多张时多出的放氛围图；
-// 认不出的，没有头部正视图就当头部正视图，否则放氛围图
+// 认不出的，没有头部正视图就当头部正视图，否则放氛围图。全身的有几张时先用多视图，其他的不传：放进氛围图会混进评分
 function placeSlots(files) {
   const taken = new Set();
   const take = (slot) => {
@@ -21,7 +21,8 @@ function placeSlots(files) {
     taken.add(slot);
     return slot;
   };
-  const guessed = files.map((f) => { const slot = guessSlot(f.name); return slot && take(slot); });
+  const names = files.map((f) => guessSlot(f.name)), bodies = files.filter((f, i) => names[i] === 'bodyTurn'), body = bodies.find((f) => isTurn(f.name)) ?? bodies[0];
+  const guessed = files.map((f, i) => (names[i] === 'bodyTurn' && f !== body ? 'skip' : names[i] && take(names[i])));
   return guessed.map((slot) => slot ?? take('headFront'));
 }
 
@@ -51,7 +52,7 @@ function planBatch(list) {
     // 直接放在里面的是第一套
     const looks = [...x.looks].sort(([a], [b]) => (b === FIRST_LOOK) - (a === FIRST_LOOK) || byName(a, b)).map(([look, files]) => {
       const slots = placeSlots(files);
-      const pics = files.map((file, i) => ({ key: `f${++batchSeq}`, file, kind: 'image', slot: slots[i] }));
+      const pics = files.map((file, i) => ({ key: `f${++batchSeq}`, file, kind: 'image', slot: slots[i], spare: slots[i] === 'skip' }));
       const order = (p) => SLOTS.findIndex((s) => s.key === p.slot);
       return { name: look, pics: pics.sort((a, b) => order(a) - order(b)) };
     });
@@ -74,10 +75,12 @@ function checkItem(x, taken, times) {
   for (const l of x.looks) {
     const pics = usedPics(l);
     const at = x.looks.length > 1 ? `造型「${l.name}」` : '';
+    for (const p of l.pics) if (p.spare && p.slot === 'skip') warn.push(`${at}「${p.file.name}」先不传，全身图只放一张`);
     if (!pics.length) continue; // 整套都不传
     if (!l.name.trim()) block.push('有造型没有名字');
     if (sizeOfText(l.name) > MAX_LOOK_NAME) block.push(`${at}名字最多 ${MAX_LOOK_NAME} 个字`);
     if (!pics.some((p) => MAIN_SLOTS.includes(p.slot))) block.push(`${at}缺头部正视图和氛围图`);
+    for (const p of pics) { const m = misfit(p.slot, p.sight); if (m) warn.push(`「${p.file.name}」${m.text}`); }
     if (pics.length > MAX_IMAGES) block.push(`${at}有 ${pics.length} 张图，最多 ${MAX_IMAGES} 张`);
   }
   if (x.voices.length > MAX_VOICES) block.push(`有 ${x.voices.length} 段音频，最多 ${MAX_VOICES} 段`);
@@ -105,10 +108,22 @@ const batch = { items: [], skipped: null, owner: '', projects: [], show: '', rea
 function takeBatch(list) {
   releasePics(batch.items);
   Object.assign(batch, planBatch(list), { show: '', reading: false, error: '' });
+  sightBatch(batch.items);
   if (!batch.items.length) {
     batch.error = batch.skipped.loose ? '选中的文件夹里直接放着文件，没有子文件夹。请选上一层：里面每个子文件夹是一项资产。' : '没有找到资产。选中的文件夹里，每个子文件夹是一项资产，图片放在里面。';
   }
   render();
+}
+// sightBatch 一张张认，认出不像的列进「有问题」
+async function sightBatch(items) {
+  for (const x of items) {
+    for (const p of x.looks.flatMap((l) => l.pics)) {
+      if (batch.items !== items) return; // 换了文件夹
+      if (!CHECKED.includes(p.slot)) continue;
+      p.sight = await sightOf(p.file);
+      if (misfit(p.slot, p.sight)) batchChanged();
+    }
+  }
 }
 drops.batch = (files) => takeBatch(files.map((file) => ({ file, path: file.webkitRelativePath.split('/').slice(1) })));
 
@@ -171,8 +186,8 @@ const batchShown = () => batch.items.filter((x) => ({ bad: x.state !== 'done' &&
 
 // batchHead 是批量管理的两样共用的标题栏，right 是各自的按钮
 const batchHead = (right) => `<header class="library-header batch-head-bar" data-key="head"><h1>批量管理</h1>
-  ${choice('批量管理', 'batch-tab', ui.batchTab, [['upload', '上传'], ['assign', '分配'], ['old', '旧项目']])}<span class="grow"></span>${right}</header>`;
-acts['batch-tab'] = (el) => { ui.batchTab = el.dataset.value; scrollTo(0, 0); render(); };
+  ${choice('批量管理', 'batch-tab', ui.batchTab, [['upload', '上传'], ['assign', '分配'], ['check', '检查'], ['old', '旧项目']])}<span class="grow"></span>${right}</header>`;
+acts['batch-tab'] = (el) => { ui.batchTab = el.dataset.value; scrollTo(0, 0); render(); if (ui.batchTab === 'check') loadCheck(); };
 
 function batchPage() {
   checkBatch();
@@ -234,7 +249,7 @@ function batchRow(x) {
     room -= pics.length;
     return pics.length ? `<div class="batch-look" data-key="${i}"><input type="text" data-live data-input="batch-look" data-item="${x.key}" data-look="${i}" value="${esc(l.name)}" aria-label="造型名"${lock}>
       <div class="batch-pics">${pics.map((p) => `<figure data-key="${p.key}" class="${p.slot === 'skip' ? 'off' : ''}" title="${esc(p.file.name)}"><img src="${picUrl(p)}" alt="${esc(p.file.name)}" loading="lazy" decoding="async">
-        <select data-live data-input="batch-slot" data-item="${x.key}" data-look="${i}" data-file="${p.key}" aria-label="${esc(p.file.name)} 的图位"${lock}>${[...SLOTS, { key: 'skip', name: '不传' }].map((s) => `<option value="${s.key}"${attr(p.slot === s.key, 'selected')}>${s.name}</option>`).join('')}</select></figure>`).join('')}</div></div>` : '';
+        <select data-live data-input="batch-slot" data-item="${x.key}" data-look="${i}" data-file="${p.key}" aria-label="${esc(p.file.name)} 的图位"${lock}>${[...OPEN_SLOTS, { key: 'skip', name: '不传' }].map((s) => `<option value="${s.key}"${attr(p.slot === s.key, 'selected')}>${s.name}</option>`).join('')}</select></figure>`).join('')}</div></div>` : '';
   }).join('')}
     ${!x.more && total > PICS_SHOWN ? `<div class="row"><span class="dim">还有 ${total - PICS_SHOWN} 张图</span>${btn('down', '更多', `data-act="batch-more" data-item="${x.key}"`, 'quiet')}</div>` : ''}`;
 }

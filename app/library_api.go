@@ -148,6 +148,7 @@ type libraryView struct {
 	Trash    string         `json:"trash"` // 废纸篓还是回收站
 	OS       string         `json:"os"`
 	Low      bool           `json:"low"`         // 磁盘快满了，自动存的停下了
+	Sight    bool           `json:"sight"`       // 这台电脑能认图，见 sight.go
 	Notice   string         `json:"notice"`      // 要告诉用户、看过就收起来的话，和审片顶部的是同一句，见 notice.go
 	AdminOn  bool           `json:"adminOnline"` // 管理员的电脑在线
 	Assets   []assetView    `json:"assets"`
@@ -178,7 +179,7 @@ func (a *App) libraryView() *libraryView {
 	me := a.me().ID
 	v.Me.personView = personView{me, a.config().Nickname, store.DeviceCode(me), true}
 	v.Me.Admin = a.isLibraryAdmin()
-	v.Home, v.Notice = a.config().LibraryDir, a.notice.text()
+	v.Home, v.Notice, v.Sight = a.config().LibraryDir, a.notice.text(), platform.CanLook
 	l := a.lib
 	l.mu.Lock()
 	lib, files := l.lib, l.files
@@ -490,7 +491,7 @@ func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookB
 	return nil
 }
 
-// onlyHere：头部正视图、氛围图和全身多视图要评分，同一张图不能同时放在两项资产的同一种图位里。已经放着的不管。
+// onlyHere：头部正视图、氛围图和全身图要评分，同一张图不能同时放在两项资产的同一种图位里。已经放着的不管。
 func onlyHere(s *library.State, id, slot string, before, list []library.File) error {
 	if slot != "headFront" && slot != "mood" && slot != "bodyTurn" {
 		return nil
@@ -1182,6 +1183,7 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 	act("ask/{id}", func(id string, _ small) error { defer a.checkInbox(); return a.refuseName(id) })
 	act("notes", func(_ string, b small) error { defer a.checkInbox(); return a.libPush.read(b.IDs) })
 	a.libraryAdminAPI(api, post)
+	a.sightAPI(api)
 }
 
 func decode[T any](body *bytes.Reader) (v T, err error) {

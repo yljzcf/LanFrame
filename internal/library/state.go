@@ -16,10 +16,11 @@ import (
 // Slot 是一套造型的一个图位。Code 用在存到本机的文件名里，见 fileName。Old 是 0.8.10 以前存到本机时的文件名，用来认旧文件，不能改。
 type Slot struct{ Key, Name, Code, Old string }
 
-// Slots 是全部图位，顺序和名称都和网页一致。氛围图可以有多张，其他各一张。
+// Slots 是全部图位，顺序和名称都和网页一致。氛围图可以有多张，其他各一张。全身正视图 0.9.4 起网页上不再让人放，
+// 但旧版本还会传来，以前放的也还在，所以一直要认。
 var Slots = []Slot{
 	{"headFront", "头部正视图", "HEAD", "头部正视图"}, {"headTurn", "头部多视图", "HEAD3", "头部三视图"},
-	{"bodyFront", "全身正视图", "BODY", "全身正视图"}, {"bodyTurn", "全身多视图", "BODY3", "全身三视图"}, {"mood", "氛围图", "PIC", "氛围图"},
+	{"bodyFront", "全身正视图", "BODY", "全身正视图"}, {"bodyTurn", "全身图", "BODY3", "全身三视图"}, {"mood", "氛围图", "PIC", "氛围图"},
 }
 
 const (

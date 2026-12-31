@@ -6,14 +6,15 @@
 const SLOTS = [
   { key: 'headFront', name: '头部正视图', wide: false },
   { key: 'headTurn', name: '头部多视图', wide: true },
-  { key: 'bodyFront', name: '全身正视图', wide: false },
-  { key: 'bodyTurn', name: '全身多视图', wide: true },
+  { key: 'bodyFront', name: '全身正视图', wide: false, old: true }, // 去掉了（用户定的）：以前放的、旧版本传来的照常显示，不再让人放新的
+  { key: 'bodyTurn', name: '全身图', wide: true }, // 一张正面的、几个角度的都放这里
   { key: 'mood', name: '氛围图', wide: true },
 ];
+const OPEN_SLOTS = SLOTS.filter((s) => !s.old); // 能放图的图位
 const slotIcon = (key) => (key === 'mood' ? 'image' : key.startsWith('body') ? 'body' : 'face');
 const slotName = (key) => SLOTS.find((s) => s.key === key).name;
 const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行
-const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种。全身图是全身多视图
+const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种
 const GENDERS = ['男', '女', '非人'];     // “其他”只有以前的资料里有，不再让人选
 const STYLES = ['写实', '非写实'];
 const MAX_VOICES = 10, MAX_IMAGES = 200, MAX_FILE_MB = 200;
@@ -24,13 +25,13 @@ const MIN_LOOK_IMAGES = '每套造型至少保留一张头部正视图或氛围�
 
 const splitTags = (s = '') => [...new Set(s.split(/[,，、;；\n]/).map((t) => t.trim()).filter(Boolean))];
 
-// guessSlot 按文件名猜图位，例如“林晚_头部多视图.png”
+// guessSlot 按文件名猜图位，例如“林晚_头部多视图.png”，也认程序自己存的“林晚_日常_HEAD3.png”
+const isTurn = (name) => /[三多]视|turn|3view|(head|body)3(?!\d)/i.test(name);
 function guessSlot(fileName) {
   const n = fileName.toLowerCase();
   if (/氛围|mood|场景/.test(n)) return 'mood';
-  const turn = /[三多]视|turn|3view/.test(n);
-  if (/头|脸|面部|head|face/.test(n)) return turn ? 'headTurn' : 'headFront';
-  if (/全身|身体|body|full/.test(n)) return turn ? 'bodyTurn' : 'bodyFront';
+  if (/头|脸|面部|head|face/.test(n)) return isTurn(n) ? 'headTurn' : 'headFront';
+  if (/全身|身体|body|full/.test(n)) return 'bodyTurn';
   return null;
 }
 
@@ -42,6 +43,21 @@ function clearRule(files, slot) {
   if (!MAIN_SLOTS.includes(slot)) return 'free';
   if (files.headFront.length + files.mood.length <= 1) return 'blocked';
   return slot === 'headFront' || files.mood.length === 1 ? 'confirm' : 'free';
+}
+
+// moved 是把一张图从 from 挪到 to 以后这套造型的图。氛围图是添加；别的图位只有一张，那边已经有的换过来
+function moved(files, from, to, hash = files[from][0]?.hash) {
+  const f = files[from].find((x) => x.hash === hash), back = to === 'mood' ? null : files[to][0];
+  return { ...files, [from]: files[from].flatMap((x) => (x !== f ? [x] : back ? [back] : [])), [to]: to === 'mood' ? uniqueFiles([...files.mood, f]) : [f] };
+}
+// moveChoices 列出一张图能挪去的图位：{ key, name, note, why }，why 是现在不能挪的原因
+function moveChoices(files, from, hash) {
+  const old = SLOTS.find((s) => s.key === from).old;
+  return OPEN_SLOTS.filter((s) => s.key !== from).map(({ key, name }) => {
+    const swap = key !== 'mood' && files[key].length > 0, next = moved(files, from, key, hash);
+    const why = swap && old ? '已经有图了，先移除那张' : !MAIN_SLOTS.some((s) => next[s].length) ? '这套造型只有这一张主图，先补一张' : '';
+    return { key, name, note: why || (key === 'mood' ? '添加' : swap ? '和那张对调' : '空着'), why };
+  });
 }
 
 // 资产页的链接用四位编码，不分大小写。以前发出去的长编号也认

@@ -152,7 +152,7 @@ test('头部正视图和氛围图至少留一张', () => {
 test('按文件名猜图位', () => {
   const page = load();
   const guess = (name) => page.run('guessSlot(name)', { name });
-  for (const [name, want] of [['林晚_头部三视图.png', 'headTurn'], ['头部正视图.jpg', 'headFront'], ['全身三视图.png', 'bodyTurn'], ['林晚_头部多视图.png', 'headTurn'], ['全身多视图.jpg', 'bodyTurn'], ['full_body.webp', 'bodyFront'], ['氛围图2.png', 'mood'], ['头部场景.png', 'mood'], ['IMG_01.png', null]]) assert.equal(guess(name), want, name);
+  for (const [name, want] of [['林晚_头部三视图.png', 'headTurn'], ['头部正视图.jpg', 'headFront'], ['全身三视图.png', 'bodyTurn'], ['林晚_头部多视图.png', 'headTurn'], ['全身多视图.jpg', 'bodyTurn'], ['full_body.webp', 'bodyTurn'], ['氛围图2.png', 'mood'], ['头部场景.png', 'mood'], ['IMG_01.png', null]]) assert.equal(guess(name), want, name);
 });
 
 // plan 按 “资产/造型/文件” 的写法造一批文件
@@ -164,7 +164,7 @@ test('批量上传：子文件夹是资产，再下一层是造型，图片按�
   const got = plan(page, ['林晚/头部正视图.png', '林晚/头像.png', '林晚/全身.png', '林晚/声线.mp3', '林晚/红裙/IMG_2.png', '林晚/红裙/IMG_1.png', '林晚/红裙/氛围.png', '沈墨/a.JPG']);
   assert.deepEqual(shape(got), [
     ['林晚', [
-      ['日常', { '头部正视图.png': 'headFront', '全身.png': 'bodyFront', '头像.png': 'mood' }],
+      ['日常', { '头部正视图.png': 'headFront', '全身.png': 'bodyTurn', '头像.png': 'mood' }],
       ['红裙', { 'IMG_1.png': 'headFront', 'IMG_2.png': 'mood', '氛围.png': 'mood' }],
     ], 1],
     ['沈墨', [['日常', { 'a.JPG': 'headFront' }]], 0],
@@ -379,7 +379,7 @@ test('批量上传：单张的图位已经有图时两张对换', () => {
   const page = load();
   const [x] = plan(page, ['甲/头.png', '甲/全身.png', '甲/氛围.png']).items;
   const move = (name, slot) => page.json('(() => { const l = x.looks[0]; moveSlot(l, l.pics.find((p) => p.file.name === name).key, slot); return Object.fromEntries(l.pics.map((p) => [p.file.name, p.slot])); })()', { x, name, slot });
-  assert.deepEqual(move('全身.png', 'headFront'), { '头.png': 'bodyFront', '全身.png': 'headFront', '氛围.png': 'mood' });
+  assert.deepEqual(move('全身.png', 'headFront'), { '头.png': 'bodyTurn', '全身.png': 'headFront', '氛围.png': 'mood' });
   assert.deepEqual(move('头.png', 'mood'), { '头.png': 'mood', '全身.png': 'headFront', '氛围.png': 'mood' });
 });
 
@@ -438,7 +438,7 @@ test('批量上传：拖一个文件夹进来当作选中的，一次拖几个�
 });
 
 // 用户点名要写清楚的几个按钮，不受两个字的限制
-const LONGER = ['提个bug', '上一步', '下一步', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
+const LONGER = ['提个bug', '继续裁切', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
 test('按钮都是图标加两个字，用户点名写清楚的除外', () => {
   const code = names.map(web).join('\n');
   const texts = [...code.matchAll(/\bbtn\([^,()]+, '([^']+)'/g), ...code.matchAll(/\b(?:okBtn|submitBtn)\(\w+, [^,]+, '([^']+)'/g)].map(([, text]) => text);
@@ -586,7 +586,7 @@ test('图位每格的宽按图片比例分，没有图的按常见比例占位',
   const card = () => page.run('lookCard(S.byId.get("甲"), S.lookById.get("l1"), "")');
   assert.match(card(), /data-act="fill-look"/, '空着的从「补图」加');
   assert.match(card(), /data-act="rename-look"/, '造型能改名');
-  assert.deepEqual(page.json('emptySlots(S.lookById.get("l1")).map((s) => s.name)'), ['头部多视图', '全身正视图', '全身多视图']);
+  assert.deepEqual(page.json('emptySlots(S.lookById.get("l1")).map((s) => s.name)'), ['头部多视图', '全身图']);
   page.run('S.lookById.get("l1").canEdit = false');
   assert.doesNotMatch(card(), /data-act="fill-look"/, '不能改的人没有');
   assert.doesNotMatch(card(), /data-act="rename-look"/);
@@ -710,13 +710,13 @@ test('补图：空着的每种一格，都能点击和拖入，齐了就没有',
   page.run('setState(lib)', { lib: library([asset('甲')], [look('l1', '甲', { headFront: ['h1'], mood: ['m1'] })]) });
   page.run('let shown; openDialog = (o) => { shown = o; return { paint() {} }; }; fillDialog("l1")');
   const html = page.run('shown.view({})');
-  assert.deepEqual([...html.matchAll(/data-drop="put" data-arg="(\w+)"/g)].map((m) => m[1]), ['headTurn', 'bodyFront', 'bodyTurn']);
-  assert.equal(html.match(/点击或拖入/g).length, 3);
+  assert.deepEqual([...html.matchAll(/data-drop="put" data-arg="(\w+)"/g)].map((m) => m[1]), ['headTurn', 'bodyTurn']);
+  assert.equal(html.match(/点击或拖入/g).length, 2);
   page.run('Object.assign(S.lookById.get("l1").files, Object.fromEntries(SLOTS.map((x) => [x.key, [{ hash: x.key }]])))');
   assert.equal(page.run('shown.view({})'), '');
 });
 
-test('全身图：列全身多视图，没有的不列，也不提醒少了几项；和另外两种一样有分数', () => {
+test('全身图：没有的不列，也不提醒少了几项；和另外两种一样有分数', () => {
   const page = load();
   const lib = library([asset('甲'), asset('乙')], [look('l1', '甲', { headFront: ['h1'], bodyTurn: ['b1'] }), look('l2', '乙', { mood: ['m1'], bodyFront: ['f1'] })]);
   assert.deepEqual(pictures(page, lib, 'bodyTurn'), ['l1:b1']);
@@ -724,11 +724,11 @@ test('全身图：列全身多视图，没有的不列，也不提醒少了几�
   assert.equal(page.run('onlyOther(S, ui.filters, "bodyTurn")'), 0);
   const html = page.run('libraryPage(catalog(S, ui.filters, ui.mode), { ...galleryImages(catalog(S, ui.filters, ui.mode), ui.mode), only: 0 })');
   assert.match(html, /氛围图<\/button>[^]*头部图<\/button>[^]*aria-pressed="true" data-act="mode" data-mode="bodyTurn"[^]*全身图/);
-  assert.match(html, /全身多视图/);
+  assert.match(html, /全身图/);
   assert.match(html, /score-mark[^]*评测中/);
   assert.doesNotMatch(html, /还有/);
   page.run('ui.filters = { ...blankFilters, q: "没有这个" }');
-  assert.match(page.run('libraryPage(catalog(S, ui.filters, ui.mode), { pictures: [], count: 0, only: 0 })'), /没有符合条件的全身多视图/);
+  assert.match(page.run('libraryPage(catalog(S, ui.filters, ui.mode), { pictures: [], count: 0, only: 0 })'), /没有符合条件的全身图/);
 });
 
 test('收藏地址：引导和“说明”里都有能拖的链接；没装程序的人在顶部提示，点过不再出现', () => {
@@ -760,23 +760,117 @@ test('全身分：造型卡片有这种图才多一行，明细和榜单里也�
   assert.match(scores('l1'), /人像 <b>6\.00<\/b>[^]*氛围<i>评测中<\/i>[^]*全身 <b>5\.50<\/b>/);
   assert.doesNotMatch(scores('l4'), /全身|氛围/);
   page.run('let shown; openDialog = (o) => { shown = o; }; scoresDialog("l1")');
-  assert.match(page.run('shown.view()'), /全身多视图[^]*5\.50/);
+  assert.match(page.run('shown.view()'), /全身图[^]*5\.50/);
   assert.deepEqual(page.json('rankRows(S.looks, S.byId, { kind: "body", style: "写实", gender: "女" }, (l) => l).map((x) => x.l.id)'), ['l1', 'l3']);
   assert.match(page.run('rankPage([], "空", () => "", () => 1)'), /人像[^]*氛围[^]*全身/);
 });
 
-test('新建资产分两步：第一步资产名、造型名、性别画风、主图和标签，第二步是选填的图和声线', () => {
+test('新建资产：中间是必填的和主图，「更多」在右边展开选填的，展开以后才能创建；左边能打开切图', () => {
   const page = load();
   page.run('setState(lib)', { lib: library([asset('甲')], [look('l1', '甲', { headFront: ['h1'] })]) });
-  page.run('let shown; openDialog = (o) => { shown = o; return { paint() {}, el: null }; }; createDialog(null)');
+  page.run('let shown; openDialog = (o) => { shown = o; return { paint() {}, el: { querySelector: () => null }, open: false }; }; createDialog(null)');
   const view = () => page.run('shown.view({ busy: false, error: "" })');
-  const [one, two] = view().split('data-key="page2"');
-  assert.match(one, /资产名[^]*造型名[^]*value="日常"[^]*性别[^]*画风[^]*头部正视图[^]*角色氛围图[^]*标签/);
-  assert.doesNotMatch(one, /所属项目|更多/);
-  assert.match(two, /^ hidden>[^]*头部多视图[^]*声线[^]*全身正视图[^]*全身多视图[^]*其他氛围图[^]*下一步/, '先显示第一步，还不能创建');
-  assert.doesNotMatch(view(), /<span>创建<\/span>/);
-  assert.equal(page.run('shown.note()'), '第 1 步，共 2 步');
-  page.run('createDialog("甲")');
-  assert.match(view(), /造型名[^]*头部[^]*沿用已有头部[^]*data-key="page2" hidden>[^]*头部多视图[^]*批量选择[^]*全身正视图/);
+  assert.match(view(), /新建资产[^]*资产名[^]*造型名[^]*value="日常"[^]*性别[^]*画风[^]*头部正视图[^]*角色氛围图[^]*标签[^]*切图[^]*取消[^]*更多/);
+  assert.doesNotMatch(view(), /所属项目|头部多视图|<span>创建<\/span>|cut-pane/);
+  page.run('shown.acts.more()');
+  assert.match(view(), /标签[^]*切图[^]*取消[^]*more-pane[^]*头部多视图[^]*声线[^]*全身图[^]*其他氛围图[^]*<span>创建<\/span>/);
+  assert.doesNotMatch(view(), /data-act="more" title/, '展开以后按钮换成创建');
+  page.run("shown.acts['cut-open']()");
+  assert.match(view(), /^<section class="pane cut-pane"[^]*要切的图[^]*<form/, '切图在左边');
+  page.run('createDialog("甲"); shown.acts.more()');
+  assert.match(view(), /新增造型[^]*造型名[^]*沿用已有头部[^]*头部多视图[^]*批量选择[^]*全身图/);
+  assert.doesNotMatch(view(), /全身正视图|全身多视图/, '去掉了');
   assert.doesNotMatch(view(), /声线/, '声线是资产的，不在造型里');
+});
+
+test('切图：找得到从头到尾的分界线和白边，纯色背景和半截的线不算', () => {
+  const page = load();
+  // 200 像素宽的一行：color(x, i) 是第 i 行第 x 个的灰度
+  const find = (color) => page.json(`findDividers((i) => { const a = new Uint8ClampedArray(800); for (let x = 0; x < 200; x++) a.fill((${color})(x, i), x * 4, x * 4 + 3); return a; }, 200, 50)`);
+  assert.deepEqual(find('(x) => (x < 90 ? 40 : 160)'), [{ a: 90, b: 90 }]);
+  assert.deepEqual(find('(x) => (x >= 98 && x < 102 ? 255 : 120)'), [{ a: 98, b: 102 }], '白线算一条，裁的时候不要它');
+  assert.deepEqual(find('(x) => (x < 60 ? 40 : x < 130 ? 160 : 90)'), [{ a: 60, b: 60 }, { a: 130, b: 130 }]);
+  assert.deepEqual(find('() => 200'), []);
+  assert.deepEqual(find('(x) => (x >= 100 && x < 103 ? 255 : 60)'), [{ a: 100, b: 103 }], '细线两边一个像素都不多丢');
+  for (const w of [1, 2, 4, 5, 6]) assert.deepEqual(find(`(x) => (x >= 100 && x < ${100 + w} ? 255 : 60)`), [{ a: 100, b: 100 + w }], `${w} 像素的线`);
+  assert.deepEqual(find('(x, i) => (x === 100 && i < 20 ? 0 : 200)'), [], '只有半截');
+  assert.deepEqual(find('(x) => (x < 3 ? 0 : 200)'), [], '贴着边的不算');
+  assert.deepEqual(find('(x) => 100 + x / 4'), [], '慢慢变的不算');
+  const noise = '((x * 7919 + i * 104729 + x * i * 31) % 29)';
+  assert.deepEqual(find(`(x, i) => 60 + ${noise}`), [], '画面本身的纹理不算');
+  assert.deepEqual(find(`(x, i) => (x < 100 ? 20 : 150) + ${noise}`), [{ a: 100, b: 100 }], '有纹理的两张拼在一起，也找得到');
+  assert.deepEqual(find(`(x, i) => (x >= 98 && x < 104 ? 255 : 60 + ${noise})`), [{ a: 98, b: 104 }]);
+  assert.deepEqual(find('(x, i) => (x < 96 ? 30 : x < 101 ? (i * 5) % 200 : 220)').every((d) => d.a === d.b), true, '缝里有画面就不能丢');
+});
+
+test('切图：按线分成几行几列，每块的位置对得上原图，还能接着切其中一块', () => {
+  const page = load();
+  page.run('var root = newLeaf(0, 0, 1000, 800); root.lines.x.push({ at: 502, a: 500, b: 504 }); root.lines.y.push({ at: 300, a: 300, b: 300 }); splitLeaf(root)');
+  const rects = () => page.json('leavesOf(root).map((l) => [l.x, l.y, l.w, l.h])');
+  assert.deepEqual(rects(), [[0, 0, 500, 300], [504, 0, 496, 300], [0, 300, 500, 500], [504, 300, 496, 500]]);
+  page.run('var one = leavesOf(root)[3]; one.lines.x.push({ at: 300, a: 300, b: 300 }, { at: 100, a: 100, b: 100 }); splitLeaf(one)');
+  assert.deepEqual(rects().slice(3), [[504, 300, 100, 500], [604, 300, 200, 500], [804, 300, 196, 500]], '线不按先后，按位置排');
+});
+
+test('全身正视图去掉了：不让人放新的，以前放的照常显示，检查里提醒收拾', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲'), asset('乙')], [look('l1', '甲', { headFront: ['h1'], bodyFront: ['f1'] }), look('l2', '乙', { headFront: ['h2'], bodyFront: ['f2'], bodyTurn: ['b2'] })]) });
+  assert.match(page.run('lookImages(S.byId.get("甲"), S.lookById.get("l1"))'), /全身正视图/);
+  assert.deepEqual(page.json('doubts({ kinds: { f1: "body", f2: "collage" }, fine: [] }).map((x) => [x.l.id, x.slot, x.m.text, x.m.to])'), [['l1', 'bodyFront', '这个图位已经去掉', 'bodyTurn'], ['l2', 'bodyFront', '像是几张图拼在一起，请切开分别上传', '']]);
+  assert.equal(page.json('doubts({ kinds: {}, fine: [] })')[1].m.to, '', '全身图里有图了，不对调');
+  const slots = (names) => page.json('placeSlots(names.map((name) => ({ name })))', { names });
+  assert.deepEqual(slots(['全身正视图.png', '全身多视图.png', '头部.png']), ['skip', 'bodyTurn', 'headFront'], '先用多视图，另一张不传，不混进氛围图');
+  assert.deepEqual(slots(['A_日常_BODY.png', 'A_日常_BODY3.png', 'A_日常_HEAD.png', 'A_日常_HEAD3.png']), ['skip', 'bodyTurn', 'headFront', 'headTurn'], '认得出程序自己存的名字');
+  assert.deepEqual(slots(['全身正视图.png']), ['bodyTurn']);
+});
+
+test('挪到：别的图位换过来，氛围图是添加，唯一的主图挪不走，去掉的图位不收图', () => {
+  const page = load();
+  const F = (o) => page.json('look("x", "a", o).files', { o, look });
+  const after = (files, from, to, hash) => { const r = page.json('moved(files, from, to, hash)', { files: F(files), from, to, hash }); return Object.fromEntries(Object.entries(r).filter(([, v]) => v.length).map(([k, v]) => [k, v.map((f) => f.hash)])); };
+  assert.deepEqual(after({ headFront: ['h'], headTurn: ['t'], mood: ['m'] }, 'headTurn', 'mood', 't'), { headFront: ['h'], mood: ['m', 't'] });
+  assert.deepEqual(after({ headFront: ['h'], mood: ['m', 'n', 'o'] }, 'mood', 'headFront', 'n'), { headFront: ['n'], mood: ['m', 'h', 'o'] }, '只动这一张，别的氛围图留着');
+  assert.deepEqual(after({ headFront: ['h'], mood: ['m', 'n'] }, 'mood', 'bodyTurn', 'm'), { headFront: ['h'], bodyTurn: ['m'], mood: ['n'] });
+  const can = (files, from, hash) => page.json('moveChoices(files, from, hash).map((c) => [c.key, !!c.why])', { files: F(files), from, hash });
+  assert.deepEqual(can({ headFront: ['h'] }, 'headFront', 'h'), [['headTurn', true], ['bodyTurn', true], ['mood', false]], '唯一的主图只能挪去氛围图');
+  assert.deepEqual(can({ headFront: ['h'], bodyFront: ['f'], bodyTurn: ['b'] }, 'bodyFront', 'f'), [['headFront', true], ['headTurn', false], ['bodyTurn', true], ['mood', false]], '去掉的图位不收图，所以不对调');
+});
+
+test('看大图时切图：图块按图位换上或者加上，原来那张可以拿掉，没有主图的存不了', () => {
+  const page = load();
+  const after = (files, put, gone = '') => { const r = page.json('afterCut(look("x", "a", files).files, put, gone)', { files, put, gone, look }); return Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.map((f) => f.hash)])); };
+  const put = [{ slot: 'headFront', file: { hash: 'n1' } }, { slot: 'mood', file: { hash: 'n2' } }, { slot: 'mood', file: { hash: 'n2' } }];
+  assert.deepEqual(after({ headFront: ['h'], bodyFront: ['b'], mood: ['m'] }, put), { headFront: ['n1'], headTurn: [], bodyFront: ['b'], bodyTurn: [], mood: ['m', 'n2'] });
+  assert.deepEqual(after({ headFront: ['h'], mood: ['m', 'o'] }, [], 'm').mood, ['o'], '只拿掉切的那张');
+  assert.equal(page.run('hasMain({ headFront: [], mood: [], bodyFront: [1] })'), false);
+  assert.equal(page.run('hasMain({ headFront: [], mood: [1] })'), true);
+});
+
+test('认图：放对的、认不准的不提醒，不对的说该放哪，拼图请切开；氛围图只管拼图', () => {
+  const page = load();
+  const fit = (slot, kind) => page.json('misfit(slot, kind)', { slot, kind });
+  for (const [slot, kind] of [['headFront', 'head'], ['headTurn', 'headTurn'], ['bodyFront', 'body'], ['bodyTurn', 'bodyTurn'], ['bodyTurn', 'body'], ['headFront', ''], ['mood', 'head'], ['mood', 'body'], ['mood', 'headTurn']]) assert.equal(fit(slot, kind), null, slot + kind);
+  assert.deepEqual(fit('headFront', 'headTurn'), { text: '像是头部多视图', to: 'headTurn' });
+  assert.deepEqual(fit('headFront', 'body'), { text: '像是全身图', to: 'bodyTurn' });
+  assert.deepEqual(fit('bodyTurn', 'head'), { text: '像是单人头像', to: 'headFront' });
+  for (const slot of ['headFront', 'mood']) assert.deepEqual(fit(slot, 'collage'), { text: '像是几张图拼在一起，请切开分别上传', to: '' });
+});
+
+test('检查：列出全库放得不像的，标过没错的、非人的不列；挪动时那边有图就对调', () => {
+  const page = load();
+  const kinds = { h1: 'head', h2: 'headTurn', t2: 'head', h3: 'body', n1: 'headTurn', x: 'collage', m: 'body', m2: 'collage', m3: 'collage' };
+  page.run('setState(lib)', { lib: library([asset('甲'), asset('乙'), asset('鬼', { gender: '非人' })], [
+    look('l1', '甲', { headFront: ['h1'] }), look('l2', '甲', { headFront: ['h2'], headTurn: ['t2'] }), look('l3', '乙', { headFront: ['h3'] }), look('l4', '鬼', { headFront: ['n1'] }), look('l5', '乙', { headFront: ['x'], mood: ['m', 'm2', 'm3'] })], { sight: true }) });
+  page.run('Object.assign(check, { data })', { data: { can: true, left: 0, total: 6, kinds, fine: ['headFront/x'] } });
+  assert.deepEqual(page.json('doubts(check.data).map((x) => [x.l.id, x.slot, x.m.to])'), [['l2', 'headFront', 'headTurn'], ['l2', 'headTurn', 'headFront'], ['l3', 'headFront', 'bodyTurn'], ['l5', 'mood', ''], ['l5', 'mood', '']]);
+  const html = page.run('checkPage()');
+  assert.match(html, /检查了 6 张图/);
+  assert.equal(new Set(html.match(/<li data-key="[^"]+"/g)).size, 5, '一套造型的几张氛围图各列各的');
+  assert.match(html, /像是头部多视图[^]*对调/);
+  assert.equal(html.match(/data-act="cut-image"/g).length, 2, '拼图旁边能直接切');
+  assert.match(html, /像是全身图[^]*先补一张头部正视图或氛围图"[^>]*disabled/, '唯一的主图不能挪走');
+  const after = page.json('moved(S.lookById.get("l2").files, "headFront", "headTurn")');
+  assert.deepEqual([after.headFront[0].hash, after.headTurn[0].hash], ['t2', 'h2']);
+  page.run('check.data = { can: true, left: 0, total: 1, kinds: {}, fine: [] }');
+  assert.match(page.run('checkPage()'), /没有发现放错的图/);
 });

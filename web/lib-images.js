@@ -16,12 +16,15 @@ function lookImages(a, look, selected) {
   }).join('')}</div>`;
 }
 
-const emptySlots = (l) => SLOTS.filter(({ key }) => !l.files[key].length);
+const emptySlots = (l) => OPEN_SLOTS.filter(({ key }) => !l.files[key].length);
 // fillDialog 给空着的图位补图：每种一格，点了选文件，也可以拖上去；拖到窗口别处的，只空一格时就算那一格的。补完一种留着，接着补别的
 function fillDialog(id, only) {
   let sending = '';
   const slots = () => { const l = S.lookById.get(id); return l ? emptySlots(l).filter((s) => !only || s.key === only) : []; };
-  const put = async (files, key) => { await putImages(d, id, key, files, '', (text) => { sending = text && `${key} ${text}`; }); };
+  const put = async (files, key) => {
+    const to = await askFit(files, key, emptySlots(S.lookById.get(id)).map((s) => s.key));
+    if (to && d.open) await putImages(d, id, to, files, '', (text) => { sending = text && `${to} ${text}`; });
+  };
   const d = openDialog({
     title: () => (slots().length === 1 ? `添加${slots()[0].name}` : '补哪种图？'),
     cls: 'fill-dialog',
@@ -63,6 +66,31 @@ async function putImages(d, id, at, files, replace, tell) {
   }, replace ? '已替换图片' : files.length > 1 ? `已添加 ${files.length} 张图片` : `已添加${slotName(at)}`);
   say('');
   return hash;
+}
+
+// moveDialog 把一张图挪到这套造型的别的图位，点一下就挪。能改这套造型的人（创建人、管理员）才有
+function moveDialog(id, hash, done) {
+  const find = () => { const l = S.lookById.get(id); return { l, from: l && SLOTS.find((s) => l.files[s.key].some((f) => f.hash === hash))?.key }; };
+  openDialog({
+    title: '挪到哪个图位？',
+    cls: 'fill-dialog',
+    view(d) {
+      const { l, from } = find();
+      if (!from || !l.canEdit) return '';
+      return `<div class="body"><div class="fill-slots" style="--n:3">${moveChoices(l.files, from, hash).map((c) => `<div class="drop" data-key="${c.key}"><button type="button" class="hit" data-act="move" data-slot="${c.key}"${attr(d.busy || c.why, 'disabled')}>${ico(slotIcon(c.key), 22)}<b>${c.name}</b><span>${c.note}</span></button></div>`).join('')}</div></div>${errorLine(d)}`;
+    },
+    acts: {
+      async move(el) {
+        const d = dialogOf(el), to = el.dataset.slot;
+        const ok = await d.run(async () => {
+          const { l, from } = find();
+          if (!from) throw new Error('这张图刚被换掉或移除了');
+          await saveLook(l, { files: moved(l.files, from, to, hash) });
+        }, `已挪到「${slotName(to)}」`);
+        if (ok) { d.close(); done(); }
+      },
+    },
+  });
 }
 
 const originals = new Map(); // 看大图用的原图：true 取到了，false 取不到（存着的电脑都不在线）
@@ -146,7 +174,13 @@ function imageDialog(id, hash) {
     d.paint();
   };
 
-  const send = async (files, replace) => { hash = await putImages(d, id, now().at, files, replace, (text) => { sending = text; }) || hash; d.paint(); };
+  const send = async (files, replace) => {
+    const { l, at } = now();
+    const to = await askFit(files, at, emptySlots(l).map((s) => s.key));
+    if (!to || !d.open) return;
+    hash = await putImages(d, id, to, files, to === at ? replace : '', (text) => { sending = text; }) || hash;
+    d.paint();
+  };
   // remove 从图位里拿掉现在这张
   const remove = async () => {
     const { l, at, shot, shots, index } = now();
@@ -169,21 +203,21 @@ function imageDialog(id, hash) {
       if (!look()) return '';
       const { l, shots, index, shot, at } = now();
       if (!shot) return '';
-      const name = slotName(at), locked = attr(d.busy, 'disabled');
+      const name = slotName(at), locked = attr(d.busy, 'disabled'), old = !OPEN_SLOTS.some((s) => s.key === at); // 去掉了的图位只能移除
       const step = (n, text, sign) => (shots.length > 1 ? `<button type="button" class="btn step" data-key="step${n}" data-act="step" data-step="${n}" aria-label="${text}"${locked}>${sign}</button>` : '');
       const f = shot.file, got = originals.get(f.hash);
       const status = sending || (shots.length > 1 ? `${index + 1} / ${shots.length}` : '');
-      const tools = !l.canEdit ? '' : `${btn('x', '移除', `data-act="clear" title="从这套造型里拿掉这张图"${locked}`, 'quiet danger-text')}
-        ${at === 'mood' ? dropZone('add', { accept: IMAGE_ACCEPT, multiple: true, label: '添加图片', cls: 'as-btn', disabled: d.busy }, `${ico('plus', 15)}添加`) : ''}${dropZone('replace', { accept: IMAGE_ACCEPT, label: '替换图片，旧图不保留', cls: 'as-btn', disabled: d.busy }, `${ico('swap', 15)}替换`)}`;
+      const tools = !l.canEdit ? '' : `${btn('x', '移除', `data-act="clear" title="从这套造型里拿掉这张图"${locked}`, 'quiet danger-text')}${btn('move', '挪到', `data-act="move" title="放错了图位，挪到这套造型的别的图位"${locked}`)}
+        ${old ? '' : at === 'mood' ? dropZone('add', { accept: IMAGE_ACCEPT, multiple: true, label: '添加图片', cls: 'as-btn', disabled: d.busy }, `${ico('plus', 15)}添加`) : ''}${old ? '' : dropZone('replace', { accept: IMAGE_ACCEPT, label: '替换图片，旧图不保留', cls: 'as-btn', disabled: d.busy }, `${ico('swap', 15)}替换`)}`;
       // 先放小图，原图取到了换上，大小不变
       return `<div class="stage" data-key="stage">${step(-1, '上一张', '‹')}<img data-key="${f.hash}" src="${got ? fileUrl(f) : thumbUrl(f)}" alt="${name}" draggable="false">
           ${got === false ? '<small class="stage-note" data-key="note">存着原图的电脑都不在线，现在看的是小图</small>' : ''}${step(1, '下一张', '›')}</div>
-        ${status || tools ? `<footer>${d.error ? `<span class="error grow" role="alert" title="${esc(d.error)}">${esc(d.error)}</span>` : `<span class="dim grow" role="status">${status}</span>`}${tools}</footer>` : ''}`;
+        ${status || tools ? `<footer>${l.canEdit ? btn('scissors', '切图', `data-act="cut" title="切成几块，分别放进这项资产的各套造型"${locked}`) : ''}${d.error ? `<span class="error grow" role="alert" title="${esc(d.error)}">${esc(d.error)}</span>` : `<span class="dim grow" role="status">${status}</span>`}${tools}</footer>` : ''}`;
     },
     painted(d) {
       const { l, shot, at } = now();
       loadOriginal(shot.file, d.paint);
-      if (l.canEdit) Object.assign(d.el.dataset, { drop: 'any', tip: at === 'mood' ? '松手，添加氛围图' : `松手，替换${slotName(at)}` });
+      if (l.canEdit && OPEN_SLOTS.some((s) => s.key === at)) Object.assign(d.el.dataset, { drop: 'any', tip: at === 'mood' ? '松手，添加氛围图' : `松手，替换${slotName(at)}` }); else delete d.el.dataset.drop;
       d.zoom ??= zoomer(d.el);
       if (d.shownHash !== shot.file.hash) { // 窗口的大小跟着图片的比例走，见 lib.css
         d.shownHash = shot.file.hash;
@@ -197,6 +231,8 @@ function imageDialog(id, hash) {
     },
     acts: {
       step: (el) => go(d, Number(el.dataset.step)),
+      move: () => moveDialog(id, now().shot.file.hash, d.paint),
+      cut() { const f = now().shot.file; cutDialog(id, f.hash, () => { if (look() && !now().shots.some((x) => x.file.hash === f.hash)) d.close(); else d.paint(); }); }, // 切完那张没了，就关掉
       clear() {
         const { l, at } = now();
         const rule = clearRule(l.files, at);

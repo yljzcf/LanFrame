@@ -39,7 +39,7 @@ func (a *App) cleanCopies() {
 		gone = append(gone, c.Version)
 	}
 	if len(gone) > 0 {
-		a.notice.add(fmt.Sprintf("这台电脑上还有 %d 份多余的“局域网审片”（%s），已经移到%s，只留正在用的 %s。项目和批注不受影响。",
+		a.notice.add(fmt.Sprintf("这台电脑上还有 %d 份多余的“资产与审片”（%s），已经移到%s，只留正在用的 %s。项目和批注不受影响。",
 			len(gone), strings.Join(gone, "、"), platform.TrashName, version))
 	}
 }

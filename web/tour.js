@@ -240,7 +240,7 @@ function startTour(joined) {
 
 // autoStartTour 在打开网页时看看要不要出现 start。从提醒、分享链接打开的先让他看要看的
 function autoStartTour() {
-  if (tour || covered() || cur || pendingLink || pendingInbox || document.hidden || tourSeen().start) return;
+  if (tour || covered() || cur || pendingLink || pendingInbox || pendingGone || document.hidden || tourSeen().start) return;
   startTour((S.peers || []).length > 0);
 }
 

@@ -122,7 +122,7 @@ func main() {
 // fatal 写日志、弹出错误提示框后退出。程序没有窗口，不弹框的话用户只会觉得"双击没反应"。
 func fatal(msg string, err error) {
 	log.Printf("%s（%v）", msg, err)
-	platform.ShowError("局域网审片无法启动", msg)
+	platform.ShowError("“资产与审片”无法启动", msg)
 	os.Exit(1)
 }
 
@@ -136,9 +136,9 @@ func startupText(dataDir string, err error) string {
 		why = "没有权限读写放设置的文件夹。请在系统里放开它的权限，或者重启电脑再试。"
 	}
 	if dataDir == "" {
-		return "局域网审片无法启动：" + why
+		return "“资产与审片”无法启动：" + why
 	}
-	return fmt.Sprintf("局域网审片无法启动：%s\n\n设置放在：%s\n具体原因记在里面的 log.txt 里。", why, dataDir)
+	return fmt.Sprintf("“资产与审片”无法启动：%s\n\n设置放在：%s\n具体原因记在里面的 log.txt 里。", why, dataDir)
 }
 
 func openBrowser(url string) {

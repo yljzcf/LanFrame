@@ -51,21 +51,27 @@ const cleanedWord = (byAdmin) => (byAdmin ? '管理员已清理' : '原主已清
 const cleanedTag = (mark) => (mark ? `<span class="cleaned-tag" title="${esc(who(mark.by, mark.byName))} 在 ${when(mark.at)} 清理的">${cleanedWord(mark.admin)}</span>` : '');
 const pickedMark = `<span class="picked">${ico('check', 72)}</span>`;
 
+// scoreMark 是鼠标停在图片上时盖的一层，写着这张图的分数。不参加评分的不盖；手机没有鼠标，点进资产页看
+const scoreMark = (l, slot, f) => {
+  if (!l?.rated) return '';
+  const c = scoreOf(l, slot, f);
+  return `<div class="score-mark">${c ? `<b>${showScore(c.score)}</b>${trialTag(c)}` : '<span>评测中</span>'}</div>`;
+};
+
 // gallery 是首页的瀑布流：每张图单独成卡，点击进入资产详情。分配时点击是勾选整项资产
 function gallery({ pictures }, mode) {
   return `<ul class="cards">${pictures.map(({ a, l, file, index }) => {
     const alt = `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
     const on = ui.bulk?.has(a.id);
-    const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${cleanedTag(a.cleaned || l.cleaned)}${on ? pickedMark : ''}</div>`;
-    const query = new URLSearchParams({ look: l.id, image: file.hash });
+    const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${cleanedTag(a.cleaned || l.cleaned)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
     return `<li data-key="${l.id}-${file.hash}">${ui.bulk
       ? `<button type="button" class="card" data-act="bulk-pick" data-id="${a.id}" aria-pressed="${!!on}" aria-label="${esc(a.name)}">${body}</button>`
-      : `<a class="card" href="#/c/${a.id}?${esc(query)}">${body}</a>`}</li>`;
+      : `<a class="card" href="${assetLink(a, { look: l.id, image: file.hash })}">${body}</a>`}</li>`;
   }).join('')}</ul>`;
 }
 
-const modeSwitch = () => `<div class="switcher" role="group" aria-label="展示图片">${[['headFront', 'face'], ['mood', 'image']]
-  .map(([key, icon]) => `<button type="button" aria-pressed="${ui.mode === key}" data-act="mode" data-mode="${key}">${ico(icon, 17)}${slotName(key)}</button>`).join('')}</div>`;
+const modeSwitch = () => `<div class="switcher" role="group" aria-label="展示图片">${[['mood', 'image', '氛围图'], ['headFront', 'face', '头部图']]
+  .map(([key, icon, text]) => `<button type="button" aria-pressed="${ui.mode === key}" data-act="mode" data-mode="${key}">${ico(icon, 17)}${text}</button>`).join('')}</div>`;
 // otherHint：有的资产只有另一种图，不说的话像是不见了
 const otherHint = (n) => {
   const other = MAIN_SLOTS.find((m) => m !== ui.mode);
@@ -142,7 +148,7 @@ acts['bulk-project'] = () => assignProjects([...ui.bulk], bulkDone);
 
 // ---------- 筛选 ----------
 
-const SORTING = [['new', '最新上传'], ['updated', '最近更新'], ['name', '名称顺序'], ['score', '评分最高'], ['saves', '下载最多']];
+const SORTING = [['new', '最新上传'], ['updated', '最近更新'], ['name', '名称顺序'], ['score', '评分最高'], ['saves', '下载最多'], ['random', '随机顺序']];
 
 function filtersPanel(tags) {
   const f = ui.filters;

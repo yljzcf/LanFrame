@@ -400,6 +400,7 @@ type peerInfo struct {
 	Projects []infoProject `json:"projects,omitempty"` // 正在用的项目
 	Lib      *libInfo      `json:"lib,omitempty"`      // 资产库，见 library_sync.go
 	LibOpen  *libOpen      `json:"libOpen,omitempty"`  // 资产库对大家开放了，见 library_open.go
+	Scores   int64         `json:"scores,omitempty"`   // 手上的全库分是什么时候的，见 rating.go
 }
 
 // infoProject 是基本信息里的一个项目。
@@ -555,7 +556,12 @@ func (a *App) syncPeer(p Device) (more bool) {
 		}
 		return false
 	}
-	defer func() { more = a.syncLibrary(p, info.Lib) || more }() // 先同步项目，资产库的图可能很多
+	defer func() { // 先同步项目，资产库的图可能很多
+		more = a.syncLibrary(p, info.Lib) || more
+		if info.Lib != nil {
+			a.syncScores(p, info.Scores)
+		}
+	}()
 	l := a.peers.link(p.ID)
 	if l == nil || l.rev != info.Rev || l.mine != a.rev() {
 		if l, err = a.connect(ctx, p.ID, p.Addr, info.Rev); err != nil {

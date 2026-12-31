@@ -213,7 +213,7 @@ func (a *App) updateState() updateState {
 	}
 	if !ready {
 		if s.Latest != "" && m != nil && u.lostLocked(m.Files[runtime.GOOS]) {
-			s.Error = fmt.Sprintf("新版本 %s 的安装包刚下载好就不见了，可能被杀毒软件删除。请把“局域网审片”加入信任，再点“检查”；也可以到 GitHub 手动下载", latest)
+			s.Error = fmt.Sprintf("新版本 %s 的安装包刚下载好就不见了，可能被杀毒软件删除。请把“资产与审片”加入信任，再点“检查”；也可以到 GitHub 手动下载", latest)
 		}
 		return s
 	}
@@ -309,7 +309,7 @@ func (a *App) remindUpdate() {
 			msg += "新版本已经下载好，更新时程序会重启几秒钟。"
 		}
 		log.Printf("更新：弹窗提醒更新到 %s", s.Latest)
-		do := u.ask(ctx, "局域网审片有新版本 "+s.Latest, msg, yes, "稍后")
+		do := u.ask(ctx, "“资产与审片”有新版本 "+s.Latest, msg, yes, "稍后")
 		if ctx.Err() == nil {
 			u.urgeLater() // 点了"更新"也算：没换成的话，不要马上又弹
 		}
@@ -661,7 +661,7 @@ func (u *updater) setBroken(ver, why string) {
 // applyUpdateFromTray 是托盘里点"更新到"：失败时弹框说明，托盘没有别的地方显示错误。
 func (a *App) applyUpdateFromTray() {
 	if err := a.applyUpdate(); err != nil {
-		platform.ShowError("局域网审片更新失败", explain(err).Error())
+		platform.ShowError("“资产与审片”更新失败", explain(err).Error())
 	}
 }
 

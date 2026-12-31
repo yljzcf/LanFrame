@@ -42,7 +42,7 @@ function projectPage(p) {
 }
 function assetCard(a) {
   const looks = S.looksOf(a.id), photo = photoOf(looks);
-  return `<li data-key="${a.id}"><a class="card info" href="#/c/${a.id}">
+  return `<li data-key="${a.id}"><a class="card info" href="${assetLink(a)}">
     <div class="gallery-image ${photo?.slot ?? ''}">${photo ? pic(photo.file, a.name, true) : '<span class="no-pic">还没有图片</span>'}${cleanedTag(a.cleaned)}</div>
     <div class="card-info"><b title="${esc(a.name)}">${esc(a.name)}</b><small>${looks.length} 套造型</small></div></a></li>`;
 }
@@ -119,10 +119,10 @@ function pickAssets(ref) {
         return words.every((w) => text.includes(w));
       });
       const card = (a) => {
-        const photo = photoOf(S.looksOf(a.id)), on = picked(a);
+        const looks = S.looksOf(a.id), photo = photoOf(looks), on = picked(a);
         // 没有图可看时才写名字，否则认不出是谁
         return `<li data-key="${a.id}"><button type="button" class="card" data-act="mark" data-id="${a.id}" aria-pressed="${on}" aria-label="${esc(a.name)}"${attr(d.busy, 'disabled')}>
-          ${photo && !broken.has(photo.file.thumb) ? `<div class="gallery-image ${photo.slot}">${pic(photo.file, '', true)}` : `<div class="gallery-image no-photo"><span>${esc(a.name)}</span>`}${cleanedTag(a.cleaned)}${on ? pickedMark : ''}</div></button></li>`;
+          ${photo && !broken.has(photo.file.thumb) ? `<div class="gallery-image ${photo.slot}">${pic(photo.file, '', true)}` : `<div class="gallery-image no-photo"><span>${esc(a.name)}</span>`}${cleanedTag(a.cleaned)}${on ? pickedMark : photo ? scoreMark(looks.find((l) => l.files[photo.slot].includes(photo.file)), photo.slot, photo.file) : ''}</div></button></li>`;
       };
       const changes = [add.length && `新选 ${add.length}`, remove.length && `移出 ${remove.length}`].filter(Boolean).join('，');
       return `<div class="pick-search"><input type="search" data-focus aria-label="搜索公共资产" placeholder="搜索资产名、造型、标签或上传人" autocomplete="off" data-input="find"></div>

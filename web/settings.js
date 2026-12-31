@@ -4,7 +4,7 @@
 // 询问框由系统一个个弹，程序只能触发、看结果、打开对应的设置，见 perms.go
 
 const PERMS = {
-  folder: { name: '共享文件夹', why: '读取放在桌面等位置的共享文件夹', path: '隐私与安全性 → 文件与文件夹 → 局域网审片', off: '打不开共享文件夹' },
+  folder: { name: '共享文件夹', why: '读取放在桌面等位置的共享文件夹', path: '隐私与安全性 → 文件与文件夹 → 资产与审片', off: '打不开共享文件夹' },
   firewall: { name: '传入连接', why: '让同事能连到这台电脑，看你分享的文件', path: '网络 → 防火墙 → 选项', off: '同事连不到这台电脑' },
   network: { name: '本地网络', why: '找到同事，看他们的文件和批注', path: '隐私与安全性 → 本地网络', off: '连不上同事，看不到他们的文件和新批注' },
 };
@@ -23,7 +23,7 @@ $('#btn-perms').onclick = () => openPerms();
 // openPerms 是权限的引导页：第一次打开时先出现，之后有没开的权限时从顶部的提示打开
 function openPerms() {
   permRequest = permRetry = false;
-  openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用局域网审片'}</h2>
+  openModal('perms', `<h2>${S.me.name ? '系统权限' : '欢迎使用资产与审片'}</h2>
     <p class="muted" id="pm-lead"></p>
     <div id="pm-list"></div>
     <div class="modal-actions"><span class="error" id="pm-err"></span><span id="pm-actions" class="row"></span></div>`, { required: !S.me.name });
@@ -85,7 +85,7 @@ function renderPerms() {
       : { ok: ['ok', 'check', '已允许'], denied: ['denied', 'x', '没开'], unknown: ['', 'help', '没法确认'] }[p.state];
     let tip = '';
     if (!ask && p.state === 'unknown' && p.id === 'network') tip = '这台电脑现在没连局域网，连上以后再看。';
-    else if (!ask && p.state !== 'ok') tip = `${p.state === 'unknown' ? `用手机连同一个 WiFi，打开 ${myAddrs()}，能打开就是通的。` : ''}位置：${esc(permPath(p.id))}${p.id === 'network' && p.state === 'denied' ? '。列表里没有“局域网审片”的话：只留“应用程序”里最新的一份，别处的移到废纸篓，再重启电脑、重新打开' : ''}`;
+    else if (!ask && p.state !== 'ok') tip = `${p.state === 'unknown' ? `用手机连同一个 WiFi，打开 ${myAddrs()}，能打开就是通的。` : ''}位置：${esc(permPath(p.id))}${p.id === 'network' && p.state === 'denied' ? '。列表里没有“资产与审片”的话：只留“应用程序”里最新的一份，别处的移到废纸篓，再重启电脑、重新打开' : ''}`;
     return `<div class="perm"><div class="p-what"><b>${PERMS[p.id].name}</b> <span class="muted">${PERMS[p.id].why}</span>${tip ? `<div class="hint">${tip}</div>` : ''}</div>
       <span class="p-state ${cls}">${ico(icon)}${word}</span>${tip ? btn('settings', '设置', `data-pm="open" data-id="${p.id}" title="打开系统设置"`) : ''}</div>`;
   }).join(''));

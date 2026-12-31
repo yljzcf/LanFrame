@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lanreview/internal/media"
+	"lanreview/internal/platform"
 )
 
 // gonePair 是 A（原主人）和存着他两个文件的备份的 B，互相连得上，A 刚删掉了其中一个。
@@ -208,5 +210,53 @@ func TestRestorePath(t *testing.T) {
 		if got := restorePath(share, rel); got != filepath.FromSlash(want) {
 			t.Errorf("%s 放到了 %s", rel, got)
 		}
+	}
+}
+
+// 原主人通知以后，存着备份的人没开着网页时弹一条系统通知，只弹一次，点了打开清理的窗口；正看着这个项目的不弹。
+func TestPushCleanable(t *testing.T) {
+	a, b, fp := gonePair(t)
+	old := postNote
+	t.Cleanup(func() { postNote = old })
+	var got []platform.Note
+	postNote = func(n platform.Note) error { got = append(got, n); return nil }
+	push := func(state platform.PermState) { b.pushGone(time.Now(), state) }
+	if push(platform.PermOK); len(got) != 0 || len(a.pj().droppedList()) != 0 {
+		t.Fatal("原主人还没说不要了：", got)
+	}
+	answer(t, a, "drop", fp)
+	syncBoth(a, b)
+	if d := a.pj().droppedList(); len(d) != 1 || d[0] != fp {
+		t.Error("原主人这边要看得出已经通知了：", d)
+	}
+	if push(platform.PermDenied); len(got) != 0 {
+		t.Fatal("不让弹")
+	}
+	if push(platform.PermOK); len(got) != 1 || !strings.Contains(got[0].Body, "片子.mp4") || got[0].Sub != b.pj().config().Name || noteLink(got[0].ID) != "#gone="+b.pj().id {
+		t.Fatalf("%+v", got)
+	}
+	if push(platform.PermOK); len(got) != 1 {
+		t.Error("只弹一次")
+	}
+	if c := restart(t, b); true {
+		if c.pushGone(time.Now(), platform.PermOK); len(got) != 1 {
+			t.Error("重启以后不再弹一遍")
+		}
+	}
+
+	a, b, fp = gonePair(t)
+	answer(t, a, "drop", fp)
+	syncBoth(a, b)
+	got = nil
+	b.push.pageWatched("别的项目")
+	push(platform.PermOK)
+	if len(got) != 0 {
+		t.Error("他正用着网页，先不弹")
+	}
+	b.push.pageWatched(b.pj().id)
+	push(platform.PermOK)
+	b.push.watched = time.Time{}
+	if push(platform.PermOK); len(got) != 0 {
+		t.Error("看着这个项目时，网页顶部已经写着了")
 	}
 }

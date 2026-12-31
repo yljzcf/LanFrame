@@ -42,6 +42,10 @@ function clearRule(files, slot) {
   return slot === 'headFront' || files.mood.length === 1 ? 'confirm' : 'free';
 }
 
+// 资产页的链接用四位编码，不分大小写。以前发出去的长编号也认
+const assetLink = (a, query) => `#/c/${a.code}${query ? `?${esc(new URLSearchParams(query))}` : ''}`;
+const findAsset = (S, key = '') => S.byId.get(key) ?? S.byCode.get(key.toUpperCase());
+
 const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'new', mine: false };
 const hasFilters = (f) => !!(f.q || f.gender || f.style || f.project || f.tag || f.mine);
 const byName = (a, b) => a.localeCompare(b, 'zh', { numeric: true });
@@ -63,7 +67,7 @@ function catalog(lib, f, mode) {
     const text = [a.name, ...a.projects.map((ref) => titles.get(ref)), a.gender, a.ownerName, ...a.tags, l.name, l.ownerName, ...l.tags].join(' ').toLowerCase();
     return words.every((word) => text.includes(word) || word === a.style);
   };
-  const rank = (l) => ({ score: l.score, saves: assets.get(l.asset).saves, updated: l.updated }[f.sort] ?? l.created);
+  const rank = (l) => ({ saves: assets.get(l.asset).saves, updated: l.updated }[f.sort] ?? l.created);
   const shown = looks.filter((l) => {
     const a = assets.get(l.asset);
     return assetOk(a) && (!f.tag || l.tags.includes(f.tag) || a.tags.includes(f.tag)) && (own(a.owner) || own(l.owner)) && matches(a, l);
@@ -78,9 +82,20 @@ function catalog(lib, f, mode) {
   return { assets, looks: shown, titles, tags: [...count].sort((x, y) => y[1] - x[1]).map(([t]) => t) };
 }
 
-// galleryImages 把造型摊成一张张图，每张图单独成卡。
+// scatter 给一张图一个打乱用的数，同一个 seed 每次都一样：资料更新、看完详情返回时，顺序不会变
+function scatter(seed, text) {
+  let h = seed >>> 0;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  h = Math.imul(h ^ (h >>> 15), 0x85ebca6b);
+  return (h ^ (h >>> 13)) >>> 0;
+}
+
+// scoreOf 是一套造型里一张图的全库分 { score, status }，还没上榜是空的
+const scoreOf = (l, slot, f) => l.scores?.[`${slot}/${f.hash}`];
+
+// galleryImages 把造型摊成一张张图，每张图单独成卡。sort 是 random 时按 seed 打乱，是 score 时按每张图自己的分数排，其他照造型的顺序。
 // 沿用头部的造型和原造型是同一张图，只在这项资产最早的那套下显示一次；别的资产碰巧用了同样的图，各显示各的
-function galleryImages(data, mode) {
+function galleryImages(data, mode, sort = '', seed = 0) {
   const first = new Map();
   const keyOfPicture = (l, f) => `${l.asset}/${f.hash}`;
   for (const l of data.looks) {
@@ -91,6 +106,13 @@ function galleryImages(data, mode) {
   }
   const pictures = data.looks.flatMap((l) => l.files[mode].map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
     .filter(({ file, index, l }) => first.get(keyOfPicture(l, file)) === l && l.files[mode].findIndex((x) => x.hash === file.hash) === index);
+  if (sort === 'score') {
+    const at = new Map(pictures.map((p) => [p, scoreOf(p.l, mode, p.file)?.score ?? -1]));
+    pictures.sort((x, y) => at.get(y) - at.get(x)); // 还没上榜的在最后，先后不变
+  } else if (sort === 'random') {
+    const at = new Map(pictures.map((p) => [p, scatter(seed, p.a.id + p.file.hash)]));
+    pictures.sort((x, y) => at.get(x) - at.get(y));
+  }
   return { pictures, count: new Set(pictures.map(({ a }) => a.id)).size };
 }
 

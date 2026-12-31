@@ -50,11 +50,7 @@ type oldLook struct {
 type oldDB struct {
 	Characters []oldAsset
 	Looks      []oldLook
-	Ratings    []struct {
-		LookID, ByID string
-		Score        int
-	}
-	Devices []struct {
+	Devices    []struct {
 		DeviceID, MemberID string
 		Also               []string
 		SeenAt             int64
@@ -261,17 +257,6 @@ func (a *App) importRows(from string) (report []string, err error) {
 		a.lib.wake()
 		a.libraryWork()
 	}
-	others := 0
-	for _, r := range old.Ratings {
-		if owner[r.ByID] != me || newLook[r.LookID] == "" {
-			others++
-			continue
-		}
-		if err := a.rate(newLook[r.LookID], r.Score); err != nil {
-			return report, err
-		}
-	}
-
 	// 核对：数量、每张图的内容
 	s := lib.State()
 	gotLooks := 0
@@ -303,9 +288,6 @@ func (a *App) importRows(from string) (report []string, err error) {
 	}
 	for name, n := range unknown {
 		say("「%s」没有用过审片，他的 %d 样先记在你名下，等他装好程序再分配", name, n)
-	}
-	if others > 0 {
-		say("别人打的 %d 个评分搬不过来：评分要本人签名", others)
 	}
 	return report, nil
 }

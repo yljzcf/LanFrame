@@ -60,6 +60,7 @@ func (a *App) siteLoop(ports []int, announce bool) {
 				continue
 			}
 			open[port] = true
+			a.sitePort.CompareAndSwap(0, int32(port))
 			log.Printf("只读网页在端口 %d", port)
 			go (&http.Server{Handler: a.siteRoutes(), ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
 		}
@@ -120,6 +121,7 @@ func (a *App) siteRoutes() http.Handler {
 	mux.HandleFunc("GET /api/library/thumb/{hash}", a.apiLibraryThumb)
 	mux.HandleFunc("GET /api/library/file/{hash}", a.apiLibraryFile)
 	mux.HandleFunc("GET /api/library/download/{id}", a.siteDownload)
+	a.ratePhoneRoutes(mux)
 	return safePage(mux)
 }
 
@@ -155,7 +157,7 @@ func (l *assetLib) has(id string) (yes bool) {
 // visitorView 是给来访的人看的资料：去掉只和这台电脑、这个人有关的，和同事的设备 ID。
 func (a *App) visitorView() *libraryView {
 	v := a.libraryView()
-	out := &libraryView{Readonly: true, Ready: v.Ready, OS: v.OS, Assets: v.Assets, Looks: v.Looks, Projects: v.Projects, People: []personView{}}
+	out := &libraryView{Readonly: true, Ready: v.Ready, OS: v.OS, Assets: v.Assets, Looks: v.Looks, Projects: v.Projects, People: []personView{}, Notes: []noteView{}}
 	if !v.Ready {
 		out.Error = "资产库现在打不开，请告诉管理员"
 	}
@@ -171,7 +173,7 @@ func (a *App) visitorView() *libraryView {
 	}
 	for i := range out.Looks {
 		x := &out.Looks[i]
-		x.Owner, x.CanEdit, x.Mine, x.MyScore, x.Cleaned = "", false, false, 0, hide(x.Cleaned)
+		x.Owner, x.CanEdit, x.Mine, x.Cleaned = "", false, false, hide(x.Cleaned)
 	}
 	for i := range out.Projects {
 		out.Projects[i].PID, out.Projects[i].People = "", []string{}

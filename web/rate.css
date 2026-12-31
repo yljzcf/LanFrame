@@ -1,0 +1,47 @@
+/* 评分：两张图选一张，和榜单。电脑和手机共用 */
+.rate { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; min-height: 0; height: 100%; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.rate-ask { text-align: center; font-size: 17px; font-weight: 600; }
+.rate-stage { --none: 0; position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 0; overflow: visible; }
+.rate-card { position: relative; flex: none; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--slot); cursor: grab; touch-action: pan-y; transition: transform .38s cubic-bezier(.25, 1.5, .45, 1), opacity .25s, box-shadow .2s; will-change: transform; }
+@media (hover: hover) { .rate-card:hover { box-shadow: 0 0 0 3px var(--accent); } }
+.rate-card img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; -webkit-user-drag: none; }
+/* 拿着的那张紧跟手指，另一张慢半拍 */
+.dragging .rate-card { transition: transform .16s ease-out, opacity .16s; cursor: grabbing; } .dragging .rate-card.held { z-index: 1; transition: box-shadow .2s; box-shadow: 0 18px 44px rgb(0 0 0 / .55); }
+.rate-mark { position: absolute; left: 50%; top: 50%; translate: -50% -50%; padding: 6px 18px; border-radius: 99px; background: var(--ok); color: #fff; font-size: 18px; opacity: var(--near, 0); pointer-events: none; }
+.rate-mark.none { z-index: 1; background: #000c; opacity: var(--none); white-space: nowrap; }
+.rate-count { min-height: 1.5em; color: var(--sub); font-size: 13px; text-align: center; }
+.rate-wait { max-width: 22em; text-align: center; color: var(--sub); }
+.rate.idle .rate-ask { visibility: hidden; }
+
+/* 选图时整页正好一屏，不用滚动 */
+.workspace:has(.rate-page.voting) { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; }
+.content:has(> .rate-page.voting) { overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.rate-page.voting { display: flex; flex-direction: column; flex: 1; width: 100%; min-height: 0; padding-bottom: 14px; } .rate-page.voting .rate { flex: 1; height: auto; }
+.rate-head { margin-bottom: 14px; } .rate-head h1 { margin-right: 4px; }
+.rank-tools { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px; }
+.ranks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 8px 14px; margin: 0; padding: 0; list-style: none; }
+.ranks a { display: flex; align-items: center; gap: 14px; padding: 8px 16px 8px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-decoration: none; } .ranks a:hover { border-color: var(--accent); }
+.rank-no { flex: none; width: 38px; text-align: center; color: var(--sub); font-size: 17px; font-variant-numeric: tabular-nums; } .ranks li:nth-child(-n+3) .rank-no { color: var(--star); }
+.ranks img { flex: none; width: 56px; height: 72px; border-radius: 6px; object-fit: cover; object-position: top; background: var(--slot); } .ranks.mood img { width: 108px; object-position: center; }
+.rank-name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .rank-name small { display: block; color: var(--sub); font-weight: 400; }
+.rank-score { display: flex; align-items: center; gap: 8px; font-size: 17px; font-variant-numeric: tabular-nums; }
+.trial { padding: 0 7px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); font-size: 12px; font-style: normal; font-weight: 400; line-height: 20px; }
+
+.phone-dialog { width: min(420px, calc(100vw - 32px)); } .phone-dialog .body { display: grid; gap: 10px; justify-items: center; text-align: center; padding-bottom: 20px; }
+.qr { width: min(260px, 70vw); height: auto; padding: 10px; border-radius: 10px; background: #fff; image-rendering: pixelated; }
+.phone-dialog h3, .phones { justify-self: stretch; text-align: left; } .phones li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); } .phones small { display: block; }
+
+/* 评分管理 */
+.ra h2 { margin: 22px 0 10px; } .ra .scroll { margin-top: 0; } .ra .scroll + .dim { margin-top: 8px; font-size: 13px; } .ra .storage-total small { font-size: 12px; }
+.ra-table td { vertical-align: middle; font-variant-numeric: tabular-nums; } .ra-pic { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; } .ra-pic:hover span { color: var(--accent); } .ra-pic img, .ra-pic .no-pic { width: 36px; height: 44px; border-radius: 5px; object-fit: cover; object-position: top; font-size: 0; background: var(--slot); }
+.ra-each { display: inline-block; margin-right: 12px; } .ra-each small { margin-left: 3px; color: var(--sub); } .ra-same { display: flex; align-items: center; } .ra-won .ra-pic span { color: var(--ok); font-weight: 600; }
+.ra .rank-tools input[type=search] { width: min(260px, 100%); } .ra .rank-tools select { width: auto; } .ra-more { justify-content: center; margin-top: 10px; }
+.with-unit { display: flex; align-items: center; gap: 8px; } .with-unit input { max-width: 120px; } .with-unit i { font-style: normal; } .ra-params { max-width: 860px; } .ra-params > .row { margin-top: 18px; }
+
+/* 手机网页 */
+body.phone { overscroll-behavior: none; } .phone #root { display: flex; flex-direction: column; min-height: 100dvh; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.phone-top { display: flex; align-items: center; gap: 10px; padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--surface); } .phone-top .brand { font-size: 17px; margin: 0; }
+.phone-tabs { display: flex; flex: 1; justify-content: flex-end; gap: 2px; } .phone-tabs > * { padding: 6px 9px; border: 0; border-radius: 6px; background: none; color: var(--sub); text-decoration: none; font-size: 14px; white-space: nowrap; } .phone-tabs [aria-current] { background: var(--tint); color: var(--ink); }
+.phone-main { flex: 1; min-height: 0; padding: 14px 24px; } /* 两侧留 24 像素，避开系统的返回手势 */
+.phone #root:has(.voting) { height: 100dvh; } .phone-main.voting { display: flex; flex-direction: column; overflow: hidden; } .phone-main.voting .rate { flex: 1; height: auto; }
+.phone-main .ranks a { gap: 10px; } .phone-main .rank-no { width: 28px; } .phone-main .ranks.mood img { width: 88px; height: 60px; }

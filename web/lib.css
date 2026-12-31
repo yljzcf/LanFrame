@@ -51,7 +51,8 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 
 .cover { aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: var(--slot); display: grid; place-items: center; color: var(--sub); font-size: 13px; }
 .cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.score { white-space: nowrap; font-variant-numeric: tabular-nums; } .score b { color: var(--star); } .score i { font-style: normal; color: var(--sub); }
+.look-score { display: flex; flex-wrap: wrap; gap: 2px 16px; align-self: center; padding: 4px 8px; border: 0; border-radius: 6px; background: none; font-variant-numeric: tabular-nums; } .look-score:hover { background: var(--slot); } .look-score b { font-size: 17px; } .look-score i { font-style: normal; color: var(--sub); }
+.scores-dialog { width: min(460px, calc(100vw - 32px)); } .scores-dialog .body { padding-bottom: 20px; } .pic-scores { display: grid; margin-bottom: 14px; } .pic-scores li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); } .pic-scores li:first-child { border-top: 0; } .pic-scores img { width: 72px; height: 54px; object-fit: cover; object-position: top; border-radius: 6px; } .pic-scores b { font-size: 17px; font-variant-numeric: tabular-nums; }
 
 .person {
   display: grid; grid-template-columns: clamp(220px, 18vw, 270px) minmax(0, 1fr);
@@ -109,7 +110,6 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .looks > .bar .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; } .looks > .bar { margin-top: 0; }
 .look { scroll-margin-top: 76px; padding: 14px; margin-bottom: 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); } .look.hit { border-color: var(--accent); }
 .look > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-bottom: 14px; } .look > header > div:first-child { min-width: 0; overflow-wrap: anywhere; } .look > header p { color: var(--sub); font-size: 14px; }
-.look > header .score { font-size: 17px; align-self: center; }
 /* 图位排成一行：每格的宽和图片的比例（--r）成正比，所以一样高，图片正好占满，不留边 */
 .strip { --row: 150px; --tallest: 340px; display: flex; gap: 10px; }
 .strip figure { flex: var(--r) 1 calc(var(--r) * var(--row)); min-width: 0; max-width: calc(var(--r) * var(--tallest)); }
@@ -121,6 +121,16 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .extra { display: grid; gap: 8px; margin-top: 12px; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 14px 18px; } .field { display: grid; gap: 5px; align-content: start; } .field > span { font-size: 14px; color: var(--sub); } .field small { color: var(--sub); } .field .choice { justify-self: start; } .field.full { grid-column: 1 / -1; }
+
+/* 资产名：骰子在输入框里面靠右，重名时的提示在下面 */
+.with-dice { position: relative; } .with-dice input { padding-right: 40px; } .dice { position: absolute; right: 3px; top: 50%; width: 30px; height: 28px; translate: 0 -50%; } .dice:active:not(:disabled) svg { rotate: 90deg; }
+.name-note { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; padding: 8px 10px; border-radius: 7px; background: var(--tint); font-size: 13px; } .name-note.bad { background: var(--warn-bg); }
+.name-row .name-note { grid-column: 1 / -1; margin-top: -4px; }
+.name-note a { display: flex; align-items: center; gap: 8px; font-size: 14px; } .name-note img, .name-note .no-pic { width: 34px; height: 44px; object-fit: cover; object-position: top; border-radius: 5px; overflow: hidden; font-size: 0; background: var(--slot); }
+.notes-btn b { min-width: 17px; padding: 0 5px; border-radius: 99px; background: var(--bad); color: #fff; font-size: 11px; font-weight: 600; line-height: 17px; text-align: center; }
+.notes { display: grid; } .notes > li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 14px; } .notes > li:first-child { border-top: 0; } .notes > li:not(.new) { color: var(--sub); }
+.notes .grow { flex-basis: 220px; } .note-pic .cover { width: 44px; aspect-ratio: 3 / 4; border-radius: 6px; font-size: 0; }
+.batch-head .with-dice { flex: 0 1 260px; } .batch-head .with-dice input[type=text] { width: 100%; }
 
 .dialog { box-shadow: none; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); } .dialog.wide { width: min(1280px, calc(100vw - 32px)); } .dialog::backdrop, .drawer::backdrop { background: rgb(0 0 0 / .6); }
 .dialog > header, .dialog footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 16px 20px 12px; } .dialog header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; } .dialog footer { justify-content: flex-end; padding: 12px 20px 20px; } .dialog .body { padding: 4px 20px 8px; }
@@ -262,7 +272,9 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .gallery-image img { display: block; width: 100%; height: auto; aspect-ratio: auto 3/4; }
 .gallery-image.mood img { aspect-ratio: auto 3/2; }
 .card:hover .gallery-image { box-shadow: 0 0 0 2px var(--accent); }
-@media (max-width: 960px) {
+.score-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / .5); color: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; } .score-mark b { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .card:hover .score-mark, .card:focus-visible .score-mark { opacity: 1; } }
+@media (max-width: 1180px) {
   .tools { gap: 6px; } .tools .btn { padding-inline: 8px; } .tools .btn span { display: none; }
 }
 @media (max-width: 820px) {
@@ -487,7 +499,7 @@ button.card { width: 100%; padding: 0; border: 0; background: none; text-align: 
 .editor-tip .grow { flex: 1; }
 @media (max-width: 610px) {
   .batch-look { grid-template-columns: minmax(0, 1fr); gap: 6px; } .batch-pics figure, .batch-pics img { width: 92px; } .batch-pics img { height: 92px; }
-  .batch-head input[type=text] { flex: 1 1 60%; }
+  .batch-head .with-dice { flex: 1 1 60%; }
   .bulk-bar { bottom: 8px; }
   input:not([type=checkbox]), select, textarea { font-size: 16px; } /* 小于 16px 时，手机点输入框会放大整个页面 */
   .batch-pics select { font-size: 12px; }

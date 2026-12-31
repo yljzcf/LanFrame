@@ -71,7 +71,7 @@ func (a *App) libraryWork() (more bool) {
 	boot, n := lib.Version()
 	l.mu.Lock()
 	asked := slices.Clone(l.asked)
-	idle := l.checked == libVersion{boot, n} && len(l.jobs) == 0 && len(l.need.Thumbs) == 0 && !l.waiting && time.Since(l.fullAt) < libRecheck
+	idle := l.checked == libVersion{boot, n} && len(l.jobs) == 0 && len(l.need.Thumbs) == 0 && !l.waiting && len(l.freed) == 0 && time.Since(l.fullAt) < libRecheck
 	l.checked = libVersion{boot, n}
 	l.mu.Unlock()
 	if idle {
@@ -83,6 +83,7 @@ func (a *App) libraryWork() (more bool) {
 		return false
 	}
 	a.tellGroup(s)
+	a.takeNames(s)
 
 	var todo []string         // 用户点的在前
 	var rest []*library.Asset // 存着、但不用再自动存的

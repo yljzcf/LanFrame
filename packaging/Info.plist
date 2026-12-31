@@ -6,6 +6,12 @@
 	<string>lan-video-review</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.lan-video-review</string>
+	<!-- 程序叫“资产与审片”，但 .app 在硬盘上的名字不改：自动更新是原地换掉，开机启动、防火墙和系统权限都认着原来的位置。
+	     下面两个名字要和硬盘上的一样，访达才会换成 lproj 里的显示 -->
+	<key>CFBundleDevelopmentRegion</key>
+	<string>zh-Hans</string>
+	<key>LSHasLocalizedDisplayName</key>
+	<true/>
 	<key>CFBundleName</key>
 	<string>局域网审片</string>
 	<key>CFBundleDisplayName</key>
@@ -13,10 +19,10 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.8.8</string>
+	<string>0.8.9</string>
 	<!-- 打包时 build.sh 会把两个版本号都换成 VERSION -->
 	<key>CFBundleVersion</key>
-	<string>0.8.8</string>
+	<string>0.8.9</string>
 	<key>CFBundleIconFile</key>
 	<string>AppIcon</string>
 	<key>LSMinimumSystemVersion</key>
@@ -27,6 +33,6 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>用来发现局域网里的同事，并在同事之间传输视频、批注和文件。</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>用来把这里多余的“局域网审片”移到废纸篓；共享文件夹放在“下载”里的话，也要能读写它。</string>
+	<string>用来把这里多余的“资产与审片”移到废纸篓；共享文件夹放在“下载”里的话，也要能读写它。</string>
 </dict>
 </plist>

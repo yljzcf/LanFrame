@@ -43,7 +43,7 @@ func SetAutostart(on bool, args []string) error {
 		exe = p
 	}
 	if macMoved(exe) {
-		return errors.New("程序还没放进“应用程序”，开机时找不到它。请退出程序，把“局域网审片”拖进“应用程序”，再从那里打开")
+		return errors.New("程序还没放进“应用程序”，开机时找不到它。请退出程序，把“资产与审片”拖进“应用程序”，再从那里打开")
 	}
 	var b bytes.Buffer
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>

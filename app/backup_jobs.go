@@ -1065,8 +1065,8 @@ func humanSize(n int64) string {
 // localError 把本机存不了文件的原因说成用户能照着做的话。
 func localError(dir string, err error) error {
 	if errors.Is(err, fs.ErrPermission) && runtime.GOOS == "darwin" {
-		return errors.New("macOS 没有允许“局域网审片”把文件存到 " + dir + "。" +
-			"请打开“系统设置 → 隐私与安全性 → 文件与文件夹”，找到“局域网审片”，打开共享文件夹所在的文件夹（比如“桌面文件夹”），再点“重试”。")
+		return errors.New("macOS 没有允许“资产与审片”把文件存到 " + dir + "。" +
+			"请打开“系统设置 → 隐私与安全性 → 文件与文件夹”，找到“资产与审片”，打开共享文件夹所在的文件夹（比如“桌面文件夹”），再点“重试”。")
 	}
 	return fmt.Errorf("没法把文件存到 %s：%v", dir, explain(err))
 }

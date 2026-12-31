@@ -26,18 +26,18 @@ function usedIn(a) {
 }
 
 function mineCard({ a, owner, looks, suggest }) {
-  const link = `#/c/${a.id}${owner ? '' : `?look=${looks[0].id}`}`;
+  const link = assetLink(a, owner ? null : { look: looks[0].id });
   return `<li data-key="${a.id}">${cardTop(a, link)}<div>
     <h2><a href="${link}">${esc(a.name)}</a>${cleanedTag(a.cleaned)}</h2>
     <p class="dim">${owner ? `${looks.length} 套造型` : `${esc(who(a.owner, a.ownerName))} 创建 · 我上传了 ${looks.length} 套造型`} · <span class="${a.cleaned || (a.safe && a.holders.length > 1) ? '' : 'warn'}">${copies(a)}</span></p>
     <p class="dim">${usedIn(a)}</p>
     ${a.cleaned ? `<p class="mine-foot dim">${markText(a.cleaned)}</p>`
-    : suggest.length ? `<ul class="suggest">${suggest.slice(0, SUGGEST_SHOWN).map(({ look, slots }) => `<li><a href="#/c/${a.id}?look=${look.id}">${esc(look.name)}</a> 建议补 ${slots.map(slotName).join('、')}</li>`).join('')}
+    : suggest.length ? `<ul class="suggest">${suggest.slice(0, SUGGEST_SHOWN).map(({ look, slots }) => `<li><a href="${assetLink(a, { look: look.id })}">${esc(look.name)}</a> 建议补 ${slots.map(slotName).join('、')}</li>`).join('')}
       ${suggest.length > SUGGEST_SHOWN ? `<li>还有 ${suggest.length - SUGGEST_SHOWN} 套建议补图</li>` : ''}</ul>` : '<p class="complete">主图齐全</p>'}</div></li>`;
 }
 
 function savedCard(a) {
-  const link = `#/c/${a.id}`, state = keepState(a), id = `data-id="${a.id}"`;
+  const link = assetLink(a), state = keepState(a), id = `data-id="${a.id}"`;
   const text = { saved: '已下载', old: '创建人换过图片，可以更新', leaving: '等管理员的电脑收到后自动删除', busy: '正在下载', error: '还没下载好，会自动重试', soon: '会自动下载' }[state];
   return `<li data-key="${a.id}">${cardTop(a, link)}<div>
     <h2><a href="${link}">${esc(a.name)}</a>${cleanedTag(a.cleaned)}</h2>

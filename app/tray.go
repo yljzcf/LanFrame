@@ -14,7 +14,7 @@ import (
 // 必须在主线程调用。
 func (a *App) runTray(url string) {
 	systray.Run(func() {
-		systray.SetTooltip("局域网审片")
+		systray.SetTooltip("资产与审片")
 		mStatus := systray.AddMenuItem("", "")
 		mStatus.Disable()
 		mOpen := systray.AddMenuItem("打开界面", "在浏览器里打开审片界面")
@@ -37,7 +37,7 @@ func (a *App) runTray(url string) {
 		}
 		refresh := func() {
 			c := a.config()
-			mStatus.SetTitle("局域网审片 · " + cmp.Or(c.Nickname, "还没填用户名"))
+			mStatus.SetTitle("资产与审片 · " + cmp.Or(c.Nickname, "还没填用户名"))
 			auto := platform.AutostartEnabled()
 			check(mAuto, auto)
 			check(mSilent, c.SilentStart)
@@ -54,11 +54,11 @@ func (a *App) runTray(url string) {
 				mInbox.SetTitle(fmt.Sprintf("%d 条新提醒", n))
 				mInbox.Show()
 				systray.SetTitle(fmt.Sprint(n))
-				systray.SetTooltip(fmt.Sprintf("局域网审片 · %d 条新提醒", n))
+				systray.SetTooltip(fmt.Sprintf("资产与审片 · %d 条新提醒", n))
 			} else {
 				mInbox.Hide()
 				systray.SetTitle("")
-				systray.SetTooltip("局域网审片")
+				systray.SetTooltip("资产与审片")
 			}
 			if u := a.updateState(); u.Ready && u.Blocked == "" {
 				mUpdate.SetTitle("更新到 " + u.Latest)

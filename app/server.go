@@ -54,6 +54,7 @@ func (a *App) routes() http.Handler {
 	peer.HandleFunc("GET /peer/update", a.peerUpdate)
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
 	a.libraryRoutes(peer)
+	a.ratingRoutes(peer)
 	mux.Handle("/peer/", onlyPrograms(peer))
 	mux.HandleFunc("GET /download/{name}", a.download)
 	mux.HandleFunc("GET /guide/status", a.guideStatus)
@@ -63,6 +64,7 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("GET /api/state", a.apiState)
 	api.HandleFunc("POST /api/setup", a.apiSetup)
 	a.libraryAPI(api) // 资产库，见 library_api.go
+	a.ratingAPI(api)  // 评分，见 rating.go、rating_admin.go
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
@@ -233,7 +235,7 @@ func reply(w http.ResponseWriter, err error) {
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
 	info := peerInfo{
 		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
-		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen,
+		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen, Scores: a.scoresAt(),
 	}
 	for _, pj := range a.active() {
 		if len(info.Projects) < maxInfoProjects {
@@ -408,7 +410,7 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 		a.upd.pageVisible()
 	}
 	if r.URL.Query().Get("f") != "" { // 而且有人正在用它
-		a.push.pageWatched()
+		a.push.pageWatched(r.URL.Query().Get("p"))
 	}
 	type brief struct {
 		ID           string   `json:"id"`
@@ -511,6 +513,7 @@ func (pj *Project) state(folded map[string]int, keep string) map[string]any {
 		"people":     pj.people(peers), // 成员列表：见过的同事和批注里出现过的人
 		"outsiders":  pj.outsiders(peers),
 		"lost":       pj.lost(),               // 自己的文件没了，同事还有备份：问要不要恢复
+		"dropped":    pj.droppedList(),        // 自己确认不要了、已经通知同事清理，还有人存着的
 		"unwanted":   pj.unanswered(disowned), // 原主人确认不要了，自己还有备份：问要不要清理
 		"disowned":   disownedFPs,             // 上面这些，加上回答过要留着的：取消备份时说明原主人已经不要了
 		"unopened":   pj.unopened(),           // 同事新放的、还没打开过的文件，列表里加粗

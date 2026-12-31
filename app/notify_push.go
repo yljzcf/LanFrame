@@ -31,6 +31,7 @@ type pusher struct {
 	started bool
 	state   platform.PermState // 空的是程序自己弹不了，网页开着时由浏览器来弹
 	watched time.Time          // 有人用着的网页上次来问状态的时间
+	project string             // 那个网页在看哪个项目
 	waiting []arrival          // 到了、还没定由谁来说的
 }
 
@@ -40,9 +41,9 @@ type arrival struct {
 	at time.Time
 }
 
-func (p *pusher) pageWatched() {
+func (p *pusher) pageWatched(project string) {
 	p.mu.Lock()
-	p.watched = time.Now()
+	p.watched, p.project = time.Now(), project
 	p.mu.Unlock()
 }
 
@@ -86,9 +87,7 @@ func (a *App) checkNotes() platform.PermState {
 	return s
 }
 
-// pushNotes 每 5 秒做一次：把新到的、没有人看着网页时来的提醒弹出来。
-func (a *App) pushNotes(now time.Time) { a.pushNotesAs(now, a.checkNotes()) }
-
+// pushNotesAs 每 5 秒做一次：把新到的、没有人看着网页时来的提醒弹出来。
 func (a *App) pushNotesAs(now time.Time, state platform.PermState) {
 	me := a.me().ID
 	var fresh []arrival
@@ -172,6 +171,12 @@ func whatHappened(it store.InboxItem) string {
 
 // noteLink 是点了一条通知以后打开的位置，见 sharing.js 的 parseLink。合成一条的打开提醒列表。
 func noteLink(id string) string {
+	if id == libraryNote {
+		return "#/?notes=1"
+	}
+	if project, ok := strings.CutPrefix(id, goneNote); ok {
+		return "#gone=" + project
+	}
 	if strings.Contains(id, "/") {
 		return "#inbox=" + id
 	}

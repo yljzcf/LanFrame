@@ -35,7 +35,7 @@ function greet() {
   openInvite();
   if (covered() || (!must && !toPick)) return;
   toPick = false;
-  if (must || (!pendingLink && !pendingInbox)) openPick();
+  if (must || (!pendingLink && !pendingInbox && !pendingGone)) openPick();
 }
 
 // ---------- 附近的项目 ----------
@@ -112,7 +112,7 @@ function nearNotes(rows) {
 // pickNotice 是程序要说的话。这个窗口挡着页面顶上的提示条，第一次用时还关不掉，所以在窗口里也要看得到
 function pickNotice() {
   if (updatingTo) return `<p>正在更新到 ${esc(updatingTo)}，程序会重启几秒钟，请稍候…</p>`;
-  if (document.body.classList.contains('offline')) return '<p class="pk-warn">连不上程序，可能已经退出了。请重新打开“局域网审片”，这里会自动恢复。</p>';
+  if (document.body.classList.contains('offline')) return '<p class="pk-warn">连不上程序，可能已经退出了。请重新打开“资产与审片”，这里会自动恢复。</p>';
   return S.notice ? `<p>${esc(S.notice)}${btn('check', '好的', 'class="mini" data-pk="notice" title="知道了，不再显示"')}</p>` : '';
 }
 
@@ -130,7 +130,7 @@ function openPick() {
   near = { ...near, searching: true };
   const hello = !S.me.name;
   const link = pendingLink?.project; // 还没加入就点开了文件链接
-  openModal('pick', `<h2>${hello ? '欢迎使用局域网审片' : '选择项目'}</h2>
+  openModal('pick', `<h2>${hello ? '欢迎使用资产与审片' : '选择项目'}</h2>
     <div class="pk">
       ${hello ? '<p class="muted">视频留在各自电脑上，同事通过局域网直接看原片、写批注。</p>' : ''}
       ${link && !activeProjects().length ? `<p class="muted">要看的文件在项目「${esc(link)}」里，加入以后会自动打开。</p>` : ''}
@@ -530,7 +530,7 @@ function openInvite() {
 function showInvite() {
   const iv = invite;
   form = null;
-  openModal('invite', `<h2>${S.me.name ? '加入项目' : '欢迎使用局域网审片'}</h2>
+  openModal('invite', `<h2>${S.me.name ? '加入项目' : '欢迎使用资产与审片'}</h2>
     <div class="pk pf">
       <p class="iv-who">${iv.from ? `<b>${esc(iv.from)}</b> 邀请你加入` : '你收到的邀请：加入'}「<b id="iv-name"></b>」</p>
       <div id="pk-notice" class="pk-notes"></div>
@@ -590,7 +590,7 @@ function inviteWhy(iv) {
   const who = iv.from || '对方';
   const odd = near.mismatch.find((m) => (iv.from ? m.name === iv.from : near.devices === near.mismatch.length));
   if (odd) return esc(versionNote(odd, '他的项目')) + (odd.newer ? nearUpdate() : '');
-  return lonely() || `连不上 ${esc(who)} 的电脑。请确认他开着局域网审片，你们连的是同一个网络，再点“重试”。还是不行的话，请他在“设置”里看一下本机 IP，填在下面。`;
+  return lonely() || `连不上 ${esc(who)} 的电脑。请确认他开着“资产与审片”，你们连的是同一个网络，再点“重试”。还是不行的话，请他在“设置”里看一下本机 IP，填在下面。`;
 }
 
 function renderInvite() {

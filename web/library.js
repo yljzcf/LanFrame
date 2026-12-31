@@ -108,6 +108,14 @@ function videoRow(v, ownerId, sub, counts, unread, from = '') {
       ${btn('export', '导出', `data-vtool="export" title="导出批注：把这个版本的所有批注导出成一个${kindOfV(v) === 'audio' ? '' : '带截图的'}网页表格"`)}</div>` : ''}`;
 }
 
+// tellButton 在自己删掉、同事还存着备份的文件下面：告诉他们不要了，可以清理。通知过的变灰，等对方清理完，这一行就没了
+function tellButton(v) {
+  if (v.missing || !v.holders?.length || !(v.backup || v.old)) return '';
+  const who = v.holders.join('、');
+  if (S.project.dropped?.includes(v.fp)) return `<button disabled title="已通知${esc(who)}。对方清理完，这里就不再显示；对方也可以选择保留">${ico('check')}<span>已通知</span></button>`;
+  return btn('bell', '通知', `data-vtool="tell" title="告诉${esc(who)}：这个文件不要了，备份可以清理"`);
+}
+
 // tooBig：开着自动备份时，这个文件是不是因为太大没有自动备份
 function tooBig(v, ownerId) {
   const ab = S.project?.autoBackup;
@@ -117,7 +125,8 @@ function tooBig(v, ownerId) {
 // backupButton 是同事的视频下面的"备份"：存一份到本机共享文件夹的"备份"里，原主人不在时别人也能从你这里看。
 // 自己的视频没有这个按钮；正在备份（转圈）时按钮变灰。已经备份过的打对勾，鼠标移上去变成“移除备份”，见 cancelBackup。
 function backupButton(v, ownerId) {
-  if (ownerId === S.me.id || v.missing) return '';
+  if (ownerId === S.me.id) return tellButton(v);
+  if (v.missing) return '';
   if (v.local) return `<button class="swap" data-vtool="unbackup" aria-label="移除本机备份" title="已备份到本机。点“移除”并确认后，将本机副本移到${trashName()}"><span class="was">${ico('check')}<span>已存</span></span><span class="then">${ico('trash')}<span>移除</span></span></button>`;
   if ((S.downloads || []).some((d) => d.project === pid && d.fp === v.fp && dlActive(d) && d.state !== 'nospace')) return `<button disabled title="正在备份，点左上角“传输”看进度">${ico('spinner', 'spin')}<span>备份</span></button>`;
   return btn('backup', '备份', `data-vtool="backup" title="把这个${noun(v)}存一份到你的“备份”文件夹。原主人不在线时，大家也能从你这里看，批注是同一套"`);
@@ -397,6 +406,7 @@ $('#video-list').addEventListener('click', (e) => {
   if (tool === 'export') { exportAnnotations(); return; }
   if (tool === 'backup') { backupVideo(); return; }
   if (tool === 'unbackup') { cancelBackup(); return; }
+  if (tool === 'tell') { tellHolders(); return; }
   const el = e.target.closest('.video-item');
   if (el) {
     const { owner, fp } = el.dataset;

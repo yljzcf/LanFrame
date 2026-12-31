@@ -17,7 +17,7 @@ async function api(path, opts = {}) {
     r = await fetch(path, { ...opts, headers: { 'X-LanFrame': '1', ...opts.headers } });
     text = await r.text();
   } catch { throw new Error(OFFLINE); }
-  if (!r.ok) throw new Error(readable(text));
+  if (!r.ok) throw Object.assign(new Error(readable(text)), { status: r.status });
   return text ? JSON.parse(text) : null;
 }
 const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });

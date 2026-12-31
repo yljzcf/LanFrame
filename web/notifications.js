@@ -109,7 +109,7 @@ function announce(fresh) {
 function notifyHint() {
   if (S.notify === 'ok') return ['', ''];
   if (S.notify === 'denied') {
-    return ['系统通知未开启。关闭网页后，请重新打开“提醒”查看新消息。', btn('settings', '设置', 'data-ib="settings" title="打开系统设置里的通知，允许“局域网审片”"')];
+    return ['系统通知未开启。关闭网页后，请重新打开“提醒”查看新消息。', btn('settings', '设置', 'data-ib="settings" title="打开系统设置里的通知，允许“资产与审片”"')];
   }
   if (S.notify === 'unknown') return ['系统可能会询问是否接收通知。想在程序运行、网页关闭时收到提醒，请点“允许”。', ''];
   const web = 'Notification' in window ? Notification.permission : 'granted';

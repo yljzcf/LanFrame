@@ -53,7 +53,7 @@ func TestImportFromOldLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, text)
 	}
-	for _, want := range []string{"2 项资产、3 套造型、2 个文件", "2 条操作记录", "搬成了旧项目", "1 项以前隐藏", "「阿哲」没有用过审片", "1 个评分搬不过来"} {
+	for _, want := range []string{"2 项资产、3 套造型、2 个文件", "2 条操作记录", "搬成了旧项目", "1 项以前隐藏", "「阿哲」没有用过审片"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("没有说「%s」：\n%s", want, text)
 		}
@@ -72,11 +72,6 @@ func TestImportFromOldLibrary(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(home, "资产保存", "林晚", "红裙", "头部正视图.png")); err != nil || !bytes.Equal(b, red) {
 		t.Errorf("%v", err)
-	}
-	for _, l := range v.Looks {
-		if l.Name == "造型 1" && (l.MyScore != 5 || l.Ratings != 1) {
-			t.Errorf("自己的评分要搬过来：%+v", l)
-		}
 	}
 	if c := mo.config().Projects[0]; !strings.Contains(c.ShareDir, "内部审片") {
 		t.Errorf("审片项目也要挪好：%s", c.ShareDir)

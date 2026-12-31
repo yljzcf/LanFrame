@@ -4,23 +4,26 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"lanreview/internal/media"
+	"lanreview/internal/platform"
 	"lanreview/internal/store"
 )
 
 // 原主人删掉了、同事还存着备份的文件。先问原主人，再问存着备份的人，次序不能反：
 // 同时问的话，备份的人可能先把唯一的一份清掉，误删的就找不回来了。
 //
-//  1. 原主人那边（lost）：问是不是误删。恢复的话，从同事的备份里拿回来，放回“分享”（fetchCopy）；
+//  1. 原主人那边（lost）：问是不是误删。也可以在列表里选中它，点「通知」，直接请同事清理。恢复的话，从同事的备份里拿回来，放回“分享”（fetchCopy）；
 //     确认不用恢复的记在 dropped.json，以后不再问。
 //  2. 确认过的指纹跟着项目信息发给同事（projectView.Dropped）。没回答、选了恢复的不发。
-//  3. 备份的人那边（unwanted）：收到以后才问要不要清理。清理是移到废纸篓；要留着的记在 kept.json，以后不再问。
+//  3. 备份的人那边（unwanted）：收到以后才问要不要清理，没开着网页的弹一条系统通知（pushGone）。清理是移到废纸篓；要留着的记在 kept.json，以后不再问。
 //
 // 这是程序主动问的次序。存着备份的人自己要删，随时可以，见 backup_clean.go，网页会先说清楚原主人回答了没有。
 
@@ -96,6 +99,42 @@ func (pj *Project) unanswered(list []*media.VideoEntry) []*media.VideoEntry {
 	}
 	return slices.DeleteFunc(slices.Clone(list), func(v *media.VideoEntry) bool { return pj.kept.has(v.FP) })
 }
+
+// pushGone 告诉存着备份的人，原主人不要了、可以清理了。正看着这个项目的，网页顶部已经写着；每个文件只弹一次。
+func (a *App) pushGone(now time.Time, state platform.PermState) {
+	p := &a.push
+	p.mu.Lock()
+	watching := ""
+	if now.Sub(p.watched) < watchGap {
+		watching = p.project
+	}
+	p.mu.Unlock()
+	for _, pj := range a.active() {
+		if !pj.pushed.ready() {
+			continue
+		}
+		fresh := slices.DeleteFunc(pj.unwanted(), func(v *media.VideoEntry) bool { return pj.pushed.has(v.FP) })
+		if len(fresh) == 0 || watching != pj.id && (watching != "" || state != platform.PermOK) {
+			continue
+		}
+		var fps []string
+		for _, v := range fresh {
+			fps = append(fps, v.FP)
+		}
+		if pj.pushed.add(fps...) != nil || watching == pj.id {
+			continue
+		}
+		n := platform.Note{ID: goneNote + pj.id, Title: "有备份可以清理了", Sub: pj.config().Name, Body: fmt.Sprintf("「%s」的原主人不要它了，你可以清理或保留", fresh[0].Name)}
+		if len(fresh) > 1 {
+			n.Body = fmt.Sprintf("「%s」等 %d 个文件的原主人不要它们了，你可以清理或保留", fresh[0].Name, len(fresh))
+		}
+		if err := postNote(n); err != nil {
+			log.Printf("系统通知没弹出来：%v", err)
+		}
+	}
+}
+
+const goneNote = "gone:" // 后面是项目，点了打开清理的窗口，见 noteLink
 
 // disowned 是自己存着的备份里，原主人已经删掉、并且确认不用恢复的。
 func (pj *Project) disowned() []*media.VideoEntry {

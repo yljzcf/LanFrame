@@ -59,6 +59,7 @@ function createDialog(asset) {
   if (!asset && (scope?.pid || scope?.old)) v.projects = [pidOf(scope)];
   let step = '';
   let typed = false; // 填过字
+  const named = asset ? null : nameField({ gender: () => v.gender, paint: () => d.paint() });
   const target = () => S.byId.get(asset);
   const heads = () => (asset ? existingHeads(S.looksOf(asset)) : []);
   const source = () => heads().find((l) => l.id === v.headFrom);
@@ -95,7 +96,8 @@ function createDialog(asset) {
     const extras = st.all().filter((x) => x.slot !== 'headFront' && x.slot !== 'mood').length;
     const error = st.error || d.error;
     return `<form data-form="create" novalidate><div class="body"><fieldset${attr(d.busy, 'disabled')}>
-      <div class="${asset ? '' : 'grid name-row'}">${field(`${label}${must}`, `<input name="name" data-focus maxlength="${asset ? MAX_LOOK_NAME : MAX_ASSET_NAME}" autocomplete="off" placeholder="${asset ? '如 红色礼服' : '输入资产名'}" data-input="typed">`)}${asset ? '' : `<div class="field" data-key="projects"><span>所属项目</span>${projectPicker(v.projects)}</div>`}</div>
+      <div class="${asset ? '' : 'grid name-row'}">${asset ? field(`${label}${must}`, `<input name="name" data-focus maxlength="${MAX_LOOK_NAME}" autocomplete="off" placeholder="如 红色礼服" data-input="typed">`)
+    : `<div class="field"><span>${label}${must}</span><div class="with-dice"><input name="name" data-focus maxlength="${MAX_ASSET_NAME}" autocomplete="off" placeholder="输入资产名" aria-label="资产名" data-input="typed">${diceBtn()}</div></div>`}${asset ? '' : `<div class="field" data-key="projects"><span>所属项目</span>${projectPicker(v.projects)}</div>${named.note()}`}</div>
       ${asset ? '' : `<div class="grid traits">${traits(v.gender, v.style)}</div>`}
       ${hs.length ? `<div class="reuse-head" data-key="heads"><div class="file-title">头部<small>没有变化时可以沿用，不用重新上传</small></div>
         ${choice('头部', 'head', from ? 'same' : 'new', [['new', '上传新的'], ['same', '沿用已有头部']])}
@@ -123,6 +125,7 @@ function createDialog(asset) {
     const fail = (text) => { st.error = text; d.paint(); };
     const mood = [...st.at('mood'), ...st.at('extraMood')];
     if (!values.name.trim()) return fail(`请填写${asset ? '造型名' : '资产名'}`);
+    if (named?.problem()) return fail(`「${values.name.trim()}」已被使用，请换一个名字`);
     if (!asset && !v.gender) return fail('请选择性别');
     if (!asset && !v.style) return fail('请选择画风');
     if (!st.at('headFront').length && !mood.length && !kept('headFront')) return fail(MIN_LOOK_IMAGES);
@@ -141,7 +144,7 @@ function createDialog(asset) {
       const look = { name: asset ? values.name : values.lookName ?? '', tags: asset ? splitTags(values.tags) : [], files };
       if (asset) created = await post('/api/library/looks', { ...look, asset });
       else {
-        created = await post('/api/library/assets', { name: values.name, gender: v.gender, style: v.style, tags: splitTags(values.tags),
+        created = await post('/api/library/assets', { ...named.body(), gender: v.gender, style: v.style, tags: splitTags(values.tags),
           voices: uniqueFiles(st.at('voice').map((x) => x.done)), look, projects: v.projects });
       }
     });
@@ -151,10 +154,10 @@ function createDialog(asset) {
     d.close();
     if (asset) {
       toast(`已为「${target()?.name ?? ''}」新增造型`);
-      location.hash = `#/c/${asset}?look=${created.id}`;
+      location.hash = assetLink(target(), { look: created.id });
       return undefined;
     }
-    toast(`已创建「${values.name.trim()}」`);
+    toast(`已创建「${S.byId.get(created.id)?.name ?? values.name.trim()}」`);
     const look = S.lookById.get(created.look);
     if (look && !look.files[ui.mode].length) ui.mode = ui.mode === 'mood' ? 'headFront' : 'mood'; // 只传了另一类图时，切过去才看得到
     if (onGallery()) {
@@ -171,10 +174,15 @@ function createDialog(asset) {
     dirty: () => typed || st.all().length > 0,
     forms: { create: submit },
     inputs: {
-      typed() { typed = true; if (st.error || d.error) { st.error = d.error = ''; d.paint(); } },
+      typed(el) {
+        typed = true;
+        if (st.error || d.error) st.error = d.error = '';
+        if (named && el.name === 'name') named.typed(el.value); else d.paint();
+      },
       project(el) { v.projects = toggle(v.projects, el.value, el.checked); d.paint(); },
     },
     acts: {
+      ...nameActs((el) => { typed = true; st.error = d.error = ''; return named; }),
       trait(el) { v[el.dataset.keyOf] = el.dataset.value; st.error = ''; d.paint(); },
       head(el) { v.headFrom = el.dataset.value === 'same' ? heads()[0].id : ''; st.error = ''; d.paint(); },
       'head-from'(el) { v.headFrom = el.dataset.id; d.paint(); },

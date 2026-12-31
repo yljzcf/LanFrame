@@ -72,6 +72,9 @@ type App struct {
 	upd      *updater
 	dl       *downloads    // 从同事那里拿的文件，见 backup_jobs.go
 	lib      *assetLib     // 资产库，见 library.go
+	libPush  *libPusher    // 资产库的通知，见 library_names.go
+	rater    *rater        // 评分，见 rating.go
+	sitePort atomic.Int32  // 只读网页开在哪个端口，没开是 0
 	perms    *perms        // 系统权限，见 perms.go
 	push     pusher        // 系统通知，见 notify_push.go
 	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
@@ -134,6 +137,8 @@ func newApp(dataDir string, port int) (*App, error) {
 		stream:   peerClient(long, 0),
 		radio:    newRadio(),
 		lib:      newAssetLib(),
+		libPush:  newLibPusher(dataDir),
+		rater:    &rater{phones: newPhoneBook(dataDir)},
 	}
 	a.notice.add(renewed)
 	a.notice.add(restored)
@@ -374,7 +379,11 @@ func (a *App) start() {
 			}
 			time.Sleep(5 * time.Second)
 			a.checkInbox() // 未读数变了就刷新托盘
-			a.pushNotes(time.Now())
+			notes := a.checkNotes()
+			a.pushNotesAs(time.Now(), notes)
+			a.pushGone(time.Now(), notes)
+			a.pushLibraryNotes(time.Now(), notes)
+			a.publishScores(time.Now())
 			a.remindUpdate()
 		}
 	}()

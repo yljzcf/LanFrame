@@ -119,12 +119,12 @@ func TestEveryoneEndsUpTheSame(t *testing.T) {
 	edit(mo, "林晚三")
 	l2 := NewLookID(zhe.ID)
 	zhe.do(t, Change{Kind: KindLook, Key: l2, Data: LookData{Asset: a, Name: "红裙", Files: map[string][]File{"mood": {img("b"), img("c")}}, Owner: zhe.ID, OwnerName: "阿哲"}},
-		Change{Kind: KindRate, Key: RateKey(l2, zhe.ID), Data: RateData{Score: 4}},
+		Change{Kind: KindRate, Key: l2 + "/x", Data: map[string]int{"score": 4}},
 		Change{Kind: KindPick, Key: PickKey(strings.Repeat("0", 24), a, zhe.ID), Data: PickData{Project: "雾港", On: true}})
 	meet(t, ps...)
 	same(t, ps...)
 	s := mo.lib.State()
-	if s.Assets[a].Name != "林晚三" || len(s.LooksOf(a)) != 2 || s.Looks[l2].Scores[zhe.ID] != 4 || len(s.FilesOf(a)) != 3 {
+	if s.Assets[a].Name != "林晚三" || len(s.LooksOf(a)) != 2 || len(s.FilesOf(a)) != 3 {
 		t.Errorf("结果不对：%+v", s.Assets[a])
 	}
 	// 收到的先后不影响结果
@@ -159,7 +159,7 @@ func TestOnlyOwnerAndAdminCanEdit(t *testing.T) {
 	ld := zhe.lib.State().Looks[l].LookData
 	ld.Name = "改掉"
 	zhe.do(t, Change{Kind: KindAsset, Key: a, Data: grab}, Change{Kind: KindLook, Key: l, Data: ld}, Change{Kind: KindClean, Key: a, Data: MarkData{On: true}}, Change{Kind: KindPurge, Key: a, Data: MarkData{}},
-		Change{Kind: KindHold, Key: HoldKey(a, lin.ID), Data: HoldData{}}, Change{Kind: KindRate, Key: RateKey(l, lin.ID), Data: RateData{Score: 1}},
+		Change{Kind: KindHold, Key: HoldKey(a, lin.ID), Data: HoldData{}},
 		Change{Kind: KindAsset, Key: NewAssetID(lin.ID), Data: AssetData{Name: "冒名", Owner: lin.ID}})
 	lin.do(t, Change{Kind: KindPurge, Key: a, Data: MarkData{}}) // 创建人也不能彻底清理
 	give := lin.lib.State().Assets[a].AssetData
@@ -169,7 +169,7 @@ func TestOnlyOwnerAndAdminCanEdit(t *testing.T) {
 	same(t, ps...)
 	s := mo.lib.State()
 	x := s.Assets[a]
-	if len(s.Assets) != 1 || x.Name != "林晚" || x.Owner != lin.ID || x.Cleaned != nil || x.Purged || len(x.Holders) != 1 || s.Looks[l].Name != "造型 1" || len(s.Looks[l].Scores) != 0 {
+	if len(s.Assets) != 1 || x.Name != "林晚" || x.Owner != lin.ID || x.Cleaned != nil || x.Purged || len(x.Holders) != 1 || s.Looks[l].Name != "造型 1" {
 		t.Errorf("没有权限的改动生效了：%+v %+v", x, s.Looks[l])
 	}
 	give.Owner = zhe.ID

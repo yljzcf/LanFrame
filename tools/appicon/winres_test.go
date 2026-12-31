@@ -140,7 +140,7 @@ func checkResources(t *testing.T, res map[[2]uint32][]byte) {
 		got[s.key] = text(t, s.value)
 	}
 	for k, want := range map[string]string{
-		"FileDescription": "局域网审片", "ProductName": "局域网审片", "FileVersion": "12.3.456", "ProductVersion": "12.3.456",
+		"FileDescription": "资产与审片", "ProductName": "资产与审片", "FileVersion": "12.3.456", "ProductVersion": "12.3.456",
 		"InternalName": "lan-video-review", "OriginalFilename": "lan-video-review.exe", "CompanyName": "LanFrame",
 	} {
 		if got[k] != want {

@@ -82,10 +82,10 @@ func claimPort(l launch) (net.Listener, error) {
 			l.open()
 			return nil, nil
 		case who == portSilent && spent >= waitSilent:
-			return nil, fmt.Errorf("局域网审片可能已经在运行，但一直没有回应（端口 %d）。请重启电脑再试。", l.port)
+			return nil, fmt.Errorf("“资产与审片”可能已经在运行，但一直没有回应（端口 %d）。请重启电脑再试。", l.port)
 		case who == portOther && spent >= waitOther:
 			log.Printf("端口 %d 被占着：%v", l.port, err)
-			return nil, fmt.Errorf("端口 %d 被其他程序占用，局域网审片无法启动。\n请关闭占用这个端口的程序后再试，或者重启电脑。", l.port)
+			return nil, fmt.Errorf("端口 %d 被其他程序占用，“资产与审片”无法启动。\n请关闭占用这个端口的程序后再试，或者重启电脑。", l.port)
 		}
 	}
 }
@@ -98,8 +98,8 @@ func errOldRunning(old string) error {
 // 端口上是谁
 const (
 	portOther  = iota // 别的程序，或者没有人在听（只是被别的连接临时占着）
-	portOurs          // 局域网审片
-	portSilent        // 连得上，但没有回应：多半是局域网审片正忙着，0.7.6 以前刚打开时要先查完所有文件
+	portOurs          // 资产与审片
+	portSilent        // 连得上，但没有回应：多半是资产与审片正忙着，0.7.6 以前刚打开时要先查完所有文件
 )
 
 // trayPlace 是程序的图标在哪里，写在提示里。
@@ -110,7 +110,7 @@ func trayPlace() string {
 	return "屏幕右下角"
 }
 
-// whoHas 看看端口上是谁，是局域网审片的话是哪个版本。
+// whoHas 看看端口上是谁，是资产与审片的话是哪个版本。
 func whoHas(port int) (who int, ver string) {
 	resp, err := peerClient(directTransport(), time.Second).Get(fmt.Sprintf("http://127.0.0.1:%d/peer/info", port))
 	if err != nil {

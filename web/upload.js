@@ -78,7 +78,7 @@ function sendFile(project, file, job) {
       if (xhr.status === 200) resolve(JSON.parse(xhr.responseText));
       else reject(new Error(readable(xhr.status, xhr.responseText.trim())));
     };
-    xhr.onerror = () => reject(new Error('没有传成。可能是原文件刚被改动或移走，也可能是“局域网审片”退出了'));
+    xhr.onerror = () => reject(new Error('没有传成。可能是原文件刚被改动或移走，也可能是“资产与审片”退出了'));
     xhr.onabort = () => reject(new Error('已取消'));
     xhr.open('POST', inP(`/upload?name=${encodeURIComponent(file.name)}&mtime=${file.lastModified}`, project));
     xhr.setRequestHeader('X-LanFrame', '1');

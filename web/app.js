@@ -11,7 +11,7 @@ async function rawApi(path, opts = {}) {
     return { ok: r.ok, status: r.status, text: await r.text() };
   } catch (e) {
     if (opts.signal?.aborted) throw e; // 自己取消的
-    throw Object.assign(new Error('连不上程序，请确认“局域网审片”还开着。写的内容还在，打开后再试一次'), { offline: true });
+    throw Object.assign(new Error('连不上程序，请确认“资产与审片”还开着。写的内容还在，打开后再试一次'), { offline: true });
   }
 }
 async function api(path, opts) {
@@ -190,7 +190,7 @@ $('#btn-notice').onclick = async () => {
 // 标签页标题带上所有项目的未读数，切到别的标签页时也看得到
 function renderPageTitle() {
   const n = S.projects.reduce((sum, p) => sum + (p.unread || 0), 0);
-  document.title = `${n ? `(${n > 99 ? '99+' : n}) ` : ''}局域网审片`;
+  document.title = `${n ? `(${n > 99 ? '99+' : n}) ` : ''}资产与审片`;
 }
 
 async function refresh() {
@@ -238,6 +238,7 @@ async function refresh() {
   checkInbox();
   if (modalKind === 'people') renderPeopleList();
   tryOpenLink();
+  tryOpenGone();
   showBrand();
   resumeView();
   autoStartTour();

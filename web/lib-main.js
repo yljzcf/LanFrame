@@ -5,10 +5,11 @@
 let S = null; // GET /api/library 的结果，加上下面 setState 里的几张索引
 const ui = {
   route: resolveRoute(location.hash),
-  mode: 'headFront',          // 瀑布流在看哪种图
+  mode: 'mood',               // 瀑布流在看哪种图，先看氛围图（用户定的）
   filters: { ...blankFilters },
   allTags: false,
   mineOnly: '',
+  seed: Math.floor(Math.random() * 2 ** 32), // 随机顺序用的，每次打开、刷新网页都不同
   batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，old 旧项目
   bulk: null,                 // 分配时选中的资产编号，不在分配时是空的
 };
@@ -20,8 +21,11 @@ function setState(next) {
   const seen = new Map();
   for (const p of next.people) seen.set(p.name, (seen.get(p.name) ?? 0) + 1);
   S = {
+    notes: [],
     ...next,
     byId: new Map(next.assets.map((a) => [a.id, a])),
+    byCode: new Map(next.assets.map((a) => [a.code, a])),
+    byName: Map.groupBy([...next.assets].filter((a) => !a.cleaned).sort((x, y) => x.created - y.created), (a) => nameKey(a.name)), // 清理了的不占名字
     lookById: new Map(next.looks.map((l) => [l.id, l])),
     looksOf: (id) => byLook.get(id) ?? [], // 从旧到新
     person: new Map(next.people.map((p) => [p.id, p])),
@@ -44,7 +48,8 @@ async function refresh() {
   const seq = ++asked;
   let r, next;
   try {
-    r = await fetch('/api/library', { headers: etag ? { 'If-None-Match': etag } : {}, signal: AbortSignal.timeout(20000) });
+    r = await fetch(`/api/library${document.hasFocus() ? '?f=1' : ''}`, { // f 是有人正看着，见 library_names.go 的 pushLibraryNotes
+      headers: etag ? { 'If-None-Match': etag } : {}, signal: AbortSignal.timeout(20000) });
     if (r.status !== 304 && !r.ok) throw new Error(r.status);
     next = r.status === 304 ? null : await r.json();
   } catch {
@@ -78,17 +83,17 @@ function topbar(page, side, results) {
   const tab = (key, text) => `<a class="tab" href="#/${key}"${now(key)}>${text}</a>`;
   const tool = (key, icon, text) => `<a class="btn" href="#/${key}" title="${text}"${now(key)}>${ico(icon, 15)}<span>${text}</span></a>`;
   if (S.readonly) { // 只用浏览器来看的：没有自己的项目和资产，要改东西得装程序
-    return `<header class="topbar" data-key="top"><span class="brand">MOREnMO</span><nav class="tabs" aria-label="导航">${tab('', '资产仓库')}</nav>
+    return `<header class="topbar" data-key="top"><span class="brand">MOREnMO</span><nav class="tabs" aria-label="导航">${tab('', '资产仓库')}<a class="tab" href="/rate">评分</a></nav>
       ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico('settings', 15)}筛选</button>` : ''}<span class="spacer"></span>
       ${compact.matches ? '' : `<a class="btn" href="/install" title="这里只能看和下载。装好程序，才能上传、选用资产和审片">${ico('download', 15)}<span>安装程序</span></a>`}</header>`; // 手机上装不了，不显示
   }
   const uploading = batch.stop ? `上传中 ${batch.at}/${batch.count}` : '批量管理';
   return `<header class="topbar" data-key="top">
     <a class="brand" href="/review" data-tip="切换到内部审片" aria-label="切换到内部审片">MOREnMO</a>
-    <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}</nav>
+    <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}${tab('rate', '评分')}</nav>
     ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico(results === undefined ? 'folder' : 'settings', 15)}${results === undefined ? '项目' : '筛选'}</button>` : ''}
     <span class="spacer"></span>
-    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}</nav>
+    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('rating', 'star', '评分管理') + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}${notesBtn()}</nav>
     <button type="button" class="me" data-act="me" title="用户名、设备码 ${esc(S.me.code)}、「资产库」文件夹">${ico('user', 15)}<span>${esc(S.me.name)}</span></button></header>`;
 }
 
@@ -104,7 +109,8 @@ function banners() {
 const missingPage = () => `<main class="page"><div class="empty"><h1>没有这个页面</h1><a class="btn" href="#/" title="返回资产库">${ico('undo', 15)}返回</a></div></main>`;
 
 function workspace() {
-  const [page = '', id] = ui.route.parts;
+  const [page = '', key] = ui.route.parts;
+  const id = page === 'c' ? findAsset(S, key)?.id ?? key : key;
   const ref = page === 'projects' ? id ?? '' : '';
   const assigning = page === 'batch' && S.me.admin && ui.batchTab === 'assign';
   const isGallery = onGallery() || assigning; // 左侧有筛选、右侧是瀑布流的两页
@@ -112,7 +118,7 @@ function workspace() {
   let content, side = '', results;
   if (isGallery) {
     const data = catalog(S, ui.filters, ui.mode);
-    shownImages = { ...galleryImages(data, ui.mode), only: onlyOther(S, ui.filters, ui.mode) };
+    shownImages = { ...galleryImages(data, ui.mode, ui.filters.sort, ui.seed), only: onlyOther(S, ui.filters, ui.mode) };
     content = assigning ? assignPage(shownImages) : libraryPage(data, shownImages);
     side = filtersPanel(data.tags);
     results = shownImages.pictures.length;
@@ -123,8 +129,10 @@ function workspace() {
     : ref ? projectPage(S.projects.find((p) => p.ref === ref))
     : page === 'projects' ? projectsPage()
       : page === 'mine' ? minePage()
+        : page === 'rate' ? ratePage(key)
         : page === 'storage' ? storagePage()
           : page === 'logs' && S.me.admin ? logPage()
+            : page === 'rating' && S.me.admin ? ratingAdminPage(key)
             : page === 'batch' && S.me.admin ? (ui.batchTab === 'old' ? oldPage() : batchPage())
               : missingPage();
   if (!S.ready && page !== 'projects') content = `<main class="page"><div class="empty"><p>${S.error ? '资产库现在打不开，处理好上面的问题就能恢复。' : '正在打开资产库…'}</p></div></main>`;
@@ -155,6 +163,7 @@ function render() {
   if (document.activeElement === document.body) $('.login [autofocus]')?.focus();
   watchCards();
   paintBatch();
+  mountRater();
   for (const d of [...dialogs]) d.paint();
 }
 
@@ -162,17 +171,22 @@ function render() {
 
 // enter 是打开一页时要做的事
 function enter() {
-  const { parts: [page], query, addLook, replace } = ui.route;
+  const { parts: [page, key], query, addLook, replace } = ui.route;
   if (replace) history.replaceState(null, '', replace);
   const project = query.get('project') ?? '';
   if (project) {
     if (ui.filters.project !== project) ui.filters = { ...blankFilters, project }; // 从详情返回时保留筛选
   } else if (page === undefined) ui.filters.project = '';
   if (!S?.ready) return;
+  if (page === 'rate' && key === 'mine') loadMyRates();
+  if (page === 'rating' && S.me.admin) loadRa();
   if (page === 'logs' || page === 'storage') load(page === 'logs' ? 'log' : page);
   if (S.readonly) return;
   if (page === 'new' && !dialogs.length) newAsset();
-  if (addLook) createDialog(ui.route.parts[1]);
+  const asset = page === 'c' && findAsset(S, key);
+  if (asset && key !== asset.code) history.replaceState(null, '', location.hash.replace(key, asset.code)); // 长编号、小写都换成编码
+  if (addLook && asset) createDialog(asset.id);
+  if (query.get('notes')) { history.replaceState(null, '', '#/'); notesDialog(); }
   // 手机上详情页很长，直接滚到点进来的那套造型
   if (page === 'c' && query.get('look') && matchMedia('(max-width: 610px)').matches) document.getElementById(query.get('look'))?.scrollIntoView({ block: 'nearest' });
 }

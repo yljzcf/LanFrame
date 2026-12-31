@@ -419,7 +419,7 @@ function whyNoMedia(down = false) {
   const verb = cur.kind === 'image' ? '看不了' : '放不了';
   const rest = `${cur.kind === 'audio' ? '批注' : '批注和截图'}仍然可以查看。`;
   const who = personName(cur.owner, cur.ownerName) || '对方';
-  if (down) return `连不上程序，暂时${verb}。重新打开“局域网审片”后会自动恢复。`;
+  if (down) return `连不上程序，暂时${verb}。重新打开“资产与审片”后会自动恢复。`;
   if (cur.next) return `这个文件已经换成新的一版，旧的${verb}了。点上面的“切换”看新的，旧版的${rest}`;
   if (cur.owner === S.me.id && S.shareError) return `共享文件夹打不开，暂时${verb}。先按页面顶部的提示处理，好了以后会自动恢复。`;
   if (cur.owner === S.me.id && (S.project?.opening || S.project?.scan) && !fileGone()) return `共享文件夹还在准备，暂时${verb}，好了以后会自动恢复。`;

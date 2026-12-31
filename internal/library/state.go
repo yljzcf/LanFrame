@@ -98,10 +98,6 @@ type Holder struct {
 	Have string `json:"have"`
 }
 
-type RateData struct {
-	Score int `json:"score"`
-}
-
 // Mark 是清理标记。
 type Mark struct {
 	By     string `json:"by"`
@@ -131,6 +127,7 @@ type Pick struct {
 type Asset struct {
 	AssetData
 	ID      string
+	Code    string // 四位编码，写在链接里，见 names.go
 	Created int64
 	Updated int64
 	Cleaned *Mark
@@ -140,6 +137,7 @@ type Asset struct {
 	Saves   int               // 有几个人存着（不算创建人和管理员），排序用
 
 	leftByAdmin bool
+	named       int // 重放到第几条时用上现在这个名字的，重名时看谁先
 }
 
 type Look struct {
@@ -149,7 +147,6 @@ type Look struct {
 	Updated int64
 	Cleaned *Mark
 	Purged  bool
-	Scores  map[string]int
 }
 
 // Gone：彻底清理了；或者创建人清理以后，存着的人和管理员也都清理了。
@@ -174,12 +171,15 @@ type State struct {
 	Looks  map[string]*Look
 	Picks  map[string]*Pick
 	Old    map[string]string   // 旧项目：标记 -> 名称
+	Asks   map[string]*Ask     // 正在等的资产 -> 请谁让出哪个名字
 	Names  map[string]string   // 设备 ID -> 最近用的用户名
 	Log    []Entry             // 从旧到新
 	Marks  []MarkEvent         // 每一次清理，按先后
 	users  map[string][]string // 现在用着的文件 -> 用到它的资产
 	looks  map[string][]*Look  // 资产 -> 它的造型
+	codes  map[string]string   // 编码 -> 资产
 	admin  string
+	at     int // 重放到第几条
 }
 
 // LooksOf 是一项资产现有的造型，从旧到新。
@@ -272,18 +272,18 @@ func NewLookID(author string) string {
 // NewOldRef 是新的旧项目的标记，和审片项目的一眼就分得开。
 func NewOldRef() string { return "old-" + store.RandomHex(8) }
 
-// HoldKey、RateKey：每台电脑各写各的，别人改不了。
+// HoldKey、PickKey：每台电脑各写各的，别人改不了。
 func HoldKey(asset, device string) string { return asset + "/" + store.AuthorTag(device) }
-func RateKey(look, device string) string  { return look + "/" + store.AuthorTag(device) }
 func PickKey(ref, asset, device string) string {
 	return ref + "/" + asset + "/" + store.AuthorTag(device)
 }
 
 func replay(recs []*Record, admin string) *State {
-	s := &State{Assets: map[string]*Asset{}, Looks: map[string]*Look{}, Picks: map[string]*Pick{}, Old: map[string]string{}, users: map[string][]string{}, looks: map[string][]*Look{}, Names: map[string]string{}, admin: admin}
+	s := &State{Assets: map[string]*Asset{}, Looks: map[string]*Look{}, Picks: map[string]*Pick{}, Old: map[string]string{}, Asks: map[string]*Ask{}, codes: map[string]string{}, users: map[string][]string{}, looks: map[string][]*Look{}, Names: map[string]string{}, admin: admin}
 	recs = slices.Clone(recs)
 	slices.SortFunc(recs, less)
 	for _, r := range recs {
+		s.at++
 		if what, target := s.apply(r); what != "" {
 			name := store.CleanName(r.Name, store.MaxPersonName)
 			s.Names[r.Author] = name
@@ -331,7 +331,7 @@ func (s *State) apply(r *Record) (what, target string) {
 			if !isAdmin { // 管理员批量上传时可以直接写成别人的
 				d.Owner, d.OwnerName = author, store.CleanName(r.Name, store.MaxPersonName)
 			}
-			s.Assets[r.Key] = &Asset{AssetData: d, ID: r.Key, Created: r.Time, Updated: r.Time, Holders: map[string]Holder{}, Left: map[string]bool{}}
+			s.Assets[r.Key] = &Asset{AssetData: d, ID: r.Key, Code: s.takeCode(r.Key), named: s.at, Created: r.Time, Updated: r.Time, Holders: map[string]Holder{}, Left: map[string]bool{}}
 			return "新建", d.Name
 		}
 		if a.Purged || !s.CanEdit(author, a.Owner) {
@@ -347,6 +347,9 @@ func (s *State) apply(r *Record) (what, target string) {
 		}
 		if brings(d.Voices, a.Voices) {
 			delete(a.Left, author)
+		}
+		if NameKey(d.Name) != NameKey(a.Name) {
+			a.named = s.at
 		}
 		a.AssetData, a.Updated = d, r.Time
 		return what, d.Name
@@ -374,7 +377,7 @@ func (s *State) apply(r *Record) (what, target string) {
 			if !isAdmin {
 				d.Owner, d.OwnerName = author, store.CleanName(r.Name, store.MaxPersonName)
 			}
-			l = &Look{LookData: d, ID: r.Key, Created: r.Time, Updated: r.Time, Scores: map[string]int{}}
+			l = &Look{LookData: d, ID: r.Key, Created: r.Time, Updated: r.Time}
 			s.Looks[r.Key], s.looks[d.Asset] = l, append(s.looks[d.Asset], l)
 			a.Updated = r.Time
 			return "新增造型", a.Name + " / " + d.Name
@@ -439,6 +442,9 @@ func (s *State) apply(r *Record) (what, target string) {
 				return "彻底清理", a.Name
 			case r.Kind == KindClean && s.CanEdit(author, a.Owner):
 				if !d.On { // 重新启用，管理员要重新存全
+					if a.Cleaned != nil {
+						a.named = s.at
+					}
 					clear(a.Left)
 				}
 				mark.Admin = author != a.Owner
@@ -476,19 +482,8 @@ func (s *State) apply(r *Record) (what, target string) {
 		delete(a.Holders, author)
 		a.Left[author] = true
 		return "清理了自己存的", a.Name
-	case KindRate:
-		look, _, _ := strings.Cut(r.Key, "/")
-		var d RateData
-		l := s.Looks[look]
-		if l == nil || r.Key != RateKey(look, author) || json.Unmarshal(r.Data, &d) != nil || d.Score < 0 || d.Score > 5 {
-			return "", ""
-		}
-		if d.Score == 0 {
-			delete(l.Scores, author)
-			return "取消评分", s.Assets[l.Asset].Name + " / " + l.Name
-		}
-		l.Scores[author] = d.Score
-		return "评分", s.Assets[l.Asset].Name + " / " + l.Name
+	case KindAsk:
+		return s.applyAsk(r)
 	}
 	return "", ""
 }

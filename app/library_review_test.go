@@ -103,7 +103,7 @@ func TestReviewPurgeShared(t *testing.T) {
 	linkAll(t, all...)
 	settleLibs(all...)
 	f := stagePic(t, mo, red, "同一张.png")
-	b := ok(t, mo, "assets", person("新的", obj{"mood": []any{f}}))["id"]
+	b := ok(t, mo, "assets", person("新的", obj{"headFront": []any{f}}))["id"] // 同一种图位不能重复用
 	ok(t, mo, "purge/"+a, obj{})
 	mo.lib.wake()
 	mo.libraryWork()

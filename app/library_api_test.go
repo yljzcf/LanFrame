@@ -101,7 +101,7 @@ func TestLibraryPages(t *testing.T) {
 	deny(t, a, "管理员可以替别人", "assets", obj{"name": "x", "gender": "女", "style": "写实", "owner": "乱写", "look": obj{"files": obj{"mood": []any{mood}}}})
 	got := ok(t, a, "assets", person("林晚", obj{"headFront": []any{head}, "mood": []any{mood}}))
 	id, look := got["id"], got["look"]
-	deny(t, a, "已经有「林晚」了", "assets", person("林晚", obj{"mood": []any{mood}}))
+	deny(t, a, "「林晚」已被使用", "assets", person("林晚", obj{"mood": []any{mood}}))
 	a.libraryWork()
 	v := view(t, a)
 	x, l := v.asset(id), v.look(look)
@@ -143,11 +143,6 @@ func TestLibraryPages(t *testing.T) {
 		t.Error("换得不对")
 	}
 
-	ok(t, a, "rate/"+second, obj{"score": 4})
-	if l := view(t, a).look(second); l.Score != 4 || l.MyScore != 4 || l.Ratings != 1 {
-		t.Errorf("%+v", l)
-	}
-	deny(t, a, "1 到 5", "rate/"+second, obj{"score": 9})
 	deny(t, a, "最后的备份", "keep/"+id, obj{"on": false})
 	if w := localDo(a, http.MethodGet, "/api/library/file/"+head.Hash, ""); w.Code != 200 || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(w.Body.Bytes(), red) {
 		t.Error("看不了原图")
@@ -271,6 +266,8 @@ func TestCleanFlowOnPages(t *testing.T) {
 	if x := view(t, lin).asset(id); x == nil || len(x.Holders) != 1 {
 		t.Fatal("阿哲还存着，不能消失")
 	}
+	deny(t, lin, "请先编辑这项资产", "clean/"+id, obj{"on": false}) // 名字已经给新的那项用了
+	ok(t, lin, "assets/"+id, person("林晚旧版", nil))
 	ok(t, lin, "clean/"+id, obj{"on": false}) // 又要用了：管理员重新从阿哲那里存一份
 	settleLibs(all...)
 	if x := view(t, mo).asset(id); x.Cleaned != nil || x.Local != "saved" || !x.Safe {

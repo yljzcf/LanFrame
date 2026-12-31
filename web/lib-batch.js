@@ -60,11 +60,12 @@ function planBatch(list) {
   return { items, skipped };
 }
 
+const NAME_TAKEN = '资产名已被使用';
 const sizeOfText = (s) => [...s.trim()].length;
 const usedPics = (l) => l.pics.filter((p) => p.slot !== 'skip');
 // checkItem 找出一项的问题。block 是传不了的，改好才能传；warn 是能传但多半不该传的。
-// existing 是资产库里已有的名字，times 是这批里每个名字出现了几次
-function checkItem(x, existing, times) {
+// taken 是名字在资产库里有人用，times 是这批里每个名字出现了几次
+function checkItem(x, taken, times) {
   const block = [], warn = [];
   const name = x.name.trim();
   if (!name) block.push('没有资产名');
@@ -84,8 +85,8 @@ function checkItem(x, existing, times) {
     if (!file.size) block.push(`「${file.name}」是空的`);
     if (file.size > MAX_FILE_MB << 20) block.push(`「${file.name}」超过 ${MAX_FILE_MB} MB`);
   }
-  if (existing.has(name)) warn.push('资产库里已经有同名的');
-  if (times.get(name) > 1) warn.push('这批里有重名的');
+  if (taken) block.push(NAME_TAKEN);
+  if (times.get(nameKey(name)) > 1) block.push('这批里有重名的');
   return { block, warn };
 }
 
@@ -144,13 +145,19 @@ async function dropFolders(zone, data) {
 
 const batchChecks = new Map(); // 每项的问题，每次画之前重算
 function checkBatch() {
-  const mine = new Set(batch.items.map((x) => x.id).filter(Boolean)); // 已经建好、造型还没传完的，不算和自己重名
-  const existing = new Set(S.assets.filter((a) => !a.cleaned && !mine.has(a.id)).map((a) => a.name));
   const times = new Map();
-  for (const x of batch.items) times.set(x.name.trim(), (times.get(x.name.trim()) ?? 0) + 1);
+  for (const x of batch.items) times.set(nameKey(x.name), (times.get(nameKey(x.name)) ?? 0) + 1);
   batchChecks.clear();
-  for (const x of batch.items) batchChecks.set(x.key, x.state === 'done' ? { block: [], warn: [] } : checkItem(x, existing, times));
+  for (const x of batch.items) batchChecks.set(x.key, x.state === 'done' ? { block: [], warn: [] } : checkItem(x, namedOf(x).problem(), times));
 }
+// namedOf 管一项的资产名：骰子、重名时请对方让出来，见 lib-names.js。已经建好、造型还没传完的，不算和自己重名
+function namedOf(x) {
+  x.named ??= nameField({ self: () => x.id ?? '', gender: () => x.gender, except: () => batch.items.filter((i) => i !== x).map((i) => i.name), paint: () => { x.name = x.named.name; batchChanged(); }, when: '上传' });
+  x.named.name = x.name;
+  return x.named;
+}
+Object.assign(acts, nameActs((el) => namedOf(batchRowItem(el)), (el) => $('input[data-key-of=name]', el.closest('.batch-row'))));
+const batchRowItem = (el) => batch.items.find((x) => x.key === el.closest('.batch-row').getAttribute('data-key'));
 const problemsOf = (x) => { const c = batchChecks.get(x.key); return [...c.block, ...c.warn]; };
 // willUpload：有问题的默认不传，用户自己勾上、勾掉的听他的，传不了的勾不上
 function willUpload(x) {
@@ -209,17 +216,19 @@ function batchPage() {
 
 function batchRow(x) {
   const { block, warn } = batchChecks.get(x.key);
+  const said = [...new Set([...block, ...warn])].filter((t) => t !== NAME_TAKEN); // 重名的提示在 note 里
   const lock = attr(batch.stop || x.state === 'done', 'disabled');
-  if (x.state === 'done') return `<div class="batch-head"><span class="ok">${ico('check', 16)}</span><a class="grow" href="#/c/${x.id}">${esc(x.name)}</a><span class="dim">已上传</span></div>`;
+  if (x.state === 'done') return `<div class="batch-head"><span class="ok">${ico('check', 16)}</span><a class="grow" href="${S.byId.has(x.id) ? assetLink(S.byId.get(x.id)) : `#/c/${x.id}`}">${esc(x.name)}</a><span class="dim">已上传</span></div>`;
   const select = (key, options) => `<select data-live data-input="batch-set" data-item="${x.key}" data-key-of="${key}" aria-label="${options[0]}"${lock}>${options.map((o, i) => `<option value="${i ? o : ''}"${attr(x[key] === (i ? o : ''), 'selected')}>${o}</option>`).join('')}</select>`;
   const status = x.state === 'busy' ? `上传中 ${Math.min(100, Math.round((100 * (x.sent ?? 0)) / (bytesOf(itemFiles(x)) || 1)))}%` : `${x.looks.length} 套造型${x.voices.length ? `，${x.voices.length} 段音频` : ''}`;
   let room = x.more ? Infinity : PICS_SHOWN;
   const total = x.looks.reduce((n, l) => n + l.pics.length, 0);
   return `<div class="batch-head"><input type="checkbox" data-live data-input="batch-on" data-item="${x.key}" aria-label="上传这一项"${attr(willUpload(x), 'checked')}${attr(batch.stop || block.length, 'disabled')}>
-      <input type="text" data-live data-input="batch-set" data-item="${x.key}" data-key-of="name" value="${esc(x.name)}" aria-label="资产名" placeholder="资产名"${lock}>
+      <div class="with-dice"><input type="text" data-live data-input="batch-set" data-item="${x.key}" data-key-of="name" value="${esc(x.name)}" aria-label="资产名" placeholder="资产名"${lock}>${diceBtn(lock)}</div>
       ${select('gender', ['性别', ...GENDERS])}${select('style', ['画风', ...STYLES])}<span class="grow dim" role="status">${status}</span></div>
     ${x.error ? `<p class="error">没有传成功：${esc(x.error)}</p>` : ''}
-    ${block.length || warn.length ? `<p class="error">${esc([...new Set([...block, ...warn])].join('；'))}${block.length ? '' : '。确定要传的话，勾上前面的框'}</p>` : ''}
+    ${namedOf(x).note()}
+    ${said.length ? `<p class="error">${esc(said.join('；'))}${block.length ? '' : '。确定要传的话，勾上前面的框'}</p>` : ''}
     ${x.looks.map((l, i) => {
     const pics = l.pics.slice(0, Math.max(0, room));
     room -= pics.length;
@@ -278,7 +287,12 @@ const batchChanged = () => { batch.error = ''; render(); };
 const batchItem = (el) => batch.items.find((x) => x.key === el.dataset.item);
 Object.assign(inputs, {
   'batch-on'(el) { batchItem(el).on = el.checked; batchChanged(); },
-  'batch-set'(el) { batchItem(el)[el.dataset.keyOf] = el.value; batchChanged(); },
+  'batch-set'(el) {
+    const x = batchItem(el);
+    if (el.dataset.keyOf === 'name') { namedOf(x).typed(el.value); return; }
+    x[el.dataset.keyOf] = el.value;
+    batchChanged();
+  },
   'batch-look'(el) { batchItem(el).looks[el.dataset.look].name = el.value; batchChanged(); },
   'batch-slot'(el) { moveSlot(batchItem(el).looks[el.dataset.look], el.dataset.file, el.value); batchChanged(); },
 });
@@ -313,7 +327,7 @@ async function uploadItem(x, signal, progress) {
   await stageAll(itemFiles(x), progress, signal);
   const body = (l) => ({ name: l.name, tags: [], files: Object.fromEntries(SLOTS.map(({ key }) => [key, uniqueFiles(l.pics.filter((p) => p.slot === key).map((p) => p.done))])) });
   if (!x.id) {
-    const made = await post('/api/library/assets', { name: x.name, gender: x.gender, style: x.style, tags: [], voices: uniqueFiles(x.voices.map((v) => v.done)), look: body(looks[0]), projects: batch.projects, owner: batch.owner });
+    const made = await post('/api/library/assets', { ...namedOf(x).body(), gender: x.gender, style: x.style, tags: [], voices: uniqueFiles(x.voices.map((v) => v.done)), look: body(looks[0]), projects: batch.projects, owner: batch.owner });
     x.id = made.id;
     looks[0].id = made.look;
   }

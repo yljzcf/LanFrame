@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<title>局域网审片 · LanFrame</title>
+<title>资产与审片 · LanFrame</title>
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/guide.css">
@@ -12,8 +12,8 @@
 </head>
 <body>
 <main id="guide" data-app-port="{{.AppPort}}" data-port="{{.Port}}">
-  <header><img src="/favicon.png" width="36" height="36" alt="">局域网审片 <span>LanFrame</span></header>
-  <h1 id="headline">在电脑上使用局域网审片</h1>
+  <header><img src="/favicon.png" width="36" height="36" alt="">资产与审片 <span>LanFrame</span></header>
+  <h1 id="headline">在电脑上使用“资产与审片”</h1>
   <p id="context">在同一局域网看原片、写批注、备份文件。</p>
   <span id="sender" hidden>{{.Name}}</span>
 
@@ -42,7 +42,7 @@
     <!-- 程序还没有正式签名，第一次打开都会被拦，所以默认展开 -->
     <details open>
       <summary>第一次打开时遇到系统提示怎么办</summary>
-      <p id="mac-help">提示无法验证开发者时，先把提示关掉，<b>不要点“移到废纸篓”</b>。再打开“系统设置 → 隐私与安全性”，拉到最下面，点“局域网审片”旁边的“<b>仍要打开</b>”。</p>
+      <p id="mac-help">提示无法验证开发者时，先把提示关掉，<b>不要点“移到废纸篓”</b>。再打开“系统设置 → 隐私与安全性”，拉到最下面，点“资产与审片”旁边的“<b>仍要打开</b>”。</p>
       <p id="windows-help">弹出“Windows 已保护你的电脑”时，点“更多信息”，再点“<b>仍要运行</b>”。</p>
       <p>这是因为程序还没有正式签名。只对从同事或 GitHub 发布页拿到的安装包这样做。</p>
       <p>首次打开时，在网页上点“开始”。请按用途逐项选择系统权限，只在信任的网络中允许连接。是否接收通知可单独选择。</p>
@@ -58,7 +58,7 @@
     <h2 id="ai-title">让 AI 助手安装</h2>
     <p>点“复制”获取安装提示词，粘贴给能操作这台电脑、访问 GitHub 的 AI 助手。遇到权限提示请自己确认，装好以后回到这个网页。</p>
     <div class="copy-row">
-      <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开局域网审片 LanFrame。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
+      <input id="prompt" type="text" readonly aria-label="安装提示词" value="请帮我安装并打开“资产与审片”（LanFrame）。先检查本机系统和已安装的版本，已安装就直接打开。否则仅从 https://github.com/yljzcf/LanFrame/releases/latest 下载适用的正式包和 update.json，解析 manifest 并核对对应文件名、大小和 SHA-256，不一致就停止。Mac 通用版解压后放入应用程序，Windows x64 版保存到当前用户的固定文件夹。保留已有数据和系统安全设置，遇到权限提示请让我确认。启动后提醒我回到原分享页。">
       <button id="copy" type="button" title="复制安装提示词"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></svg>复制</button>
     </div>
     <details><summary>查看提示词全文</summary><p id="prompt-full"></p></details>

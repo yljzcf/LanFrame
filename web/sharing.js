@@ -10,7 +10,7 @@ async function shareVideo() {
   const what = versionedName(cur);
   await copyLink({ v: cur.fp, o: cur.owner, n: S.project.name, p: S.project.linkRef, ...(cur.kind === 'video' ? {} : { k: cur.kind }) },
     `${S.me.name} 分享了${noun()}「${what}」（项目「${S.project.name}」）：`,
-    '（在同一个局域网里的电脑上打开，用局域网审片程序看；还没装的话，打开链接按提示下载）',
+    '（在同一个局域网里的电脑上打开，用“资产与审片”看；还没装的话，打开链接按提示下载）',
     (at) => `文件链接已复制（地址 ${at}）。仅供项目成员打开，新成员请先发邀请链接。`);
 }
 
@@ -21,7 +21,7 @@ async function shareProject(id) {
   if (!p?.code) { tell('未找到这个项目的加入码，请刷新后重试。'); return; }
   const note = '链接里带着加入码，拿到的人都能加入，只发给要加入的人';
   await copyLink({ c: p.code, n: p.name }, `${S.me.name} 邀请你加入项目「${p.name}」：`,
-    '（在同一个局域网里的电脑上打开，确认后就能加入；还没装局域网审片的话，打开链接按提示下载）',
+    '（在同一个局域网里的电脑上打开，确认后就能加入；还没装“资产与审片”的话，打开链接按提示下载）',
     (at) => `邀请链接已复制（地址 ${at}）。${note}`, note);
 }
 
@@ -54,6 +54,12 @@ function parseLink() {
   const inbox = location.hash.match(/^#inbox(?:=(.+))?$/); // 托盘菜单里的"N 条新提醒"、系统通知，见 notify_push.go 的 noteLink
   if (inbox) {
     pendingInbox = inbox[1] || 'list';
+    history.replaceState(null, '', location.pathname);
+    return;
+  }
+  const gone = location.hash.match(/^#gone=(\w+)$/); // 系统通知：有备份可以清理了
+  if (gone) {
+    pendingGone = { project: gone[1], since: Date.now() };
     history.replaceState(null, '', location.pathname);
     return;
   }

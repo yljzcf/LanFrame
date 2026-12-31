@@ -7,7 +7,25 @@ const saveAsset = (a, change) => post(`/api/library/assets/${a.id}`, { name: a.n
 
 const cover = (f, alt, shape = false) => `<div class="cover">${f ? pic(f, alt, shape) : '<span>还没有图片</span>'}</div>`;
 const tagList = (tags, label = '') => (tags.length ? `<div class="tags"${label && ` aria-label="${label}"`}>${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : '');
-const score = (l) => (l.ratings ? `<span class="score" title="${l.ratings} 人评分"><b aria-hidden="true">★</b> ${l.score.toFixed(1)}<i>（${l.ratings}）</i></span>` : '');
+// lookScores 是一套造型的人像分、氛围分和名次。没有这种图的不显示，没上榜的写“评测中”；点开看每张图的
+function lookScores(l) {
+  if (!l.rated) return '';
+  const item = (c, name, has) => (!has ? '' : c ? `<span>${name} <b>${showScore(c.score)}</b>${c.status === '暂定' ? ' 暂定' : ''}<i>（第 ${c.rank} / ${c.of} 名）</i></span>` : `<span>${name}<i>评测中</i></span>`);
+  return `<button type="button" class="look-score" data-act="scores" data-look="${l.id}" title="看每张图的分数">${item(l.head, '人像', l.files.headFront.length)}${item(l.mood, '氛围', l.files.mood.length)}</button>`;
+}
+function scoresDialog(id) {
+  openDialog({
+    title: () => `「${S.lookById.get(id).name}」的分数`,
+    cls: 'scores-dialog',
+    view() {
+      const l = S.lookById.get(id);
+      if (!l) return '';
+      const row = (slot) => l.files[slot].map((f, i) => { const c = scoreOf(l, slot, f); return `<li data-key="${slot}-${f.hash}">${pic(f, '')}<span class="grow">${slotName(slot)}${l.files[slot].length > 1 ? ` ${i + 1}` : ''}</span>${c ? `${trialTag(c)}<b>${showScore(c.score)}</b>` : '<span class="dim">评测中</span>'}</li>`; }).join('');
+      return `<div class="body"><ul class="pic-scores">${row('headFront')}${row('mood')}</ul><p class="dim">5 分约为本池平均水平。相差 0.5 分以内，基本分不出高低。</p></div>`;
+    },
+  });
+}
+acts.scores = (el) => scoresDialog(el.dataset.look);
 
 function assetPage(id) {
   const a = S.byId.get(id);
@@ -78,7 +96,7 @@ function lookCard(a, l, hit, image) {
   const ids = `data-id="${a.id}" data-look="${l.id}"`;
   return `<article id="${l.id}" data-key="${l.id}" class="look${hit ? ' hit' : ''}"><header>
       <div><h3>${esc(l.name)}${cleanedTag(l.cleaned)}</h3><p>${esc(who(l.owner, l.ownerName))} 上传于 ${when(l.created)}${l.cleaned ? `<br>${markText(l.cleaned)}` : ''}</p></div>
-      <div class="look-acts">${score(l)}
+      <div class="look-acts">${lookScores(l)}
         ${!l.canEdit ? '' : l.cleaned ? btn('undo', '恢复', `data-act="clean-undo" data-id="${l.id}" title="取消清理这套造型"`, 'quiet') : btn('trash', '清理', `data-act="clean" ${ids} title="清理「${esc(l.name)}」这套造型"`, 'quiet')}
         ${S.me.admin ? btn('trash', '删除', `data-act="purge" ${ids} title="彻底清理「${esc(l.name)}」这套造型，不能恢复"`, 'quiet danger-text') : ''}</div></header>
     ${lookImages(a, l, hit ? image : '')}
@@ -132,33 +150,36 @@ function editAsset(id) {
   const before = JSON.stringify(v);
   const typed = {}; // 用户改过的字
   const about = (a) => JSON.stringify([a.name, a.gender, a.style, a.tags, a.age, a.voice, a.owner]);
+  const named = nameField({ value: start.name, self: () => id, gender: () => v.gender, paint: () => d.paint(), when: '保存' });
+  const repool = () => (v.gender !== start.gender || v.style !== start.style) && S.looksOf(id).some((l) => l.head || l.mood);
   const stale = () => about(S.byId.get(id)) !== about(start); // 造型变了也会更新时间，资料没变就不要紧
-  openDialog({
+  const d = openDialog({
     title: '编辑资产资料',
     view(d) {
       const a = S.byId.get(id);
       if (!a) return '';
       return `<form data-form="save" novalidate><div class="body grid">
         ${stale() && !d.busy ? '<p role="alert" class="field full error" data-key="stale">资产资料刚被别人改过，请关闭后重新编辑。</p>' : ''}
-        <div class="field full" data-key="name">${field('资产名', `<input name="name" value="${esc(start.name)}" maxlength="${MAX_ASSET_NAME}" autocomplete="off" data-input="typed">`)}</div>
+        <div class="field full" data-key="name"><div class="field"><span>资产名</span><div class="with-dice"><input name="name" value="${esc(start.name)}" maxlength="${MAX_ASSET_NAME}" autocomplete="off" aria-label="资产名" data-input="typed">${diceBtn()}</div>${named.note()}</div></div>
         ${projectSelect(v.pids)}${traits(v.gender, v.style)}
+        ${repool() ? '<p class="field full warn" role="status" data-key="repool">改了性别或画风，这项资产的图片要重新评分。改回来，以前的分数还在。</p>' : ''}
         <div class="field full" data-key="tags">${field('风格标签', `<input name="tags" value="${esc(start.tags.join('，'))}" autocomplete="off" data-input="typed">`, '用逗号分隔')}</div>
         ${d.error ? `<div class="field full" data-key="wrong">${errorLine(d)}</div>` : ''}</div>
         <footer>${cancelBtn(d)}${submitBtn(d, 'save', '保存', '', { off: stale() })}</footer></form>`;
     },
-    dirty: () => JSON.stringify(v) !== before || ('name' in typed && typed.name !== start.name) || ('tags' in typed && typed.tags !== start.tags.join('，')),
+    dirty: () => JSON.stringify(v) !== before || named.name !== start.name || ('tags' in typed && typed.tags !== start.tags.join('，')),
     inputs: {
-      typed(el) { typed[el.name] = el.value; },
+      typed(el) { if (el.name === 'name') named.typed(el.value); else typed[el.name] = el.value; },
       project(el) { v.pids = toggle(v.pids, el.value, el.checked); dialogOf(el).paint(); },
     },
-    acts: { trait(el) { v[el.dataset.keyOf] = el.dataset.value; dialogOf(el).paint(); } },
+    acts: { ...nameActs(() => named), trait(el) { v[el.dataset.keyOf] = el.dataset.value; dialogOf(el).paint(); } },
     forms: {
-      async save({ name, tags }, form) {
-        const d = dialogOf(form);
-        if (!name.trim()) { d.error = '请填写资产名'; d.paint(); return; }
+      async save({ name, tags }) {
+        d.error = !name.trim() ? '请填写资产名' : named.problem() ? `「${name.trim()}」已被使用，请换一个名字` : '';
+        if (d.error) { d.paint(); return; }
         if (await d.run(async () => {
           const a = S.byId.get(id);
-          await saveAsset(a, { name, tags: splitTags(tags), gender: v.gender, style: v.style });
+          await saveAsset(a, { ...named.body(), tags: splitTags(tags), gender: v.gender, style: v.style });
           await saveProjects(id, v.pids);
         }, '已保存')) d.close();
       },

@@ -40,6 +40,40 @@ $('#gone-actions').addEventListener('click', (e) => {
   renderGone();
 });
 
+// tellHolders 请存着备份的同事清理现在选中的文件，和窗口里点「通知」是一回事
+async function tellHolders() {
+  const file = cur, project = pid;
+  const { v } = findVideo(file?.owner, file?.fp);
+  if (!v?.holders?.length) return;
+  const who = v.holders.join('、');
+  if (!await askConfirm(`通知同事清理「${versionedName(v)}」？`, `${who}那里还有备份。通知以后，对方可以选择清理或保留，批注都会留着。`, '通知', 'bell', '告诉存着备份的同事，可以清理了',
+    { warn: '对方清理以后，这个文件就找不回来了。是误删的话，先不要通知。' })) return;
+  try {
+    await post(inP('/gone/drop', project), { fps: [file.fp] });
+    toast(`已通知${who}`);
+  } catch (e) { tell(e.message); }
+  lastListKey = '';
+  await refresh();
+}
+
+// 点了系统通知进来的：换到那个项目，打开清理的窗口。刚打开时列表可能还没取到，等一会儿
+let pendingGone = null; // { project, since }
+async function tryOpenGone() {
+  const g = pendingGone;
+  if (!g || g.busy || !S?.projects || covered()) return;
+  if (Date.now() - g.since > 20000 || !S.projects.some((p) => p.id === g.project)) { pendingGone = null; return; }
+  if (pid !== g.project) {
+    g.busy = true;
+    await switchProject(g.project, false);
+    g.busy = false;
+    return;
+  }
+  const list = S.project?.unwanted || [];
+  if (!list.length) return;
+  pendingGone = null;
+  openGone({ kind: 'unwanted', list });
+}
+
 function openGone({ kind, list }) {
   const lost = kind === 'lost';
   const project = pid;
@@ -48,11 +82,11 @@ function openGone({ kind, list }) {
     <span class="muted">${fmtBytes(v.size)} · ${esc(lost ? `备份在 ${v.holders.join('、')}` : `${goneOwner(v)} 的`)}</span></label>`;
   openModal('gone', `<h2>${lost ? '是误删的吗？' : '要清理这些备份吗？'}</h2>
     <p class="muted">${lost
-    ? '在“分享”中找不到这些原文件，同事那里还有备份。点“恢复”可放回“分享”文件夹。点“放弃”后不再询问，系统会通知存有备份的同事，由他们决定是否清理。还没决定请点“关闭”。'
+    ? '在“分享”中找不到这些原文件，同事那里还有备份。点“恢复”可放回“分享”文件夹。不要了就点“通知”，告诉存着备份的同事可以清理，由他们决定清理还是保留，以后不再问你。还没决定请点“关闭”。'
     : `原主人删除了这些文件，并且确认不是误删、不用恢复。点“清理”，你的备份会移到${trashName()}，批注会保留；没有别人存着的话，就只能看批注和截图了。点“保留”，以后不再问。`}</p>
     <div class="gone-list">${list.map(row).join('')}</div>
     <div class="modal-actions"><span class="error" id="gone-err"></span>${btn('x', '关闭', 'data-gone="close" title="先不处理，提示还留着"')}${lost
-    ? btn('x', '放弃', 'data-gone="drop" title="放弃恢复并通知存有备份的同事"') + btn('undo', '恢复', 'class="primary" data-gone="restore" title="把勾选的从同事的备份里拿回来"')
+    ? btn('bell', '通知', 'data-gone="drop" title="不恢复了，告诉存着备份的同事可以清理"') + btn('undo', '恢复', 'class="primary" data-gone="restore" title="把勾选的从同事的备份里拿回来"')
     : btn('save', '保留', 'data-gone="keep" title="勾选的备份继续留着，以后不再问"') + btn('trash', '清理', `class="danger-solid" data-gone="clean" title="把勾选的备份移到${trashName()}"`)}</div>`,
   { dirty: () => false });
   const err = $('#gone-err');
@@ -72,7 +106,7 @@ function openGone({ kind, list }) {
       if (err.isConnected) closeModal();
       if (act === 'clean') showCleanResult(result, fps.length);
       else toast({
-        restore: `开始恢复 ${n} 个文件，点左上角“传输”看进度`, drop: '记下了，会告诉存着备份的同事',
+        restore: `开始恢复 ${n} 个文件，点左上角“传输”看进度`, drop: '已通知存着备份的同事',
         keep: '备份会继续留着',
       }[act], 4000);
     } catch (e2) {

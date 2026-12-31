@@ -40,6 +40,7 @@ type assetLib struct {
 	checked libVersion              // 上次 libraryWork 看过的版本
 	fullAt  time.Time               // 上次整个看一遍的时间
 	waiting bool                    // 有清理了、还不能删的，要接着看管理员收全没有
+	freed   map[string]time.Time    // 名字腾出来了、还没换过来的资产 -> 什么时候发现的，见 takeNames
 	low     bool                    // 磁盘快满了，自动存的先停下
 	staged  map[string]library.File // 刚上传、还没有提交的
 }
@@ -106,6 +107,7 @@ func (a *App) openLibrary(root string, create bool) error {
 	l.mu.Lock()
 	l.lib, l.files, l.err, l.asked, l.peers = lib, files, "", asked, map[string]*libPeer{}
 	l.mu.Unlock()
+	a.loadScores(files)
 	l.wake()
 	a.syncAll()
 	return nil

@@ -17,7 +17,7 @@ import (
 
 const (
 	stagePrefix = ".lan-video-review-update-"
-	bundleName  = "局域网审片.app"
+	bundleName  = "局域网审片.app" // 硬盘上的名字不改：自动更新是原地换掉，系统权限也认着它。看到的名字见 packaging/lproj
 )
 
 // sysApps 是系统的“应用程序”。开发测试时用 -ldflags "-X lanreview/internal/update.sysApps=临时目录" 换掉，免得动到正在用的程序。
@@ -69,7 +69,7 @@ func place(app string) (string, error) {
 func writable(app string) error {
 	// 从“下载”里直接双击、没有拖到别处的 .app，系统会把它放在一个只读的随机位置运行
 	if strings.Contains(app, "/AppTranslocation/") {
-		return errors.New("程序是从“下载”文件夹里直接打开的，macOS 不允许它替换自己。请退出程序，把“局域网审片”拖进“应用程序”文件夹，再从那里打开")
+		return errors.New("程序是从“下载”文件夹里直接打开的，macOS 不允许它替换自己。请退出程序，把“资产与审片”拖进“应用程序”文件夹，再从那里打开")
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(app), stagePrefix)
 	if err != nil {

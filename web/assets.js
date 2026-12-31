@@ -30,7 +30,7 @@ if (backTo) {
 async function resumeView() {
   const b = backTo;
   if (!b || b.busy || !S?.project || covered()) return;
-  if (!b.fp || cur || pendingLink || pendingInbox || Date.now() - b.since > 20000 || !S.projects.some((p) => p.id === b.project)) {
+  if (!b.fp || cur || pendingLink || pendingInbox || pendingGone || Date.now() - b.since > 20000 || !S.projects.some((p) => p.id === b.project)) {
     backTo = null;
     return;
   }

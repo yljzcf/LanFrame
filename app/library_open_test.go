@@ -61,7 +61,7 @@ func TestLibraryStaysHiddenUntilOpened(t *testing.T) {
 		t.Helper()
 		a.settleHome()
 		a.tryLibrary()
-		if !strings.Contains(home(a), "局域网审片") || strings.Contains(home(a), "lib-main.js") {
+		if !strings.Contains(home(a), "资产与审片") || strings.Contains(home(a), "lib-main.js") {
 			t.Error("还没开放时，首页要和以前一样")
 		}
 		if list, _ := os.ReadDir(bases[a]); a.config().LibraryDir != "" || len(list) != 1 || a.notice.text() != "" {

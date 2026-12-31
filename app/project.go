@@ -59,6 +59,7 @@ type Project struct {
 	auto    *autoState // 自动备份，见 backup_auto.go
 	usage   usage      // 占了多少空间，见 share_usage.go
 	dropped *fpSet     // 自己删掉、确认不用恢复的文件，见 backup_gone.go
+	pushed  *fpSet     // 弹过系统通知、说可以清理了的备份
 	kept    *fpSet     // 原主人不要了、自己的备份要留着的文件，见 backup_gone.go
 	opened  *fpSet     // 打开过的同事的文件，见 unopened.go
 
@@ -119,6 +120,7 @@ func (a *App) load(c ProjectConfig) (*Project, error) {
 		videos: media.NewVideoLib(filepath.Join(dir, "media.json")), members: loadMembers(filepath.Join(dir, "people.json")), inbox: loadInbox(filepath.Join(dir, "inbox.json")), auto: loadAuto(a.autoPath(c.ID)),
 		dropped: loadFPSet(filepath.Join(dir, "dropped.json"), "不用恢复的文件的记录"), kept: loadFPSet(filepath.Join(dir, "kept.json"), "留着的备份的记录"),
 		opened: loadFPSet(filepath.Join(dir, "opened.json"), "打开过的文件的记录"),
+		pushed: loadFPSet(filepath.Join(dir, "cleanable.json"), "通知过可以清理的备份的记录"),
 	}, nil
 }
 

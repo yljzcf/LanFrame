@@ -1,7 +1,7 @@
 #!/bin/sh
 # 编译到 dist/：
 #   lan-video-review-版本号-windows.exe  没有命令行窗口的 Windows 版
-#   局域网审片.app                 Mac 版，Apple 芯片和 Intel 芯片通用
+#   局域网审片.app                 Mac 版，Apple 芯片和 Intel 芯片通用。访达里显示“资产与审片”
 #   lan-video-review-版本号-mac.zip      打包好的 Mac 版，给下载页用（保留可执行权限）
 # 可选：VERSION=0.3.0 ./build.sh 指定版本号，写进程序和 Mac 版的 Info.plist；不给的话沿用 packaging/Info.plist 里的
 # 可选：MAC_SIGN_IDENTITY=证书的 SHA-1 用固定的证书给 Mac 版签名（发布时 CI 会设，见 release.yml），
@@ -19,7 +19,7 @@ rm -rf dist
 mkdir -p dist
 
 # 程序图标（见 tools/appicon）：Mac 版的 iconset，和 Windows 版的资源（图标，以及显示名称和版本号，
-# 防火墙的列表里靠它显示“局域网审片”）。资源放在 app/ 里，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
+# 防火墙的列表里靠它显示“资产与审片”）。资源放在 app/ 里，编译 Windows 版时 Go 会自动把它链接进去，打包完就删掉
 trap 'rm -f app/rsrc_windows_amd64.syso' EXIT
 go run ./tools/appicon -version "$VERSION" -iconset dist/AppIcon.iconset -syso app/rsrc_windows_amd64.syso
 
@@ -37,6 +37,11 @@ rm dist/mac-arm64 dist/mac-amd64
 cp packaging/Info.plist "$APP/Contents/"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
+# 看到的名字：每种系统语言都叫“资产与审片”，见 Info.plist 里的说明
+for lang in zh-Hans zh-Hant en; do
+    mkdir "$APP/Contents/Resources/$lang.lproj"
+    cp packaging/InfoPlist.strings "$APP/Contents/Resources/$lang.lproj/"
+done
 iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -r dist/AppIcon.iconset
 # 临时签名每次编译都不一样，系统会当成新程序，重新询问本地网络、桌面文件夹等权限；固定证书签的才能保留

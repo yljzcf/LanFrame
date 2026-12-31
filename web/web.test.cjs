@@ -802,7 +802,7 @@ test('程序退出后，接口报错是中文，连续三次取不到状态才�
   const { run, el } = load();
   await flush(); // 网页一打开就问了一次
   run('stateFails=0');
-  assert.equal(await run(`post('/api/x').catch(e=>e.message)`), '连不上程序，请确认“局域网审片”还开着。写的内容还在，打开后再试一次');
+  assert.equal(await run(`post('/api/x').catch(e=>e.message)`), '连不上程序，请确认“资产与审片”还开着。写的内容还在，打开后再试一次');
   const bar = el('#offline-bar');
   await run('refresh()'); await run('refresh()');
   assert.equal(bar.hidden, true);
@@ -823,7 +823,7 @@ test('程序退出后，接口报错是中文，连续三次取不到状态才�
     project: { id: '甲', name: '甲', autoBackup: {}, peers: [], notice: '批注记录坏了，已用上一份恢复' } });
   await run('refresh()');
   assert.equal(bar.hidden, true);
-  assert.equal(run('document.title'), '(5) 局域网审片');
+  assert.equal(run('document.title'), '(5) 资产与审片');
   assert.equal(el('#notice-bar').hidden, false);
   assert.match(el('#notice-text').textContent, /已用上一份恢复/);
 });
@@ -1736,6 +1736,28 @@ test('误删的先问原主人，备份的人那边等他确认了才问；“�
   assert.equal(el('#gone-bar').hidden, true, '没有项目时收起来');
 });
 
+test('自己删掉、同事还有备份的文件：“链接”左边是“通知”，通知过的变灰，别的文件没有', () => {
+  const { run } = load();
+  const button = (v, dropped = []) => run(`Object.assign(S.project, { dropped: ${JSON.stringify(dropped)} }); backupButton(${JSON.stringify(goneFile('片子.mp4', v))}, S.me.id)`);
+  assert.match(button({ backup: true, holders: ['<小乙>', '小丙'] }), /data-vtool="tell" title="告诉&lt;小乙&gt;、小丙[^]*通知/);
+  assert.match(button({ old: true, holders: ['小乙'] }), /data-vtool="tell"/);
+  assert.match(button({ backup: true, holders: ['小乙'] }, ['片子.mp4']), /<button disabled title="已通知小乙[^]*已通知/);
+  for (const v of [{}, { backup: true, holders: [] }, { holders: ['小乙'] }, { backup: true, missing: true, holders: ['小乙'] }]) assert.equal(button(v), '', JSON.stringify(v));
+});
+
+test('通知清理：先提醒可能是误删，确认了才发', async () => {
+  const { run } = load();
+  run(`const posts=[], toasts=[], asked=[]; api=async(p,o)=>{posts.push([p,JSON.parse(o.body).fps.join()]);return{}}; refresh=async()=>{}; toast=(t)=>toasts.push(t);
+    let yes=false; askConfirm=async(...a)=>{asked.push(a); return yes}; cur={owner:S.me.id,fp:'x'}; findVideo=()=>({v:${JSON.stringify(goneFile('片子.mp4', { backup: true, holders: ['小乙'] }))}})`);
+  await run('tellHolders()');
+  assert.equal(run('posts.length'), 0, '点了取消');
+  assert.match(run('asked[0].at(-1).warn'), /误删/);
+  run('yes=true');
+  await run('tellHolders()');
+  assert.deepEqual(JSON.parse(run('JSON.stringify(posts)')), [['/api/p/甲/gone/drop', 'x']]);
+  assert.equal(run('toasts.join()'), '已通知小乙');
+});
+
 test('误删和清理的窗口：只处理勾选的，发给打开窗口时的项目，名字都转义', async () => {
   const { run, el } = load();
   run(`const posts=[]; api=async(p,o)=>{const {fps}=JSON.parse(o.body);posts.push([p,fps.join()]);return{n:fps.length}}; refresh=async()=>{}; const toasts=[]; toast=(t)=>toasts.push(t);
@@ -2330,7 +2352,7 @@ test('从资产库切换回来，不用再选项目，接着看刚才的文件�
 });
 
 test('资产库还没开放时，左上角只是程序的名字；开放以后换成能点的 logo', () => {
-  assert.match(web('index.html'), /<div id="brand" class="brand">局域网审片<\/div>\s*<button id="btn-assets"[^>]* hidden>MOREnMO<\/button>/);
+  assert.match(web('index.html'), /<div id="brand" class="brand">资产与审片<\/div>\s*<button id="btn-assets"[^>]* hidden>MOREnMO<\/button>/);
   const { run, el } = load();
   for (const library of [false, true, false]) {
     run(`S.library = ${library}; showBrand()`);

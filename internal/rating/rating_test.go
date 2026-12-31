@@ -115,7 +115,7 @@ func started(t *testing.T, n, moods int, owners ...string) *Engine {
 	return e
 }
 
-// 开放条件：至少 4 个人各有 6 个能评的角色；开了就不关。
+// 开放条件：至少 2 个人各有 3 个能评的角色；开了就不关。
 func TestOpening(t *testing.T) {
 	e := engine(t)
 	pics, looks := cast(6, 1)
@@ -126,7 +126,7 @@ func TestOpening(t *testing.T) {
 		must(t, err)
 		return b
 	}
-	for i, p := range people[:4] {
+	for i, p := range people[:openVoters] {
 		if b := board("甲"); len(b.Duels) != 0 {
 			t.Fatalf("才 %d 个人来过，不该出题", i)
 		}
@@ -135,22 +135,22 @@ func TestOpening(t *testing.T) {
 	if b := board("甲"); len(b.Duels) != 2 || b.Fresh != 12 || b.View != 1000 {
 		t.Fatalf("%+v", b)
 	}
-	// 7 个角色由 4 个人平均创建：每个人能评的不够 6 个
+	// 5 个角色由两个人平均创建：有一个人能评的不够 3 个
 	e = engine(t)
-	pics, looks = cast(7, 0, people[:4]...)
-	for _, p := range people[:4] {
+	pics, looks = cast(5, 0, people[:2]...)
+	for _, p := range people[:2] {
 		must(t, e.Join(p, noon))
 	}
 	must(t, e.SetPics(pics, looks, noon))
 	if len(e.open) != 0 {
 		t.Error("每人能评的不够")
 	}
-	pics, looks = cast(8, 0, people[:4]...)
+	pics, looks = cast(6, 0, people[:2]...)
 	must(t, e.SetPics(pics, looks, noon))
 	if e.open[headIn] == 0 || e.open[moodIn] != 0 {
-		t.Error("每人能评 6 个就开放，各池各算：", e.open)
+		t.Error("每人能评 3 个就开放，各池各算：", e.open)
 	}
-	pics, looks = cast(3, 0)
+	pics, looks = cast(2, 0)
 	must(t, e.SetPics(pics, looks, noon))
 	if b := board("戊"); len(b.Duels) == 0 {
 		t.Error("开了就不再关")

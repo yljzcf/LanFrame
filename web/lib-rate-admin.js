@@ -56,7 +56,7 @@ function raOverview(s) {
       ${big('有效票', s.valid.toLocaleString(), s.valid < REVIEW_AT ? `离 1,000 票复核还差 ${REVIEW_AT - s.valid}` : '已满 1,000 票，可以复核一次了')}${big('没计分的', s.invalid.toLocaleString())}
       ${big('参加的人', s.people.length)}${big('上架到正式', s.grow ? `${s.grow.toFixed(1)} 天` : '—', '平均')}${big('一周没人评', quiet, '还没正式的图')}</div></section>
     <h2>各池</h2>${table(['池', '出题', '角色', '图', '评测中', '暂定', '正式', '每张平均', '都不喜欢'], s.pools.map((p) => cells([poolName(p.pool), p.open ? '<span class="ok">已开始</span>' : '<span class="dim">人或角色还不够</span>', p.chars, p.pics, p.testing, p.trial, p.formal, `${p.mean.toFixed(1)} 场`, percent(p.none)])), '还没有能评分的图')}
-    <p class="dim">至少 4 个打开过评分页的人，各有 6 个以上能评的角色，这个池才开始出题，开始以后不再停。</p>
+    <p class="dim">至少 2 个打开过评分页的人，各有 3 个以上能评的角色，这个池才开始出题，开始以后不再停。要有 3 个人评，每人能评的角色有 4 个以上，才会出分数。</p>
     <h2>每天</h2>${table(['日期', '参加的人', '有效票', '没计分的'], s.days.map((d) => cells([d.day, d.people, d.valid, d.invalid])), '还没有人评过')}
     ${reasons.length ? `<h2>没计分的原因</h2>${table(['原因', '次数'], reasons.map(([why, n]) => cells([esc(why), n])))}` : ''}
     ${fails.length ? `<h2>加载失败的图</h2>${table(['图', '次数'], fails.map(([id, n]) => cells([picCell(id), n])))}` : ''}`;

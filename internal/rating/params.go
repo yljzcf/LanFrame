@@ -28,11 +28,12 @@ func Defaults() Params {
 	return Params{MinView: 1000, PairGap: 30, PerDay: 1, FailSkip: 3, Recent: 5, HeadShare: 40, BodyShare: 30, Decay: 5, Floor: 5, Clamp: 1, ProvN: 3, ProvM: 3, FormN: 3, FormM: 5}
 }
 
-// 开始出题要的条件：至少这么多人，各有这么多个能评的角色。只看一共有几个角色的话，
-// 自己创建的不能评，人少时可能一个月都没有一张能转正式。
+// 开始出题要的条件：至少这么多人，各有这么多个能评的角色。原来是 4 个人、6 个角色，2026-12-31 用户放低了，先让大家用起来。
+// 出题早不等于出分早：上榜要 3 个人各评满 3 场，同一对 30 天只出一次，所以一个池里每人能评的角色有 4 个以上才上得了榜，
+// 有 6 个以上才转得了正式，见 Params。
 const (
-	openVoters = 4
-	openChars  = 6
+	openVoters = 2
+	openChars  = 3
 )
 
 func (p Params) Check() error {

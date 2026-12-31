@@ -299,16 +299,51 @@ test('文件链接：还在打开、检查、读取时接着等，等不到了�
   assert.match(why('S.peers[0].online=false').text, /小乙 现在不在线/);
 });
 
-test('复制的链接说明用的是哪个地址，有别的地址时另带一个；没连上局域网时不复制', async () => {
+test('复制的链接是一行：介绍和短网址；管理员的电脑不在线时用长的；没连上局域网时不复制', async () => {
   const { run, el } = load();
-  run(`let copied=''; navigator.clipboard={writeText:async(t)=>{copied=t}}; S.port=28380; S.addrs=['192.168.1.6','10.0.0.6']; S.project.code='春天 0001'`);
+  run(`let copied='', sent=[], online=true; navigator.clipboard={writeText:async(t)=>{copied=t}}; S.port=28380; S.addrs=['192.168.1.6','10.0.0.6']; S.project.code='春天 0001'; S.project.linkRef='r1';
+    api=async(u,o)=>{const b=typeof o.body==='string'?JSON.parse(o.body):o.body; sent.push([u,b]); if(!online) throw Error('不在线'); return {code:b.v?'k7m2xq':''}}`);
   await run(`shareProject('甲')`);
-  assert.match(run('copied'), /小甲 邀请你加入项目「甲」：\nhttp:\/\/192\.168\.1\.6:28380\/#c=[^\n]+\n打不开的话换这个：http:\/\/10\.0\.0\.6:28380\/#c=/);
-  assert.match(el('#toast').textContent, /地址 192\.168\.1\.6[^]*只发给要加入的人/);
+  assert.equal(run('copied'), `小甲邀请你加入「甲」：http://MOREnMO.local/j#${encodeURIComponent('春天 0001')}`);
+  assert.equal(run('JSON.stringify(sent)'), '[["/api/short-link",{}]]', '加入码不发出去');
+  assert.match(el('#toast').textContent, /只发给要加入的人/);
+  run(`cur={fp:'fp',owner:'b',name:'片段.mp4',kind:'image'}`);
+  await run('shareVideo()');
+  assert.equal(run('copied'), '小甲给你分享了「片段」：http://MOREnMO.local/k7m2xq');
+  assert.equal(run('JSON.stringify(sent[1][1])'), '{"v":"fp","o":"b","n":"甲","p":"r1","k":"image"}');
+  run('online=false');
+  await run('shareVideo()');
+  assert.match(run('copied'), /^小甲给你分享了「片段」：http:\/\/192\.168\.1\.6:28380\/#v=fp&o=b&n=[^\n]+$/);
   run(`S.addrs=[]; copied=''`);
   await run(`shareProject('甲')`);
   assert.equal(run('copied'), '');
   assert.match(el('#dialog-box').innerHTML, /没连上局域网/);
+});
+
+test('邀请的短链接在浏览器里转成程序认得的写法，加入码里有特殊字符也不会断开', () => {
+  const ctx = vm.createContext({ URLSearchParams });
+  new vm.Script(web('join.js'), { filename: 'join.js' }).runInContext(ctx);
+  const code = (hash) => { ctx.hash = hash; return new URLSearchParams(vm.runInContext('joinTarget("http://localhost:28380/", hash)', ctx).split('#')[1]).get('c'); };
+  assert.equal(code('#abc123'), 'abc123');
+  assert.equal(code(`#${encodeURIComponent('春天=1&2')}`), '春天=1&2');
+  assert.equal(code('#100%off'), '100%off');
+  assert.equal(vm.runInContext('joinTarget("http://localhost:28380/", "")', ctx), 'http://localhost:28380/');
+});
+
+test('上下键切换左侧文件：按看到的顺序，到头就停；打字、写批注、开着窗口时不管', () => {
+  const { run } = load();
+  run(`let picked=[]; const row=(fp,on)=>({dataset:{owner:'b',fp},classList:{contains:()=>on===fp}}); let on=''; cur=null;
+    document.querySelectorAll=(s)=>/video-item/.test(s)?['x','坏','y'].map((fp)=>row(fp,on)):[]; selectVideo=(o,fp)=>{ if(fp==='坏') return false; picked.push(fp); on=fp; return true; };`);
+  const press = (key, more = {}) => run('(e) => document.fire("keydown", e)')({ key, preventDefault() {}, target: { matches: () => false, closest: () => null }, ...more });
+  const picked = () => run('picked.join()');
+  press('ArrowDown'); assert.equal(picked(), 'x', '没在看时从头开始');
+  press('ArrowDown'); assert.equal(picked(), 'x,y', '打不开的跳过去');
+  press('ArrowDown'); assert.equal(picked(), 'x,y');
+  press('ArrowUp'); assert.equal(picked(), 'x,y,x');
+  press('ArrowDown', { target: { matches: () => true, closest: () => null } });
+  press('ArrowDown', { metaKey: true });
+  run('editor={}'); press('ArrowDown'); run('editor=null');
+  assert.equal(picked(), 'x,y,x');
 });
 
 test('按 IP 连上以后说清楚差哪一步', () => {
@@ -2306,7 +2341,7 @@ test('切走后忽略迟到的清理结果，自动备份只统计本项目受�
 test('从其他项目复制邀请只取目标项目概况，文件提示按实际来源说明', async () => {
   const {run, el} = load();
   run(`S.projects=[{id:'乙',name:'演示',code:'abcdef'}]; let copied=null,requests=0;
-    api=async()=>{requests++}; copyLink=async p=>copied=p; renderVideos()`);
+    api=async()=>{requests++}; copyLink=async(_,p)=>copied=p; renderVideos()`);
   await run("shareProject('乙')");
   assert.equal(run('requests'), 0);
   assert.equal(run('copied.n+" "+copied.c'),'演示 abcdef');

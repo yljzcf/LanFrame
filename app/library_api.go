@@ -50,11 +50,13 @@ const (
 	maxImageFile = 200 << 20
 	maxStaged    = 5000
 	firstLook    = "日常" // 第一套造型没起名时叫什么
+	maxPics      = 200  // 一套造型最多几张图
 	maxAssetName = 60
 )
 
 var (
 	genders = []string{"男", "女", "非人", "其他"}
+	places  = []string{"室内", "室外"} // 场景的，和性别放在同一栏
 	styles  = []string{"写实", "非写实"}
 )
 
@@ -76,6 +78,7 @@ type assetView struct {
 	ID        string         `json:"id"`
 	Code      string         `json:"code"` // 四位编码，写在链接里
 	Name      string         `json:"name"`
+	Scene     bool           `json:"scene,omitempty"` // 是场景，gender 是室内、室外
 	Gender    string         `json:"gender"`
 	Style     string         `json:"style"`
 	Age       int            `json:"age"`
@@ -104,6 +107,8 @@ type lookView struct {
 	Asset     string                    `json:"asset"`
 	Name      string                    `json:"name"`
 	Tags      []string                  `json:"tags"`
+	Prompt    string                    `json:"prompt,omitempty"` // 场景变体的提示词
+	PromptZh  string                    `json:"promptZh,omitempty"`
 	Files     map[string][]library.File `json:"files"`
 	Owner     string                    `json:"owner"`
 	OwnerName string                    `json:"ownerName"`
@@ -149,6 +154,7 @@ type libraryView struct {
 	OS       string         `json:"os"`
 	Low      bool           `json:"low"`         // 磁盘快满了，自动存的停下了
 	Sight    bool           `json:"sight"`       // 这台电脑能认图，见 sight.go
+	Describe bool           `json:"describe"`    // 能看图写标签：自己能写，或者管理员的电脑在线，见 describe.go
 	Notice   string         `json:"notice"`      // 要告诉用户、看过就收起来的话，和审片顶部的是同一句，见 notice.go
 	AdminOn  bool           `json:"adminOnline"` // 管理员的电脑在线
 	Assets   []assetView    `json:"assets"`
@@ -208,6 +214,7 @@ func (a *App) libraryView() *libraryView {
 		}
 	}
 	v.AdminOn = online[libraryAdmin]
+	v.Describe = a.describer.sees() || v.AdminOn && !a.isLibraryAdmin()
 	for _, pj := range a.active() {
 		b := projectBrief{Ref: pj.linkRef(), Name: pj.config().Name, PID: pj.id, Active: true, People: []string{v.Me.Name}}
 		for _, p := range pj.peers() {
@@ -241,7 +248,7 @@ func (a *App) libraryView() *libraryView {
 	}
 	for _, x := range s.Shown() {
 		av := assetView{
-			ID: x.ID, Code: x.Code, Name: x.Name, Gender: x.Gender, Style: x.Style, Age: x.Age, Voice: x.Voice, Tags: orEmpty(x.Tags), Voices: orEmpty(x.Voices),
+			ID: x.ID, Code: x.Code, Name: x.Name, Scene: x.Scene, Gender: x.Gender, Style: x.Style, Age: x.Age, Voice: x.Voice, Tags: orEmpty(x.Tags), Voices: orEmpty(x.Voices),
 			Owner: x.Owner, OwnerName: name(x.Owner, x.OwnerName), Created: x.Created, Updated: x.Updated,
 			CanEdit: s.CanEdit(me, x.Owner), Mine: s.Uploaded(me, x.ID), Projects: orEmpty(using[x.ID]),
 			Holders: []holderView{}, Safe: s.Safe(x.ID), Saves: x.Saves, Auto: a.keeps(s, x),
@@ -276,7 +283,7 @@ func (a *App) libraryView() *libraryView {
 		v.Assets = append(v.Assets, av)
 		for _, k := range s.LooksOf(x.ID) {
 			lv := lookView{
-				ID: k.ID, Asset: x.ID, Name: k.Name, Tags: orEmpty(k.Tags), Files: map[string][]library.File{},
+				ID: k.ID, Asset: x.ID, Name: k.Name, Tags: orEmpty(k.Tags), Prompt: k.Prompt, PromptZh: k.PromptZh, Files: map[string][]library.File{},
 				Owner: k.Owner, OwnerName: name(k.Owner, k.OwnerName), Created: k.Created, Updated: k.Updated,
 				CanEdit: s.CanEditLook(me, k), Mine: k.Owner == me,
 			}
@@ -411,16 +418,19 @@ type assetBody struct {
 	Projects []string       `json:"projects"` // 新建时一起选用到这些项目
 	Owner    string         `json:"owner"`    // 管理员新建时可以直接写成别人的
 	Updated  int64          `json:"updated"`  // 修改时，网页看到的是哪一版
+	Scene    bool           `json:"scene"`    // 只在新建时用：建的是场景
 	Ask      bool           `json:"ask"`      // 名字有人用时，请对方让出来，见 library_names.go
 }
 
 type lookBody struct {
-	Asset   string                    `json:"asset"`
-	Name    string                    `json:"name"`
-	Tags    []string                  `json:"tags"`
-	Files   map[string][]library.File `json:"files"`
-	Owner   string                    `json:"owner"` // 管理员新增时可以直接写成别人的
-	Updated int64                     `json:"updated"`
+	Asset    string                    `json:"asset"`
+	Name     string                    `json:"name"`
+	Tags     []string                  `json:"tags"`
+	Prompt   string                    `json:"prompt"` // 场景变体的提示词
+	PromptZh string                    `json:"promptZh"`
+	Files    map[string][]library.File `json:"files"`
+	Owner    string                    `json:"owner"` // 管理员新增时可以直接写成别人的
+	Updated  int64                     `json:"updated"`
 }
 
 var errChanged = errors.New("刚刚有人改过这条内容，已为你刷新，请确认后再保存")
@@ -436,16 +446,21 @@ func checkText(label, s string, limit int, must bool) (string, error) {
 	return store.CleanName(s, limit), nil
 }
 
-func (a *App) fillAsset(d *library.AssetData, b assetBody) (err error) {
-	if d.Name, err = checkText("资产名", b.Name, maxAssetName, true); err != nil {
+func (a *App) fillAsset(d *library.AssetData, b assetBody, scene bool) (err error) {
+	label, traits, lack := "资产名", genders, "请选择性别"
+	if scene {
+		label, traits, lack = "场景名", places, "请选择室内或室外"
+		b.Age, b.Voice, b.Voices = 0, "", nil
+	}
+	if d.Name, err = checkText(label, b.Name, maxAssetName, true); err != nil {
 		return err
 	}
 	if d.Voice, err = checkText("声线", b.Voice, 100, false); err != nil {
 		return err
 	}
 	switch {
-	case !slices.Contains(genders, b.Gender):
-		return errors.New("请选择性别")
+	case !slices.Contains(traits, b.Gender):
+		return errors.New(lack)
 	case !slices.Contains(styles, b.Style):
 		return errors.New("请选择画风")
 	case b.Age < 0 || b.Age > 9999:
@@ -459,9 +474,22 @@ func (a *App) fillAsset(d *library.AssetData, b assetBody) (err error) {
 }
 
 // fillLook 把网页交来的造型填进 d，是资产 id 的。这项资产现在有的图可以沿用。
-func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookBody) (err error) {
+func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookBody, scene bool) (err error) {
 	has, before := s.FilesOf(id), d.Files
-	if d.Name, err = checkText("造型名", b.Name, 80, true); err != nil {
+	label := "造型名"
+	if scene { // 变体里的图都在一起，不分图位，第一张是封面
+		label, b.Files = "变体名", map[string][]library.File{"mood": b.Files["mood"]}
+		if len(b.Files["mood"]) == 0 {
+			return errors.New("请上传一张图")
+		}
+		if d.Prompt, err = checkText("提示词", b.Prompt, library.MaxPrompt, false); err != nil {
+			return err
+		}
+		if d.PromptZh, err = checkText("提示词", b.PromptZh, library.MaxPrompt, false); err != nil {
+			return err
+		}
+	}
+	if d.Name, err = checkText(label, b.Name, 80, true); err != nil {
 		return err
 	}
 	d.Tags, d.Files = b.Tags, map[string][]library.File{}
@@ -477,7 +505,7 @@ func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookB
 		if d.Files[slot.Key], err = a.known(has, list); err != nil {
 			return err
 		}
-		if err := onlyHere(s, id, slot.Key, before[slot.Key], list); err != nil {
+		if err := onlyHere(s, id, slot.Key, before[slot.Key], list, scene); err != nil {
 			return err
 		}
 		n += len(list)
@@ -485,14 +513,15 @@ func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookB
 	if len(d.Files["headFront"])+len(d.Files["mood"]) == 0 {
 		return errors.New("每套造型至少保留一张头部正视图或氛围图")
 	}
-	if n > 200 {
-		return errors.New("一套造型最多 200 张图")
+	if n > maxPics {
+		return errTooMany
 	}
 	return nil
 }
 
 // onlyHere：头部正视图、氛围图和全身图要评分，同一张图不能同时放在两项资产的同一种图位里。已经放着的不管。
-func onlyHere(s *library.State, id, slot string, before, list []library.File) error {
+// 场景只和场景比，角色只和角色比。
+func onlyHere(s *library.State, id, slot string, before, list []library.File, scene bool) error {
 	if slot != "headFront" && slot != "mood" && slot != "bodyTurn" {
 		return nil
 	}
@@ -503,7 +532,7 @@ func onlyHere(s *library.State, id, slot string, before, list []library.File) er
 		}
 		for _, other := range s.Users(f.Hash) {
 			x := s.Assets[other]
-			if other == id {
+			if other == id || x.Scene != scene {
 				continue
 			}
 			for _, l := range s.LooksOf(other) {
@@ -539,6 +568,16 @@ func (a *App) ownerOf(id string) (string, error) {
 	return id, nil
 }
 
+// sceneFree：同一个场景只建一个，光线、布置不同的是它的变体。
+func sceneFree(s *library.State, id, name string) error {
+	for _, x := range s.Shown() {
+		if x.Scene && x.ID != id && library.NameKey(x.Name) == library.NameKey(name) {
+			return fmt.Errorf("已经有「%s」这个场景了，请到里面新增变体，或者换个名字", x.Name)
+		}
+	}
+	return nil
+}
+
 func (a *App) createAsset(b assetBody) (id, look string, err error) {
 	me := a.me().ID
 	look = library.NewLookID(me)
@@ -549,19 +588,29 @@ func (a *App) createAsset(b assetBody) (id, look string, err error) {
 			return nil, err
 		}
 		d := library.AssetData{Owner: owner, OwnerName: a.personName(s, owner)}
-		if err := a.fillAsset(&d, b); err != nil {
+		if err := a.fillAsset(&d, b, b.Scene); err != nil {
 			return nil, err
 		}
-		ask, err := a.settleName(s, id, &d, b.Ask)
+		var ask []library.Change
+		first := firstLook
+		if b.Scene {
+			first, err = library.FirstVariant, sceneFree(s, id, d.Name)
+		} else {
+			ask, err = a.settleName(s, id, &d, b.Ask)
+		}
 		if err != nil {
 			return nil, err
 		}
-		b.Look.Name = cmp.Or(strings.TrimSpace(b.Look.Name), firstLook)
+		b.Look.Name = cmp.Or(strings.TrimSpace(b.Look.Name), first)
 		k := library.LookData{Asset: id, Owner: owner, OwnerName: d.OwnerName}
-		if err := a.fillLook(s, id, &k, b.Look); err != nil {
+		if err := a.fillLook(s, id, &k, b.Look, b.Scene); err != nil {
 			return nil, err
 		}
-		out := append([]library.Change{{Kind: library.KindAsset, Key: id, Data: d}, {Kind: library.KindLook, Key: look, Data: k}}, ask...)
+		kind := library.KindAsset
+		if b.Scene {
+			kind = library.KindScene
+		}
+		out := append([]library.Change{{Kind: kind, Key: id, Data: d}, {Kind: library.KindLook, Key: look, Data: k}}, ask...)
 		for _, p := range b.Projects {
 			to, err := a.targetIn(s, p)
 			if err != nil {
@@ -618,8 +667,9 @@ func (a *App) pick(to pickTarget, asset string, on bool) library.Change {
 }
 
 var (
+	errTooMany = fmt.Errorf("一套最多 %d 张图", maxPics)
 	errNoAsset = errors.New("这项资产已经不在了，请刷新")
-	errNoLook  = errors.New("这套造型已经不在了，请刷新")
+	errNoLook  = errors.New("这一套已经不在了，请刷新")
 	errNotMine = errors.New("只有创建人和管理员可以修改")
 	errAdmin   = errors.New("只有管理员可以操作")
 )
@@ -650,17 +700,22 @@ func (a *App) editAsset(id string, b assetBody) error {
 			return nil, errChanged
 		}
 		d := x.AssetData
-		if err := a.fillAsset(&d, b); err != nil {
+		if err := a.fillAsset(&d, b, x.Scene); err != nil {
 			return nil, err
 		}
 		var ask []library.Change
 		if d.Name != x.Name {
 			var err error
-			if ask, err = a.settleName(s, id, &d, b.Ask); err != nil {
+			if x.Scene {
+				err = sceneFree(s, id, d.Name)
+			} else {
+				ask, err = a.settleName(s, id, &d, b.Ask)
+			}
+			if err != nil {
 				return nil, err
 			}
 		}
-		return append([]library.Change{{Kind: library.KindAsset, Key: id, Data: d}}, ask...), nil
+		return append([]library.Change{{Kind: x.Kind(), Key: id, Data: d}}, ask...), nil
 	})
 }
 
@@ -668,7 +723,8 @@ func (a *App) addLook(b lookBody) (id string, err error) {
 	me := a.me().ID
 	id = library.NewLookID(me)
 	err = a.libCommit(func(s *library.State) ([]library.Change, error) {
-		if shownAsset(s, b.Asset) == nil {
+		x := shownAsset(s, b.Asset)
+		if x == nil {
 			return nil, errNoAsset
 		}
 		owner, err := a.ownerOf(b.Owner)
@@ -676,7 +732,7 @@ func (a *App) addLook(b lookBody) (id string, err error) {
 			return nil, err
 		}
 		d := library.LookData{Asset: b.Asset, Owner: owner, OwnerName: a.personName(s, owner)}
-		if err := a.fillLook(s, b.Asset, &d, b); err != nil {
+		if err := a.fillLook(s, b.Asset, &d, b, x.Scene); err != nil {
 			return nil, err
 		}
 		return []library.Change{{Kind: library.KindLook, Key: id, Data: d}}, nil
@@ -691,12 +747,12 @@ func (a *App) editLook(id string, b lookBody) error {
 		case l == nil:
 			return nil, errNoLook
 		case !s.CanEditLook(a.me().ID, l):
-			return nil, errors.New("只有资产创建人、这套造型的上传人和管理员可以修改")
+			return nil, errors.New("只有创建人、上传人和管理员可以修改")
 		case b.Updated != 0 && b.Updated != l.Updated:
 			return nil, errChanged
 		}
 		d := l.LookData
-		if err := a.fillLook(s, l.Asset, &d, b); err != nil {
+		if err := a.fillLook(s, l.Asset, &d, b, s.Assets[l.Asset].Scene); err != nil {
 			return nil, err
 		}
 		return []library.Change{{Kind: library.KindLook, Key: id, Data: d}}, nil
@@ -834,7 +890,7 @@ func (a *App) purge(id string) error {
 			case !s.CanEditLook(me, l):
 				return nil, errNotYours
 			case len(s.LooksOf(l.Asset)) == 1:
-				return nil, errors.New("这是最后一套造型，请直接删除整项资产")
+				return nil, errors.New("只剩这一套了，请直接删除整项")
 			}
 		} else {
 			x := shownAsset(s, id)
@@ -857,6 +913,105 @@ func (a *App) purge(id string) error {
 }
 
 var errNotYours = errors.New("只有创建人和管理员可以删除")
+
+// mergeScenes 把几个场景并成一个，不用重传：together 时图都加进变体 look，否则各自的变体搬过来。标签合在一起，并完的删掉。
+func (a *App) mergeScenes(into, look string, from []string, together bool) error {
+	me := a.me().ID
+	return a.libCommit(func(s *library.State) ([]library.Change, error) {
+		x := shownAsset(s, into)
+		if x == nil || !x.Scene {
+			return nil, errNoAsset
+		}
+		if !s.CanEdit(me, x.Owner) {
+			return nil, errNotMine
+		}
+		l := shownLook(s, look)
+		if together && (l == nil || l.Asset != into) {
+			return nil, errNoLook
+		}
+		d := x.AssetData
+		d.Tags = slices.Clone(d.Tags)
+		var pics []library.File
+		if together {
+			pics = slices.Clone(l.Files["mood"])
+		}
+		names := map[string]bool{}
+		for _, k := range s.LooksOf(into) {
+			names[library.NameKey(k.Name)] = true
+		}
+		var moved, out []library.Change
+		for _, id := range from {
+			y := shownAsset(s, id)
+			switch {
+			case y == nil || !y.Scene:
+				return nil, errNoAsset
+			case id == into:
+				return nil, errors.New("不能和自己合并")
+			case !s.CanEdit(me, y.Owner):
+				return nil, fmt.Errorf("「%s」是 %s 的，只有创建人和管理员可以合并", y.Name, a.personName(s, y.Owner))
+			}
+			rest := slices.DeleteFunc(slices.Clone(y.Tags), func(t string) bool { return slices.Contains(d.Tags, t) })
+			for _, k := range s.LooksOf(id) {
+				if together {
+					for _, f := range k.Files["mood"] {
+						if !slices.ContainsFunc(pics, func(p library.File) bool { return p.Hash == f.Hash }) {
+							pics = append(pics, f)
+						}
+					}
+					rest = append(rest, k.Tags...)
+					continue
+				}
+				v := k.LookData
+				v.Asset, v.Tags = into, append(slices.Clone(k.Tags), rest...) // 只有它有的标签跟着变体走
+				for n := 2; names[library.NameKey(v.Name)]; n++ {
+					v.Name = fmt.Sprintf("%s %d", k.Name, n)
+				}
+				names[library.NameKey(v.Name)] = true
+				moved = append(moved, library.Change{Kind: library.KindLook, Key: library.NewLookID(me), Data: v})
+			}
+			if together {
+				d.Tags = append(d.Tags, rest...)
+			}
+			using, err := a.swapPicks(s, id, into)
+			if err != nil {
+				return nil, err
+			}
+			out = append(append(out, using...), library.Change{Kind: library.KindPurge, Key: id, Data: library.PurgeData{On: true}})
+		}
+		switch {
+		case len(out) == 0:
+			return nil, errors.New("请选择要并进来的场景")
+		case len(pics) > maxPics:
+			return nil, errTooMany
+		case together:
+			k := l.LookData
+			k.Files = map[string][]library.File{"mood": pics}
+			moved = []library.Change{{Kind: x.Kind(), Key: into, Data: d}, {Kind: library.KindLook, Key: look, Data: k}}
+		}
+		return append(moved, out...), nil
+	})
+}
+
+// swapPicks 让正在用资产 old 的项目改用 into。
+func (a *App) swapPicks(s *library.State, old, into string) (out []library.Change, err error) {
+	for ref, assets := range s.Picked(a.validPick()) {
+		name, ok := assets[old]
+		if !ok {
+			continue
+		}
+		to, err := a.targetIn(s, ref)
+		if err != nil {
+			if !a.isLibraryAdmin() {
+				return nil, fmt.Errorf("项目「%s」正在用「%s」，请先从项目里移出，或者请管理员合并", cmp.Or(a.refName(ref), name), s.Assets[old].Name)
+			}
+			continue
+		}
+		if _, has := assets[into]; !has {
+			out = append(out, a.pick(to, into, true))
+		}
+	}
+	return out, nil
+}
 
 // refName 是自己参加的项目现在的名称。
 func (a *App) refName(ref string) string {
@@ -898,7 +1053,7 @@ func (a *App) giveTo(ids []string, owner string) error {
 			}
 			d := x.AssetData
 			d.Owner, d.OwnerName = owner, name
-			out = append(out, library.Change{Kind: library.KindAsset, Key: id, Data: d})
+			out = append(out, library.Change{Kind: x.Kind(), Key: id, Data: d})
 		}
 		return out, nil
 	})
@@ -1142,15 +1297,17 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		return nil, a.editLook(r.PathValue("id"), b)
 	})
 	type small struct {
-		On      bool `json:"on"`
-		Stop    bool
-		IDs     []string `json:"ids"`
-		Owner   string   `json:"owner"`
-		Project string   `json:"project"`
-		Add     []string `json:"add"`
-		Remove  []string `json:"remove"`
-		Name    string   `json:"name"`
-		Gone    bool     `json:"gone"`
+		On       bool `json:"on"`
+		Stop     bool
+		IDs      []string `json:"ids"`
+		Owner    string   `json:"owner"`
+		Project  string   `json:"project"`
+		Add      []string `json:"add"`
+		Remove   []string `json:"remove"`
+		Name     string   `json:"name"`
+		Gone     bool     `json:"gone"`
+		Look     string   `json:"look"`
+		Together bool     `json:"together"`
 	}
 	act := func(path string, h func(id string, b small) error) {
 		post(path, func(r *http.Request, body *bytes.Reader) (any, error) {
@@ -1170,6 +1327,7 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 	act("gone/{id}", func(id string, b small) error { defer a.checkInbox(); return a.answerGone(id, b.On) })
 	act("purge/{id}", func(id string, _ small) error { return a.purge(id) })
 	act("owner", func(_ string, b small) error { return a.giveTo(b.IDs, b.Owner) })
+	act("merge/{id}", func(id string, b small) error { return a.mergeScenes(id, b.Look, b.IDs, b.Together) })
 	act("picks", func(_ string, b small) error { return a.pickAssets(b.Project, b.Add, b.Remove) })
 	post("old", func(_ *http.Request, body *bytes.Reader) (any, error) {
 		b, err := decode[small](body)

@@ -147,7 +147,8 @@ func (a *App) tellGroup(s *library.State) {
 func dropText(s *library.State, m library.Removed) (title string, lines []string) {
 	title, kind, asset := "有资产被删除", "资产", m.Target
 	if l := s.Looks[m.Target]; l != nil {
-		title, kind, asset = "有造型被删除", "造型", l.Asset
+		kind, asset = s.Assets[l.Asset].Part(), l.Asset
+		title = "有" + kind + "被删除"
 	}
 	lines = []string{fmt.Sprintf("%s 从资产库里删除了%s「%s」", m.ByName, kind, m.Name)}
 	if projects := usedBy(s, asset); len(projects) > 0 {
@@ -264,6 +265,7 @@ func (a *App) libraryAdminAPI(api *http.ServeMux, post func(string, func(*http.R
 		}
 		writeJSON(w, a.libraryLog())
 	})
+	api.HandleFunc("GET /api/library/devices", a.apiDevices)
 	api.HandleFunc("GET /api/library/storage", func(w http.ResponseWriter, r *http.Request) {
 		v, err := a.libraryStorage()
 		if err != nil {

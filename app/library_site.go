@@ -108,13 +108,9 @@ func (a *App) siteRoutes() http.Handler {
 		servePage(w, "home.html")
 	})
 	// 装程序的引导页在程序自己的端口上，见 guide.go
-	mux.HandleFunc("GET /install", func(w http.ResponseWriter, r *http.Request) {
-		host, _, err := net.SplitHostPort(r.Host)
-		if err != nil {
-			host = r.Host
-		}
-		http.Redirect(w, r, "http://"+net.JoinHostPort(host, strconv.Itoa(a.port))+"/", http.StatusFound)
-	})
+	mux.HandleFunc("GET /install", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, a.guideAt(r), http.StatusFound) })
+	mux.HandleFunc("GET /{code}", a.openShort) // 见 links.go
+	mux.HandleFunc("GET /j", a.openInvite)
 	mux.Handle("GET /review", http.RedirectHandler("/install", http.StatusFound)) // 审片要装程序
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(web.FS)))
 	mux.HandleFunc("GET /favicon.png", favicon)

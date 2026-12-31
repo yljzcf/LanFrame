@@ -385,7 +385,11 @@ func (a *App) callAdmin(ctx context.Context, admin Device, path, op string, body
 	if err != nil {
 		return nil, err
 	}
-	return a.libRequest(ctx, a.client, http.MethodPost, admin, path, http.Header{"Content-Type": {"application/json"}}, bytes.NewReader(data))
+	client := a.client
+	if strings.HasPrefix(op, "describe-") {
+		client = a.describer.client
+	}
+	return a.libRequest(ctx, client, http.MethodPost, admin, path, http.Header{"Content-Type": {"application/json"}}, bytes.NewReader(data))
 }
 
 // ownPhone 是管理员给自己绑手机。
@@ -423,12 +427,16 @@ func (a *App) answerRate(w http.ResponseWriter, who, op string, body []byte) {
 
 // checkCall 在管理员的电脑上核对同事送来的请求：签名、时间，还有是不是用过。不对的已经回了，返回空的。
 func (a *App) checkCall(w http.ResponseWriter, r *http.Request, op string) *rateCall {
+	return a.checkBigCall(w, r, op, 2*maxRateBody)
+}
+
+func (a *App) checkBigCall(w http.ResponseWriter, r *http.Request, op string, limit int64) *rateCall {
 	if !a.isLibraryAdmin() {
 		httpErr(w, errAdmin, http.StatusForbidden)
 		return nil
 	}
 	var c rateCall
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxRateBody)).Decode(&c); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit)).Decode(&c); err != nil {
 		httpErr(w, rating.ErrVote, http.StatusBadRequest)
 		return nil
 	}

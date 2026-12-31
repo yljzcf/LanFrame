@@ -27,6 +27,9 @@ function scoresDialog(id) {
 }
 acts.scores = (el) => scoresDialog(el.dataset.look);
 
+// wordsOf：场景和角色共用一套界面，叫法不一样
+const wordsOf = (a) => (a.scene ? { name: '场景名', trait: '室内外', part: '变体', unit: '个变体', one: '这个变体' } : { name: '资产名', trait: '性别', part: '造型', unit: '套造型', one: '这套造型' });
+
 function assetPage(id) {
   const a = S.byId.get(id);
   if (!a) return `<main class="page"><div class="empty"><h1>找不到这项资产</h1><p>可能已经删除了，或者资料还没传过来。</p><a class="btn" href="#/" title="返回资产库">${ico('undo', 15)}返回</a></div></main>`;
@@ -34,17 +37,18 @@ function assetPage(id) {
   const open = looks.find((l) => l.id === ui.route.query.get('look')) ?? looks[0];
   const photo = photoOf(S.looksOf(id));
   const projects = S.projects.filter((p) => a.projects.includes(p.ref));
+  const w = wordsOf(a);
   return `<main class="page person" data-key="asset-${id}">
     <header class="asset-summary">
-      <div class="asset-title"><h1 title="资产名">${esc(a.name)}</h1>${a.canEdit ? btn('edit', '改名', `data-act="rename-asset" data-id="${id}" title="改资产名"`, 'quiet mini') : ''}
-        <span class="trait" title="性别">${esc(a.gender)}</span><span class="trait" title="画风">${esc(a.style)}</span>${tagList(a.tags, '自定义标签')}</div>
-      <div class="acts">${downloadBtn(a)}${S.readonly ? '' : btn('edit', '编辑', `data-act="edit-asset" data-id="${id}" title="${a.canEdit ? '编辑性别、画风、标签和所属项目' : '只有创建人和管理员可以编辑'}"${attr(!a.canEdit, 'disabled')}`)}
+      <div class="asset-title"><h1 title="${w.name}">${esc(a.name)}</h1>${a.canEdit && !a.scene ? btn('edit', '改名', `data-act="rename-asset" data-id="${id}" title="改资产名"`, 'quiet mini') : ''}
+        <span class="trait" title="${w.trait}">${esc(a.gender)}</span><span class="trait" title="画风">${esc(a.style)}</span>${tagList(a.tags, '自定义标签')}</div>
+      <div class="acts">${downloadBtn(a)}${S.readonly ? '' : btn('share', '分享', `data-act="share-asset" data-id="${id}" title="复制链接，发给同事"`) + btn('edit', '编辑', `data-act="edit-asset" data-id="${id}" title="${a.canEdit ? `编辑${a.scene ? '场景名、室内外' : '性别'}、画风、标签和所属项目` : '只有创建人和管理员可以编辑'}"${attr(!a.canEdit, 'disabled')}`)}
         ${deleteBtn(a)}</div>
       ${a.job?.error && !a.auto ? `<p class="asset-note error" role="status" data-key="note">还没下载好：${esc(a.job.error)}${/自动|接着/.test(a.job.error) ? '' : '。会自动重试'}</p>` : ''}
     </header>
     <aside class="asset-media">
       ${cover(photo?.file, a.name, true)}
-      ${voicePanel(a)}
+      ${a.scene ? '' : voicePanel(a)}
       <dl class="asset-meta">
         <div><dt>所属项目${projectGroups(a.canEdit).length && !S.readonly ? btn('edit', '调整', `data-act="asset-projects" data-id="${id}" title="调整所属项目"`, 'quiet mini') : ''}</dt>
           <dd class="project-links">${projects.length ? projects.map((p) => `<a href="${projectLink(p)}">${esc(p.name)}</a>`).join('') : '未关联项目'}</dd></div>
@@ -53,15 +57,21 @@ function assetPage(id) {
       ${S.readonly ? '' : holdersPanel(a)}
     </aside>
     <section class="looks">
-      <div class="bar"><h2>${looks.length} 套造型</h2>${S.readonly ? '' : btn('plus', '新增', `data-act="new-look" data-id="${id}" title="给这项资产新增一套造型"`)}</div>
-      ${looks.length > 1 ? `<div class="look-row"><div class="look-cards" role="group" aria-label="造型">${looks.map((l) => lookThumb(l, l === open)).join('')}</div>
-        <button type="button" class="look-nav" data-act="look-nav" data-step="-1" aria-label="往左看造型">${ico('left', 18)}</button><button type="button" class="look-nav" data-act="look-nav" data-step="1" aria-label="往右看造型">${ico('right', 18)}</button></div>` : ''}
-      ${open ? lookCard(a, open, image) : ''}
+      <div class="bar"><h2>${looks.length} ${w.unit}</h2>${S.readonly ? '' : btn('plus', '新增', `data-act="new-look" data-id="${id}" title="${a.scene ? '给这个场景新增变体，比如夜晚、雨天' : '给这项资产新增一套造型'}"`)}</div>
+      ${looks.length > 1 ? `<div class="look-row"><div class="look-cards" role="group" aria-label="${w.part}">${looks.map((l) => lookThumb(l, l === open)).join('')}</div>
+        <button type="button" class="look-nav" data-act="look-nav" data-step="-1" aria-label="往左看${w.part}">${ico('left', 18)}</button><button type="button" class="look-nav" data-act="look-nav" data-step="1" aria-label="往右看${w.part}">${ico('right', 18)}</button></div>` : ''}
+      ${!open ? '' : a.scene ? variantCard(a, open) : lookCard(a, open, image)}${a.scene ? samePart(a) : ''}
     </section>
   </main>`;
 }
-acts['new-look'] = (el) => createDialog(el.dataset.id);
-acts['edit-asset'] = (el) => editAsset(el.dataset.id);
+// 分享一项资产：复制一行「小林给你分享了「名字」：短网址」，见 app/links.go
+acts['share-asset'] = async ({ dataset: { id } }) => {
+  const a = S.byId.get(id), text = `${S.me.name}给你分享了「${a.name}」：http://${SITE}/${a.code}`;
+  try { await navigator.clipboard.writeText(text); toast(`链接已复制。${S.me.admin || S.adminOnline ? '' : '管理员的电脑现在不在线，等它打开后才点得开'}`); } catch { openDialog({ title: '复制链接', view: () => `<div class="body"><textarea class="share-text" rows="3" readonly data-focus>${esc(text)}</textarea></div>` }); }
+};
+const addTo = (id) => (S.byId.get(id).scene ? sceneDialog([], id) : createDialog(id));
+acts['new-look'] = (el) => addTo(el.dataset.id);
+acts['edit-asset'] = ({ dataset: { id } }) => (S.byId.get(id).scene ? sceneEdit(id) : editAsset(id));
 acts['rename-asset'] = (el) => renameAsset(el.dataset.id);
 
 // 下载和清理和审片的「备份」是一样的：点了以后变灰，存好了写「已下载」，鼠标移上去变成「清理」，点了只清理本机的，又变回「下载」。
@@ -73,9 +83,9 @@ function downloadBtn(a) {
   const { got = 0, total = 0 } = a.job ?? {};
   const state = keepState(a);
   const rest = S.looksOf(a.id).filter((l) => l.local !== 'saved').length;
-  const clean = () => swapBtn('check', '已下载', '清理', `data-act="drop-local" ${id} title="清理本机保存的该资产，移到${S.trash}，资产库里不受影响"`, 'trash');
+  const clean = () => swapBtn('check', '已下载', '清理', `data-act="drop-local" ${id} title="清理本机保存的该${a.scene ? '场景' : '资产'}，移到${S.trash}，资产库里不受影响"`, 'trash');
   if (state === 'none') return btn('download', '下载', `data-act="download" ${id} title="把原图${a.voices.length ? '和音频' : ''}存到「资产库」文件夹，共 ${mb(a.size)}"`, 'primary');
-  if (state === 'part') return btn('download', '下载其余', `data-act="download" ${id} title="本机还没有的 ${rest} 套造型也存下来"`, 'primary');
+  if (state === 'part') return btn('download', '下载其余', `data-act="download" ${id} title="本机还没有的 ${rest} ${wordsOf(a).unit}也存下来"`, 'primary');
   if (state === 'old') return btn('download', '更新', `data-act="download" ${id} title="创建人换过图片，点击更新到最新的"`, 'primary');
   if (state === 'leaving') return swapBtn('trash', '等待清理', '继续保留', `data-act="download" ${id} title="管理员的电脑还没收全原图，收全以后自动清理本机的"`, 'undo');
   if (state === 'saved') {
@@ -88,9 +98,9 @@ function downloadBtn(a) {
 function lookLocalBtn(a, l) {
   if (S.readonly || S.me.admin) return '';
   const id = `data-id="${l.id}"`;
-  if (l.local === 'saved') return swapBtn('check', '已下载', '清理', `data-act="drop-local" ${id} title="清理本机保存的该造型，移到${S.trash}，资产库里不受影响"`, 'trash', 'quiet mini');
+  if (l.local === 'saved') return swapBtn('check', '已下载', '清理', `data-act="drop-local" ${id} title="清理本机保存的该${wordsOf(a).part}，移到${S.trash}，资产库里不受影响"`, 'trash', 'quiet mini');
   if (l.local === 'leaving') return swapBtn('trash', '等待清理', '继续保留', `data-act="download" ${id} title="管理员的电脑还没收全原图，收全以后自动清理本机的"`, 'undo', 'quiet mini');
-  return a.job || a.auto && a.local !== 'part' ? '' : btn('download', '下载本套', `data-act="download" ${id} title="只把这套造型存到本机"`, 'quiet mini');
+  return a.job || a.auto && a.local !== 'part' ? '' : btn('download', a.scene ? '下载' : '下载本套', `data-act="download" ${id} title="只把${wordsOf(a).one}存到本机"`, 'quiet mini');
 }
 // deleteBtn 从资产库里删除，创建人和管理员才有。项目正在用的资产，创建人不能删
 function deleteBtn(a) {
@@ -105,7 +115,7 @@ function holdersPanel(a) {
   const full = a.holders.filter((h) => h.current && !h.part);
   const safe = a.safe || !a.mine ? '' : `<p class="warn">管理员的电脑还没收到原图，${going ? '你电脑上的那份会留到它收全' : '先不要删自己电脑上的'}。${S.adminOnline ? '' : '等它打开后会自动传过去。'}</p>`;
   const few = full.length > 1 || going ? '' : `<p class="warn">${full.length ? '只有一份完整的，建议再有一个人下载。' : '还没有电脑存全原图。'}</p>`;
-  const state = (h) => (h.part ? ['部分', 'dim', '只存了几套造型'] : h.current ? ['完整', 'dim', '存着全部造型'] : ['未更新', 'warn', '创建人换过图片，他那里还是以前的']);
+  const state = (h) => (h.part ? ['部分', 'dim', `只存了几${wordsOf(a).unit}`] : h.current ? ['完整', 'dim', `存着全部${wordsOf(a).part}`] : ['未更新', 'warn', '创建人换过图片，他那里还是以前的']);
   return `<section class="holders" aria-label="存着的人"><h2>${ico('backup', 17)}存着的人<small>${a.holders.length} 份</small></h2>
     <ul>${a.holders.map((h) => { const [text, cls, tip] = state(h); return `<li data-key="${esc(h.id)}"><i class="dot${h.online ? ' on' : ''}" title="${h.online ? '在线' : '不在线'}"></i><span class="grow" title="${h.online ? '在线' : '不在线'}">${esc(who(h.id, h.name))}</span><small class="${cls}" title="${tip}">${text}</small></li>`; }).join('')}</ul>${safe}${few}</section>`;
 }
@@ -252,6 +262,7 @@ function editAsset(id) {
   const repool = () => (v.gender !== start.gender || v.style !== start.style) && S.looksOf(id).some((l) => l.head || l.mood || l.body);
   const stale = () => about(S.byId.get(id)) !== about(start); // 造型、名字变了也会更新时间，资料没变就不要紧
   const tags = tagBox(start.tags, () => d.paint());
+  const seer = roleSeer(tags, () => { const l = S.looksOf(id)[0]; return l?.files.bodyTurn[0] ?? photoOf(S.looksOf(id))?.file; }, () => d.paint());
   const d = openDialog({
     title: `编辑「${start.name}」`,
     cls: 'edit-dialog',
@@ -263,13 +274,13 @@ function editAsset(id) {
         ${traits(v.gender, v.style)}
         ${repool() ? '<p class="field full warn" role="status" data-key="repool">改了性别或画风，这项资产的图片要重新评分。改回来，以前的分数还在。</p>' : ''}
         <div class="field full" data-key="projects"><span>所属项目</span>${projectPicker(v.pids, d.busy)}</div>
-        <div class="field full" data-key="tags"><span>风格标签</span>${tags.view(attr(d.busy, 'disabled'))}</div>
+        <div class="field full" data-key="tags"><span class="with-see">风格标签${seer.view()}</span>${tags.view(attr(d.busy, 'disabled'))}</div>
         ${d.error ? `<div class="field full" data-key="wrong">${errorLine(d)}</div>` : ''}</div>
         <footer>${cancelBtn(d)}${submitBtn(d, 'save', '保存', '', { off: stale() })}</footer></form>`;
     },
     dirty: () => JSON.stringify(v) !== before || tags.changed() || !!$('[data-input=tag]', d.el)?.value.trim(),
     inputs: { ...tags.inputs, project(el) { v.pids = toggle(v.pids, el.value, el.checked); dialogOf(el).paint(); } },
-    acts: { ...tags.acts, trait(el) { v[el.dataset.keyOf] = el.dataset.value; dialogOf(el).paint(); } },
+    acts: { ...tags.acts, see: () => seer.see(), trait(el) { v[el.dataset.keyOf] = el.dataset.value; dialogOf(el).paint(); } },
     forms: {
       async save() {
         const list = tags.take(d.el);

@@ -691,6 +691,30 @@ document.addEventListener('keydown', (e) => {
   else if ((e.key === 'c' || e.key === 'C') && !editor) { e.preventDefault(); openEditor('create'); }
 });
 
+// 上下键切换左侧列表里的文件，按看到的顺序，收起来的不算（用户定的）。正在打字、写批注，或者焦点在菜单、标签上时不管
+let steppedAt = 0;
+document.addEventListener('keydown', (e) => {
+  const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+  if (!step || e.defaultPrevented || editor || !S?.project || covered() || composing(e) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (e.target.matches('input, textarea, select, [contenteditable=true]') || e.target.closest('[role=menu]')) return;
+  e.preventDefault(); // 列表自己不滚
+  if (e.repeat && Date.now() - steppedAt < 250) return; // 按住不放时慢一点，免得每个都去读
+  steppedAt = Date.now();
+  stepFile(step);
+});
+// stepFile 打开列表里的上一个、下一个文件。没有在看的时候，从头或者从尾开始
+function stepFile(step) {
+  const rows = [...document.querySelectorAll('#video-list .video-item[data-fp]')];
+  const at = rows.findIndex((r) => r.classList.contains('active'));
+  for (let i = at < 0 ? (step > 0 ? 0 : rows.length - 1) : at + step; rows[i]; i += step) {
+    const { owner, fp } = rows[i].dataset;
+    if (!selectVideo(owner, fp, null, catalogList(searchCatalog, owner).find((v) => v.fp === fp))) continue;
+    document.activeElement?.blur?.(); // 焦点留在点过的那一行上的话，空格会按到它
+    $('#video-list .video-item.active')?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+}
+
 // ---------- 音频波形 ----------
 // 浏览器把整个音频读下来解码，按画布宽度取每一段的峰值画成竖条；播放过的部分换个颜色。
 // 解码结果降到 8000Hz，只为看个大概的起伏。浏览器解码时先按原采样率整个解出来，48kHz 立体声一分钟要 23MB 内存，

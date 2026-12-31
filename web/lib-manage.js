@@ -19,24 +19,24 @@ function leaveGone(id) {
 
 // purgeDialog 从资产库里删除。最后一套造型不能单独删，引导去删整项资产
 function purgeDialog(id, lookId = '') {
-  const a = S.byId.get(id), l = S.lookById.get(lookId);
+  const a = S.byId.get(id), l = S.lookById.get(lookId), w = wordsOf(a), whole = a.scene ? '整个场景' : '整项资产';
   if (l && S.looksOf(id).length === 1) {
     const can = a.canEdit && (S.me.admin || !a.projects.length);
     openDialog({
-      title: '这是最后一套造型',
-      view: (d) => `<div class="body request-body"><p>「${esc(a.name)}」只剩「${esc(l.name)}」这一套造型，不能单独删除。</p><p class="dim">${can ? '不要的话，点「继续」，删除整项资产。' : a.canEdit ? '有项目正在用这项资产，请先从项目里移出，或者请管理员删除。' : '不要的话，请创建人或者管理员删除整项资产。'}</p></div>
-        <footer>${can ? cancelBtn(d) + btn('right', '继续', 'data-act="whole" title="删除整项资产，下一步还会再确认"', 'danger') : btn('check', '好的', 'data-act="close"', 'primary')}</footer>`,
+      title: `这是最后一${w.unit}`,
+      view: (d) => `<div class="body request-body"><p>「${esc(a.name)}」只剩「${esc(l.name)}」这一${w.unit}，不能单独删除。</p><p class="dim">${can ? `不要的话，点「继续」，删除${whole}。` : a.canEdit ? '有项目正在用这项资产，请先从项目里移出，或者请管理员删除。' : `不要的话，请创建人或者管理员删除${whole}。`}</p></div>
+        <footer>${can ? cancelBtn(d) + btn('right', '继续', 'data-act="whole" title="下一步还会再确认"', 'danger') : btn('check', '好的', 'data-act="close"', 'primary')}</footer>`,
       acts: { whole(el) { dialogOf(el).close(); purgeDialog(id); } },
     });
     return;
   }
   let sure = false;
   openDialog({
-    title: l ? `删除造型「${l.name}」？` : `删除「${a.name}」？`,
+    title: l ? `删除${w.part}「${l.name}」？` : `删除「${a.name}」？`,
     view(d) {
       const now = S.byId.get(id);
       if (!now || (lookId && !S.lookById.get(lookId))) return '';
-      return `<div class="body request-body"><p>${l ? '这套造型' : '这项资产'}会从资产库里删除，所有人都看不到了，不能恢复。</p>
+      return `<div class="body request-body"><p>${l ? w.one : a.scene ? '这个场景' : '这项资产'}会从资产库里删除，所有人都看不到了，不能恢复。</p>
         <p class="dim">你电脑上的那份会移到${S.trash}。下载过的人会收到提醒，自己决定要不要清理本机的。</p>
         ${usage(now)}
         <label class="mine-only"><input type="checkbox" data-live data-input="sure"${attr(sure, 'checked')}${attr(d.busy, 'disabled')}>我知道这样做不能恢复</label>${errorLine(d)}</div>

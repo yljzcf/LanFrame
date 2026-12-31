@@ -100,6 +100,12 @@ func (a *App) libraryWork() (more bool) {
 		log.Printf("「资产保存」里的原图没有认完，稍后再试：%v", err)
 		return false
 	}
+	if n, err := files.Rehome(s); err != nil {
+		log.Printf("有资产没能挪进「角色」文件夹，稍后再试：%v", err)
+	} else if n > 0 {
+		log.Printf("%d 项资产挪进了「资产保存」的「角色」文件夹", n)
+		a.notice.add("「资产保存」里现在分成“角色”和“场景”两个文件夹，以前下载的资产都挪进了“角色”，文件名没变。剪辑工程里用到这些文件的，要重新链接一次。")
+	}
 	a.tellGroup(s)
 	a.takeNames(s)
 

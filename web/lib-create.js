@@ -48,7 +48,7 @@ function makeStaged() {
 
 const must = '<i class="must" title="必填">*</i>';
 // traits 是性别和画风，都要选
-const traits = (gender, style) => [['性别', 'gender', gender, gender === '其他' ? [...GENDERS, '其他'] : GENDERS], ['画风', 'style', style, STYLES]]
+const traits = (gender, style, scene = false) => [scene ? ['室内外', 'gender', gender, PLACES] : ['性别', 'gender', gender, gender === '其他' ? [...GENDERS, '其他'] : GENDERS], ['画风', 'style', style, STYLES]]
   .map(([label, key, value, options]) => `<div class="field"><span>${label}${must}</span><div class="trait-options" role="group" aria-label="${label}">${options
     .map((v) => `<button type="button" aria-pressed="${value === v}" data-act="trait" data-key-of="${key}" data-value="${v}">${v}</button>`).join('')}</div></div>`).join('');
 
@@ -63,6 +63,7 @@ function createDialog(asset) {
   if (!asset && (scope?.pid || scope?.old)) v.projects = [pidOf(scope)]; // 在项目里新建的，直接加入这个项目
   let step = '';
   let typed = false; // 填过字
+  const seer = roleSeer({ add: (t) => tags.add(t) }, () => (st.at('bodyTurn')[0] ?? st.at('headFront')[0] ?? st.at('mood')[0])?.file, () => d.paint());
   const tags = tagBox([], () => d.paint(), () => { typed = true; });
   const named = asset ? null : nameField({ gender: () => v.gender, paint: () => d.paint() });
   const target = () => S.byId.get(asset);
@@ -121,7 +122,7 @@ function createDialog(asset) {
           ${pic(l.files.headFront[0] ?? l.files.headTurn[0], '')}<span>${esc(l.name)}</span></button>`).join('')}</div>` : ''}</div>` : ''}
       <div class="main-files" data-key="main">${box('headFront', '头部正视图')}${box('mood', asset ? '氛围图' : '角色氛围图')}</div>
       <p class="image-hint">头部正视图和氛围图有一张就行，最好两张都有。氛围图可多选。</p>
-      <div class="tags-row" data-key="tags"><div class="field"><span>标签</span>${tags.view()}</div></div>
+      <div class="tags-row" data-key="tags"><div class="field"><span class="with-see">标签${seer.view()}</span>${tags.view()}</div></div>
       ${v.projects.length ? `<p class="image-hint" data-key="to">创建后加入项目「${esc(scope.name)}」。</p>` : ''}`;
   const extras = () => `<p class="image-hint">这些都是选填，没有的可以以后再补。</p>
       <div class="main-files">${box('headTurn', '头部多视图')}${asset ? batchPick() : voices()}<div class="full" data-key="body">${box('bodyTurn', '全身图')}</div>${moreMoods()}</div>`;
@@ -208,6 +209,7 @@ function createDialog(asset) {
     acts: {
       ...tags.acts,
       ...cutter.acts,
+      see: () => seer.see(),
       'cut-open'() { cutter.toggle(); },
       more() { v.more = !v.more; st.error = d.error = ''; d.paint(); if (v.more) $('.more-pane', d.el)?.scrollIntoView({ block: 'nearest' }); },
       ...nameActs((el) => { typed = true; st.error = d.error = ''; return named; }),

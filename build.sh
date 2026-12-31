@@ -34,6 +34,8 @@ GOOS=darwin GOARCH=arm64 CC="clang -arch arm64" go build -ldflags "$LDFLAGS" -o 
 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" go build -ldflags "$LDFLAGS" -o dist/mac-amd64 ./app
 lipo -create -output "$APP/Contents/MacOS/lan-video-review" dist/mac-arm64 dist/mac-amd64
 rm dist/mac-arm64 dist/mac-amd64
+# 看图写标签的小程序，见 app/describe.go。要 macOS 27 的开发工具才编译得了；旧系统上不会运行它
+xcrun swiftc -parse-as-library -O -target arm64-apple-macos27.0 tools/describe/describe.swift -o "$APP/Contents/MacOS/lan-describe"
 cp packaging/Info.plist "$APP/Contents/"
 plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP/Contents/Info.plist"
 plutil -replace CFBundleVersion -string "$VERSION" "$APP/Contents/Info.plist"
@@ -45,6 +47,7 @@ done
 iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -r dist/AppIcon.iconset
 # 临时签名每次编译都不一样，系统会当成新程序，重新询问本地网络、桌面文件夹等权限；固定证书签的才能保留
+codesign --force ${MAC_SIGN_KEYCHAIN:+--keychain "$MAC_SIGN_KEYCHAIN"} -s "${MAC_SIGN_IDENTITY:--}" -i local.lan-video-review.describe "$APP/Contents/MacOS/lan-describe"
 codesign --force --deep ${MAC_SIGN_KEYCHAIN:+--keychain "$MAC_SIGN_KEYCHAIN"} -s "${MAC_SIGN_IDENTITY:--}" "$APP"
 (cd dist && ditto -c -k --keepParent "局域网审片.app" "$PACKAGE-mac.zip")
 # 同时校验应用和最终交付的压缩包，避免误发旧版本。

@@ -15,7 +15,7 @@ import (
 //
 //   - 编码是四位字母加数字，不分大小写，写在资产页的链接里。由资产编号算出来，编号本来就是随机的，
 //     所以不用在资料里另外记，旧版本的程序改过资料也不会丢；
-//   - 名字全库不能重复，清理了的不占名字。想用的名字已经有人用时，可以请对方让出来：自己的先叫「名字-1」，
+//   - 角色的名字全库不能重复，清理了的不占名字；场景不管这些，同名的是同一类场景的变体（用户定的）。想用的名字已经有人用时，可以请对方让出来：自己的先叫「名字-1」，
 //     对方改了名，再自动去掉后缀。一个名字最多一个「-1」，有了就不能再请，免得越堆越多。
 
 const (
@@ -124,7 +124,7 @@ func (s *State) AskState(q *Ask) string {
 func (s *State) NameHolder(name, self string) (holder *Asset) {
 	key := NameKey(name)
 	for _, a := range s.Assets {
-		if a.ID != self && !a.Purged && NameKey(a.Name) == key && (holder == nil || earlier(a, holder)) {
+		if a.ID != self && !a.Purged && !a.Scene && NameKey(a.Name) == key && (holder == nil || earlier(a, holder)) {
 			holder = a
 		}
 	}
@@ -155,6 +155,9 @@ func (s *State) Clashes() []*Asset {
 	first := map[string]*Asset{}
 	var out []*Asset
 	for _, a := range s.byAge() {
+		if a.Scene {
+			continue
+		}
 		if key := NameKey(a.Name); first[key] == nil {
 			first[key] = a
 		} else {

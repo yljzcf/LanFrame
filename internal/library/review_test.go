@@ -33,7 +33,7 @@ func TestReviewPlaceKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, ok := f.Path(x.Hash)
-	if got := tree(root); got != "林晚/造型 1/林晚_造型 1_PIC1.png" {
+	if got := tree(root); got != "角色/林晚/造型 1/林晚_造型 1_PIC1.png" {
 		t.Errorf("不该再放一份：%q", got)
 	}
 	if !ok {

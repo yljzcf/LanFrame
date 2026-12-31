@@ -19,7 +19,7 @@ env:
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: xcode-27 # 看图写标签要用 macOS 27 的开发工具
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

@@ -22,20 +22,22 @@ const leftover = (l) => (l.files.bodyTurn.length ? { text: '这个图位已经�
 // moveText 是挪过去的按钮：写清楚挪到哪。那边已经有图时是对调
 const moveText = (to, swap = false) => (swap ? `和${slotName(to)}对调` : `挪到${slotName(to)}`);
 
+// smallJpeg 把图缩小到长边不超过 max，送给程序认
+async function smallJpeg(file, max) {
+  const img = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(img.width, img.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * k));
+  c.height = Math.max(1, Math.round(img.height * k));
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  img.close();
+  return new Promise((ok) => { c.toBlob(ok, 'image/jpeg', 0.9); });
+}
+
 // sightOf 问程序一张图是哪一种，缩小了再送。认不了、出错时是空的
 async function sightOf(file) {
   if (!S?.sight) return '';
-  try {
-    const img = await createImageBitmap(file);
-    const k = Math.min(1, 1280 / Math.max(img.width, img.height));
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, Math.round(img.width * k));
-    c.height = Math.max(1, Math.round(img.height * k));
-    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    img.close();
-    const blob = await new Promise((ok) => { c.toBlob(ok, 'image/jpeg', 0.9); });
-    return (await api('/api/library/sight', { method: 'POST', body: blob })).kind;
-  } catch { return ''; }
+  try { return (await api('/api/library/sight', { method: 'POST', body: await smallJpeg(file, 1280) })).kind; } catch { return ''; }
 }
 
 // askFit 在补图、换图以前问一句，返回要放进哪个图位，不放了是空的。free 是还空着、能挪过去的图位

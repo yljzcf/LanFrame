@@ -34,17 +34,21 @@ function projectsPage() {
 function projectPage(p) {
   if (!p) return `<main class="page"><div class="empty"><h1>找不到这个项目</h1><p>可能已经退出了，或者它还没有选用资产。</p><a class="btn" href="#/projects" title="返回当前项目">${ico('undo', 15)}返回</a></div></main>`;
   const list = S.assets.filter((a) => a.projects.includes(p.ref));
+  const part = (scene, name) => { // 角色和场景分成两块（用户定的）
+    const some = list.filter((a) => !!a.scene === scene);
+    return `<section class="project-part" data-key="${scene ? 'scene' : 'role'}"><div class="bar"><h2>${name} <small class="dim">${some.length}</small></h2>${p.pid ? newAssetBtn(scene) : ''}</div>
+      ${some.length ? `<ul class="cards">${some.map(assetCard).join('')}</ul>` : `<p class="dim">还没有${name}</p>`}</section>`;
+  };
   return `<main class="library"><header class="library-header">
       <div class="library-title"><h1 title="${esc(p.name)}">${esc(p.name)}</h1><span aria-live="polite">${list.length} 项资产</span></div>
-      ${p.pid ? `<div class="library-actions">${newAssetBtn()}${pickBtn(p)}</div>` : ''}</header>
-    ${list.length ? `<ul class="cards">${list.map(assetCard).join('')}</ul>` : `<div class="empty" data-key="empty">${ico('face', 40)}<h2>这个项目还没有资产</h2>
-      <p>${p.pid ? '点「选用资产」，从资产库里挑选。' : '你没有参加这个项目，只能看。'}</p></div>`}</main>`;
+      ${p.pid ? `<div class="library-actions">${pickBtn(p)}</div>` : ''}</header>
+    ${p.pid ? '' : '<p class="dim">你没有参加这个项目，只能看。</p>'}${part(false, '角色')}${part(true, '场景')}</main>`;
 }
 function assetCard(a) {
   const looks = S.looksOf(a.id), photo = photoOf(looks);
   return `<li data-key="${a.id}"><a class="card info" href="${assetLink(a)}">
     <div class="gallery-image ${photo?.slot ?? ''}">${photo ? pic(photo.file, a.name, true) : '<span class="no-pic">还没有图片</span>'}</div>
-    <div class="card-info"><b title="${esc(a.name)}">${esc(a.name)}</b><small>${looks.length} 套造型</small></div></a></li>`;
+    <div class="card-info"><b title="${esc(a.name)}">${esc(a.name)}</b><small>${looks.length} ${wordsOf(a).unit}</small></div></a></li>`;
 }
 
 // checkList 是一组组的勾选框，只有一组时不写组名。value 是选中的编号
@@ -98,7 +102,7 @@ function projectsDialog(id) {
 // pickAssets 看脸挑选：每项资产一张图，优先头部正视图。点选只是标记，按「保存」才一次生效
 function pickAssets(ref) {
   const marks = new Map();
-  let q = '';
+  let q = '', scene = false;
   const project = () => S.projects.find((p) => p.ref === ref);
   const state = () => {
     const used = (a) => a.projects.includes(ref);
@@ -115,6 +119,7 @@ function pickAssets(ref) {
       const { all, picked, add, remove } = state();
       const words = q.toLowerCase().split(/\s+/).filter(Boolean);
       const shown = all.filter((a) => {
+        if (!!a.scene !== scene) return false;
         const text = [a.name, a.ownerName, ...a.tags, ...S.looksOf(a.id).flatMap((l) => [l.name, ...l.tags])].join(' ').toLowerCase();
         return words.every((w) => text.includes(w));
       });
@@ -125,8 +130,8 @@ function pickAssets(ref) {
           ${photo && !broken.has(photo.file.thumb) ? `<div class="gallery-image ${photo.slot}">${pic(photo.file, '', true)}` : `<div class="gallery-image no-photo"><span>${esc(a.name)}</span>`}${on ? pickedMark : photo ? scoreMark(looks.find((l) => l.files[photo.slot].includes(photo.file)), photo.slot, photo.file) : ''}</div></button></li>`;
       };
       const changes = [add.length && `新选 ${add.length}`, remove.length && `移出 ${remove.length}`].filter(Boolean).join('，');
-      return `<div class="pick-search"><input type="search" data-focus aria-label="搜索公共资产" placeholder="搜索资产名、造型、标签或上传人" autocomplete="off" data-input="find"></div>
-        <div class="body">${shown.length ? `<ul class="cards">${shown.map(card).join('')}</ul>` : '<p class="dim">没有找到公共资产</p>'}</div>
+      return `<div class="pick-search">${kindSwitch('pick-kind', scene)}<input type="search" data-focus aria-label="搜索公共资产" placeholder="搜索资产名、造型、标签或上传人" autocomplete="off" data-input="find"></div>
+        <div class="body">${shown.length ? `<ul class="cards">${shown.map(card).join('')}</ul>` : `<p class="dim">没有找到${scene ? '场景' : '角色'}</p>`}</div>
         <footer>${errorLine(d)}<span class="grow dim" aria-live="polite">已选 ${all.filter(picked).length} 项${changes && `（${changes}）`}</span>
           ${cancelBtn(d)}${okBtn(d, 'save', '保存', 'data-act="save"', { off: !changes })}</footer>`;
     },
@@ -134,6 +139,7 @@ function pickAssets(ref) {
     dirty() { const { add, remove } = state(); return add.length + remove.length > 0; },
     inputs: { find(el) { q = el.value; dialogOf(el).paint(); } },
     acts: {
+      'pick-kind'(el) { scene = !!el.dataset.value; dialogOf(el).paint(); $('.body', dialogOf(el).el).scrollTop = 0; },
       mark(el) {
         const a = S.byId.get(el.dataset.id), d = dialogOf(el);
         marks.set(a.id, !state().picked(a));

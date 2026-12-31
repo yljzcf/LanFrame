@@ -29,6 +29,8 @@ const (
 	maxImages = 200
 	maxVoices = 10
 	maxSkip   = 1000
+
+	MaxPrompt = 1500
 )
 
 var (
@@ -70,6 +72,8 @@ type LookData struct {
 	Asset     string            `json:"asset"`
 	Name      string            `json:"name"`
 	Tags      []string          `json:"tags,omitempty"`
+	Prompt    string            `json:"prompt,omitempty"`   // 场景变体的提示词，英文
+	PromptZh  string            `json:"promptZh,omitempty"` // 同上，中文
 	Files     map[string][]File `json:"files"`
 	Owner     string            `json:"owner"`
 	OwnerName string            `json:"ownerName"`
@@ -123,6 +127,25 @@ type Holder struct {
 	Skip Skip
 }
 
+// Kind 是改这项资产的资料时用哪种记录。
+func (a *Asset) Kind() string {
+	if a.Scene {
+		return KindScene
+	}
+	return KindAsset
+}
+
+// FirstVariant 是场景的第一个变体没起名时叫什么。
+const FirstVariant = "默认"
+
+// Part 是一项资产里的一套叫什么。
+func (a *Asset) Part() string {
+	if a.Scene {
+		return "变体"
+	}
+	return "造型"
+}
+
 // Removal 是谁在什么时候从资产库里删除的。
 type Removal struct {
 	By, ByName string
@@ -148,6 +171,7 @@ type Pick struct {
 
 type Asset struct {
 	AssetData
+	Scene   bool // 是场景：Gender 里是室内、室外，光线、布置不同的变体存成一套套造型，图都放在氛围图里，第一张是封面
 	ID      string
 	Code    string // 四位编码，写在链接里，见 names.go
 	Created int64
@@ -356,7 +380,7 @@ func (s *State) apply(r *Record) (what, target string) {
 	isAdmin := author == s.admin
 	mine := func(key string) bool { return len(key) > 18 && key[2:18] == store.AuthorTag(author) }
 	switch r.Kind {
-	case KindAsset:
+	case KindAsset, KindScene:
 		var d AssetData
 		if !reAssetID.MatchString(r.Key) || json.Unmarshal(r.Data, &d) != nil || !d.clean() {
 			return "", ""
@@ -369,10 +393,13 @@ func (s *State) apply(r *Record) (what, target string) {
 			if !isAdmin { // 管理员批量上传时可以直接写成别人的
 				d.Owner, d.OwnerName = author, store.CleanName(r.Name, store.MaxPersonName)
 			}
-			s.Assets[r.Key] = &Asset{AssetData: d, ID: r.Key, Code: s.takeCode(r.Key), named: s.at, Created: r.Time, Updated: r.Time, Holders: map[string]Holder{}, Left: map[string]bool{}}
+			s.Assets[r.Key] = &Asset{AssetData: d, Scene: r.Kind == KindScene, ID: r.Key, Code: s.takeCode(r.Key), named: s.at, Created: r.Time, Updated: r.Time, Holders: map[string]Holder{}, Left: map[string]bool{}}
+			if r.Kind == KindScene {
+				return "新建场景", d.Name
+			}
 			return "新建", d.Name
 		}
-		if a.Purged || !s.CanEdit(author, a.Owner) {
+		if a.Purged || a.Kind() != r.Kind || !s.CanEdit(author, a.Owner) {
 			return "", ""
 		}
 		what = "修改"
@@ -400,6 +427,9 @@ func (s *State) apply(r *Record) (what, target string) {
 		if a == nil || a.Purged {
 			return "", ""
 		}
+		if a.Scene && d.Name == "场景" { // 0.9.5 试用版还没有变体，都叫这个
+			d.Name = FirstVariant
+		}
 		l := s.Looks[r.Key]
 		var pics []File
 		for _, slot := range Slots {
@@ -422,7 +452,7 @@ func (s *State) apply(r *Record) (what, target string) {
 			l = &Look{LookData: d, ID: r.Key, Created: r.Time, Updated: r.Time}
 			s.Looks[r.Key], s.looks[d.Asset] = l, append(s.looks[d.Asset], l)
 			a.Updated = r.Time
-			return "新增造型", a.Name + " / " + d.Name
+			return "新增" + a.Part(), a.Name + " / " + d.Name
 		}
 		if l.Purged || l.Asset != d.Asset || !s.CanEditLook(author, l) {
 			return "", ""
@@ -431,7 +461,7 @@ func (s *State) apply(r *Record) (what, target string) {
 			d.Owner, d.OwnerName = l.Owner, l.OwnerName
 		}
 		l.LookData, l.Updated, a.Updated = d, r.Time, r.Time
-		return "修改造型", a.Name + " / " + d.Name
+		return "修改" + a.Part(), a.Name + " / " + d.Name
 	case KindPick:
 		ref, rest, _ := strings.Cut(r.Key, "/")
 		asset, _, _ := strings.Cut(rest, "/")
@@ -488,7 +518,7 @@ func (s *State) apply(r *Record) (what, target string) {
 		l.Purged, l.Removed = true, gone
 		name := s.Assets[l.Asset].Name + " / " + l.Name
 		s.Drops = append(s.Drops, Removed{gone, r.id, r.Key, name})
-		return "删除造型", name
+		return "删除" + s.Assets[l.Asset].Part(), name
 	case KindHold:
 		asset, _, _ := strings.Cut(r.Key, "/")
 		var d HoldData
@@ -532,6 +562,7 @@ func (d *AssetData) clean() bool {
 
 func (d *LookData) clean() bool {
 	d.Name, d.OwnerName, d.Tags = store.CleanName(d.Name, maxName), store.CleanName(d.OwnerName, store.MaxPersonName), cleanTags(d.Tags)
+	d.Prompt, d.PromptZh = store.CleanName(d.Prompt, MaxPrompt), store.CleanName(d.PromptZh, MaxPrompt)
 	n := 0
 	for slot, list := range d.Files {
 		if !slices.ContainsFunc(Slots, func(s Slot) bool { return s.Key == slot }) || (slot != "mood" && len(list) > 1) || !cleanFiles(list, "image/") {

@@ -75,7 +75,7 @@ func (a *App) takeNames(s *library.State) {
 			}
 			d := s.Assets[id].AssetData
 			d.Name = q.Want
-			return []library.Change{{Kind: library.KindAsset, Key: id, Data: d}}, nil
+			return []library.Change{{Kind: s.Assets[id].Kind(), Key: id, Data: d}}, nil
 		})
 		if err != nil {
 			log.Printf("「%s」没能改回「%s」，稍后再试：%v", q.Want+library.WaitSuffix, q.Want, err)
@@ -172,7 +172,7 @@ func (a *App) goneNotes(s *library.State, name func(id, old string) string) (out
 		}
 		for _, l := range s.AllLooks(id) {
 			if l.Purged && l.Removed.By != a.me().ID && files.HasLook(l) {
-				add(l.ID, id, "造型「"+x.Name+" / "+l.Name+"」", l.Removed)
+				add(l.ID, id, x.Part()+"「"+x.Name+" / "+l.Name+"」", l.Removed)
 			}
 		}
 	}

@@ -26,6 +26,50 @@ function placeSlots(files) {
   return guessed.map((slot) => slot ?? take('headFront'));
 }
 
+// planScenes 把一个文件夹里的图认成场景：直接放在里面的，每张图一个，文件名就是场景名；放在子文件夹里的，文件夹名是场景名，
+// 再往下一层的文件夹是变体，和角色的放法一样。每个变体排在最前的当封面
+function planScenes(list) {
+  const skipped = { hidden: 0, other: 0, loose: 0, deep: 0 }, items = [], groups = new Map();
+  for (const { path, file } of [...list].sort((x, y) => byName(x.path.join('/'), y.path.join('/')))) {
+    if (path.some((p) => p.startsWith('.')) || /^(thumbs\.db|desktop\.ini)$/i.test(file.name)) skipped.hidden++;
+    else if (!IMAGE_EXT.includes(extOf(file.name))) skipped.other++;
+    else if (path.length > 3) skipped.deep++;
+    else {
+      const folder = path.length > 1 ? path[0] : '', variant = path.length === 3 ? path[1].trim() : FIRST_VARIANT;
+      let x = folder && groups.get(folder);
+      if (!x) {
+        x = { key: `b${++batchSeq}`, scene: true, name: (folder || file.name.replace(/\.[^.]*$/, '')).trim(), gender: '', style: '', tags: [], light: [], voices: [], looks: [] };
+        if (folder) groups.set(folder, x);
+        items.push(x);
+      }
+      let l = x.looks.find((k) => k.name === variant);
+      if (!l) x.looks.push(l = { name: variant, pics: [] });
+      l.pics.push({ key: `f${++batchSeq}`, file, kind: 'image', slot: 'mood' });
+    }
+  }
+  return { items, skipped };
+}
+
+// seeBatch 一张张识别场景，填上室内外、画风和标签。名字用文件名，不改；用户已经选了的也不改
+async function seeBatch(items) {
+  if (!S?.describe) return;
+  for (const x of items) {
+    if (batch.items !== items) return; // 换了文件夹
+    if (!x.scene || x.state || x.seen) continue;
+    x.seen = 'busy';
+    renderSoon();
+    try {
+      const got = seenScene(await describe('scene', x.looks[0].pics[0].file));
+      x.gender ||= got.gender;
+      x.style ||= got.style;
+      if (!x.tags.length) x.tags = got.tags;
+      x.light = got.light;
+      x.seen = 'done';
+    } catch { x.seen = 'none'; }
+    renderSoon();
+  }
+}
+
 // planBatch 把一个文件夹里的文件认成资产。list 是 { path, file }，path 从选中的文件夹里面算起，比如 ['林晚', '红裙', '头部.png']。
 // 返回认出来的资产，和各种原因跳过的个数
 function planBatch(list) {
@@ -69,15 +113,16 @@ const usedPics = (l) => l.pics.filter((p) => p.slot !== 'skip');
 function checkItem(x, taken, times) {
   const block = [], warn = [];
   const name = x.name.trim();
-  if (!name) block.push('没有资产名');
-  else if (sizeOfText(name) > MAX_ASSET_NAME) block.push(`资产名最多 ${MAX_ASSET_NAME} 个字，现在 ${sizeOfText(name)} 个`);
+  const what = x.scene ? '场景名' : '资产名';
+  if (!name) block.push(`没有${what}`);
+  else if (sizeOfText(name) > MAX_ASSET_NAME) block.push(`${what}最多 ${MAX_ASSET_NAME} 个字，现在 ${sizeOfText(name)} 个`);
   if (!x.looks.some((l) => usedPics(l).length)) block.push('没有图片');
   for (const l of x.looks) {
     const pics = usedPics(l);
-    const at = x.looks.length > 1 ? `造型「${l.name}」` : '';
+    const at = x.looks.length > 1 ? `${x.scene ? '变体' : '造型'}「${l.name}」` : '';
     for (const p of l.pics) if (p.spare && p.slot === 'skip') warn.push(`${at}「${p.file.name}」先不传，全身图只放一张`);
     if (!pics.length) continue; // 整套都不传
-    if (!l.name.trim()) block.push('有造型没有名字');
+    if (!l.name.trim()) block.push(`有${x.scene ? '变体' : '造型'}没有名字`);
     if (sizeOfText(l.name) > MAX_LOOK_NAME) block.push(`${at}名字最多 ${MAX_LOOK_NAME} 个字`);
     if (!pics.some((p) => MAIN_SLOTS.includes(p.slot))) block.push(`${at}缺头部正视图和氛围图`);
     for (const p of pics) { const m = misfit(p.slot, p.sight); if (m) warn.push(`「${p.file.name}」${m.text}`); }
@@ -88,7 +133,7 @@ function checkItem(x, taken, times) {
     if (!file.size) block.push(`「${file.name}」是空的`);
     if (file.size > MAX_FILE_MB << 20) block.push(`「${file.name}」超过 ${MAX_FILE_MB} MB`);
   }
-  if (taken) block.push(NAME_TAKEN);
+  if (taken) block.push(x.scene ? '已经有这个场景了，要加变体请到它的页面里新增' : NAME_TAKEN);
   if (times.get(nameKey(name)) > 1) block.push('这批里有重名的');
   return { block, warn };
 }
@@ -103,20 +148,22 @@ function moveSlot(look, key, slot) {
 
 // ---------- 选文件夹 ----------
 
-const batch = { items: [], skipped: null, owner: '', projects: [], show: '', reading: false, stop: null, error: '', total: 0, sent: 0 };
+const batch = { kind: '', items: [], skipped: null, owner: '', projects: [], show: '', reading: false, stop: null, error: '', total: 0, sent: 0 };
 
 function takeBatch(list) {
   releasePics(batch.items);
-  Object.assign(batch, planBatch(list), { show: '', reading: false, error: '' });
+  Object.assign(batch, (batch.kind ? planScenes : planBatch)(list), { show: '', reading: false, error: '' });
   sightBatch(batch.items);
+  seeBatch(batch.items);
   if (!batch.items.length) {
-    batch.error = batch.skipped.loose ? '选中的文件夹里直接放着文件，没有子文件夹。请选上一层：里面每个子文件夹是一项资产。' : '没有找到资产。选中的文件夹里，每个子文件夹是一项资产，图片放在里面。';
+    batch.error = batch.kind ? '没有找到图片。' : batch.skipped.loose ? '选中的文件夹里直接放着文件，没有子文件夹。请选上一层：里面每个子文件夹是一项资产。' : '没有找到资产。选中的文件夹里，每个子文件夹是一项资产，图片放在里面。';
   }
   render();
 }
 // sightBatch 一张张认，认出不像的列进「有问题」
 async function sightBatch(items) {
   for (const x of items) {
+    if (x.scene) return;
     for (const p of x.looks.flatMap((l) => l.pics)) {
       if (batch.items !== items) return; // 换了文件夹
       if (!CHECKED.includes(p.slot)) continue;
@@ -163,7 +210,7 @@ function checkBatch() {
   const times = new Map();
   for (const x of batch.items) times.set(nameKey(x.name), (times.get(nameKey(x.name)) ?? 0) + 1);
   batchChecks.clear();
-  for (const x of batch.items) batchChecks.set(x.key, x.state === 'done' ? { block: [], warn: [] } : checkItem(x, namedOf(x).problem(), times));
+  for (const x of batch.items) batchChecks.set(x.key, x.state === 'done' ? { block: [], warn: [] } : checkItem(x, x.scene ? !!sceneNamed(x.name) : namedOf(x).problem(), times));
 }
 // namedOf 管一项的资产名：骰子、重名时请对方让出来，见 lib-names.js。已经建好、造型还没传完的，不算和自己重名
 function namedOf(x) {
@@ -197,8 +244,18 @@ function batchPage() {
   const head = batchHead(items.length ? btn('x', '清空', `data-act="batch-clear" title="清空这张表，重新选文件夹"${attr(stop, 'disabled')}`) : '');
   if (!items.length) {
     return `<main class="page narrow" data-key="batch-empty">${head}
+      <div class="row" data-key="kind">${kindSwitch('batch-kind', batch.kind)}</div>
       ${batch.error ? `<p class="error" role="alert">${esc(batch.error)}</p>` : ''}${zone}
-      <div class="batch-help dim"><p>选中的文件夹里，每个子文件夹是一项资产，文件夹名就是资产名：</p>
+      ${batch.kind ? `<div class="batch-help dim"><p>选中的文件夹里，每张图是一个场景，文件名就是场景名。同一个场景有几张图的，放进一个子文件夹，文件夹名就是场景名：</p>
+        <pre>选中的文件夹
+├── 医院走廊.png
+├── 码头.jpg
+└── 天台
+    ├── 白天            再下一层，每个文件夹是一个变体
+    │   ├── 1.png       排在最前的当封面
+    │   └── 2.png
+    └── 夜晚
+        └── 1.png</pre><p>室内外、画风和标签会自动识别。识别完先给你看结果，确认后才上传。</p></div>` : `<div class="batch-help dim"><p>选中的文件夹里，每个子文件夹是一项资产，文件夹名就是资产名：</p>
         <pre>选中的文件夹
 ├── 林晚
 │   ├── 头部正视图.png      直接放在里面的是「日常」
@@ -207,25 +264,26 @@ function batchPage() {
 │   └── 红色礼服            再下一层，每个文件夹是一套造型
 │       └── 氛围图.png
 └── 沈墨
-    └── ……</pre><p>图片按文件名归到图位，选好以后可以逐张改。识别完先给你看结果，确认后才上传。</p></div></main>`;
+    └── ……</pre><p>图片按文件名归到图位，选好以后可以逐张改。识别完先给你看结果，确认后才上传。</p></div>`}</main>`;
   }
   const many = (n, text) => (n ? [`${text} ${n} 个`] : []);
   const skips = [...many(skipped.hidden, '隐藏文件'), ...many(skipped.other, '其他类型'), ...many(skipped.loose, '没放在子文件夹里的'), ...many(skipped.deep, '放得太深的')];
   const count = (f) => items.filter(f).length;
   const bad = count((x) => x.state !== 'done' && problemsOf(x).length), fail = count((x) => x.state === 'fail'), done = count((x) => x.state === 'done');
+  const scene = !!items[0].scene, trait = scene ? '室内外' : '性别';
   const go = items.filter(willUpload), left = go.filter((x) => !x.gender || !x.style).length;
   const all = (label, key, options) => choice(label, `batch-all-${key}`, items.every((x) => x[key] === items[0][key]) ? items[0][key] : '', options.map((v) => [v, v]));
   const percent = batch.total ? Math.min(100, Math.round((100 * batch.sent) / batch.total)) : 0;
   return `<main class="page batch" data-key="batch">${head}
-    <p class="dim">识别出 ${items.length} 项资产、${items.reduce((n, x) => n + x.looks.reduce((m, l) => m + l.pics.length, 0), 0)} 张图、${items.reduce((n, x) => n + x.voices.length, 0)} 段音频。${skips.length ? `跳过了${skips.join('、')}。` : ''}</p>
-    <section class="invite batch-set"><div class="row"><span>全部设为</span>${all('全部的性别', 'gender', GENDERS)}${all('全部的画风', 'style', STYLES)}<span class="grow"></span>
+    <p class="dim">识别出 ${items.length} ${scene ? '个场景' : '项资产'}、${items.reduce((n, x) => n + x.looks.reduce((m, l) => m + l.pics.length, 0), 0)} 张图${scene ? '' : `、${items.reduce((n, x) => n + x.voices.length, 0)} 段音频`}。${skips.length ? `跳过了${skips.join('、')}。` : ''}</p>
+    <section class="invite batch-set"><div class="row"><span>全部设为</span>${all(`全部的${trait}`, 'gender', scene ? PLACES : GENDERS)}${all('全部的画风', 'style', STYLES)}<span class="grow"></span>
       <span>所属项目</span><div class="batch-projects">${projectPicker(batch.projects, !!stop)}</div>
       <span>创建人：${batch.owner ? esc(who(batch.owner, '')) : `${esc(S.me.name)}（我）`}</span>${btn('user', '选择', `data-act="batch-owner" title="这一批的创建人"${attr(stop, 'disabled')}`)}</div></section>
     ${choice('显示', 'batch-show', batch.show, [['', `全部 ${items.length}`], ['bad', `有问题 ${bad}`], ...(fail ? [['fail', `没成功 ${fail}`]] : [])])}
     <ul class="batch-list" data-own data-key="list"></ul>
     <div class="bulk-bar" data-key="bar">${stop ? `<progress max="100" value="${percent}"></progress>` : ''}
       <span class="grow" role="status">${batch.error ? `<span class="error">${esc(batch.error)}</span>` : stop ? `正在上传第 ${batch.at} / ${batch.count} 项，${percent}%`
-    : `${done ? `已传好 ${done} 项。` : ''}${go.length ? `要上传 ${go.length} 项，共 ${mb(bytesOf(go.flatMap(itemFiles)))}${left ? `；还有 ${left} 项没选性别或画风` : ''}` : done === items.length ? '' : '没有勾选要上传的'}`}</span>
+    : `${done ? `已传好 ${done} 项。` : ''}${go.length ? `要上传 ${go.length} 项，共 ${mb(bytesOf(go.flatMap(itemFiles)))}${left ? `；还有 ${left} 项没选${trait}或画风` : ''}` : done === items.length ? '' : '没有勾选要上传的'}`}</span>
       ${stop ? btn('x', '停止', 'data-act="batch-stop" title="停下来，传好的留着，之后可以接着传"') : btn(fail ? 'retry' : 'upload', fail ? '重试' : '上传', `data-act="batch-go" title="上传勾选的资产"${attr(!go.length, 'disabled')}`, 'primary')}</div></main>`;
 }
 
@@ -235,21 +293,21 @@ function batchRow(x) {
   const lock = attr(batch.stop || x.state === 'done', 'disabled');
   if (x.state === 'done') return `<div class="batch-head"><span class="ok">${ico('check', 16)}</span><a class="grow" href="${S.byId.has(x.id) ? assetLink(S.byId.get(x.id)) : `#/c/${x.id}`}">${esc(x.name)}</a><span class="dim">已上传</span></div>`;
   const select = (key, options) => `<select data-live data-input="batch-set" data-item="${x.key}" data-key-of="${key}" aria-label="${options[0]}"${lock}>${options.map((o, i) => `<option value="${i ? o : ''}"${attr(x[key] === (i ? o : ''), 'selected')}>${o}</option>`).join('')}</select>`;
-  const status = x.state === 'busy' ? `上传中 ${Math.min(100, Math.round((100 * (x.sent ?? 0)) / (bytesOf(itemFiles(x)) || 1)))}%` : `${x.looks.length} 套造型${x.voices.length ? `，${x.voices.length} 段音频` : ''}`;
+  const status = x.state === 'busy' ? `上传中 ${Math.min(100, Math.round((100 * (x.sent ?? 0)) / (bytesOf(itemFiles(x)) || 1)))}%` : x.scene ? `${x.looks.length > 1 ? `${x.looks.length} 个变体` : ''} ${{ busy: '正在识别…', none: '没认出来，请手动填' }[x.seen] ?? ''}` : `${x.looks.length} 套造型${x.voices.length ? `，${x.voices.length} 段音频` : ''}`;
   let room = x.more ? Infinity : PICS_SHOWN;
   const total = x.looks.reduce((n, l) => n + l.pics.length, 0);
   return `<div class="batch-head"><input type="checkbox" data-live data-input="batch-on" data-item="${x.key}" aria-label="上传这一项"${attr(willUpload(x), 'checked')}${attr(batch.stop || block.length, 'disabled')}>
-      <div class="with-dice"><input type="text" data-live data-input="batch-set" data-item="${x.key}" data-key-of="name" value="${esc(x.name)}" aria-label="资产名" placeholder="资产名"${lock}>${diceBtn(lock)}</div>
-      ${select('gender', ['性别', ...GENDERS])}${select('style', ['画风', ...STYLES])}<span class="grow dim" role="status">${status}</span></div>
+      <div class="with-dice"><input type="text" data-live data-input="batch-set" data-item="${x.key}" data-key-of="name" value="${esc(x.name)}" aria-label="${x.scene ? '场景名' : '资产名'}" placeholder="${x.scene ? '场景名' : '资产名'}"${lock}>${x.scene ? '' : diceBtn(lock)}</div>
+      ${select('gender', x.scene ? ['室内外', ...PLACES] : ['性别', ...GENDERS])}${select('style', ['画风', ...STYLES])}<span class="grow dim" role="status">${status}</span></div>
     ${x.error ? `<p class="error">没有传成功：${esc(x.error)}</p>` : ''}
-    ${namedOf(x).note()}
+    ${x.scene ? `<input type="text" class="batch-tags" data-live data-input="batch-tags" data-item="${x.key}" value="${esc(x.tags.join('、'))}" aria-label="标签" placeholder="标签，用逗号隔开"${lock}>` : namedOf(x).note()}
     ${said.length ? `<p class="error">${esc(said.join('；'))}${block.length ? '' : '。确定要传的话，勾上前面的框'}</p>` : ''}
     ${x.looks.map((l, i) => {
     const pics = l.pics.slice(0, Math.max(0, room));
     room -= pics.length;
-    return pics.length ? `<div class="batch-look" data-key="${i}"><input type="text" data-live data-input="batch-look" data-item="${x.key}" data-look="${i}" value="${esc(l.name)}" aria-label="造型名"${lock}>
+    return pics.length ? `<div class="batch-look${x.scene && x.looks.length < 2 ? ' scene' : ''}" data-key="${i}">${x.scene && x.looks.length < 2 ? '' : `<input type="text" data-live data-input="batch-look" data-item="${x.key}" data-look="${i}" value="${esc(l.name)}" aria-label="${x.scene ? '变体名' : '造型名'}"${lock}>`}
       <div class="batch-pics">${pics.map((p) => `<figure data-key="${p.key}" class="${p.slot === 'skip' ? 'off' : ''}" title="${esc(p.file.name)}"><img src="${picUrl(p)}" alt="${esc(p.file.name)}" loading="lazy" decoding="async">
-        <select data-live data-input="batch-slot" data-item="${x.key}" data-look="${i}" data-file="${p.key}" aria-label="${esc(p.file.name)} 的图位"${lock}>${[...OPEN_SLOTS, { key: 'skip', name: '不传' }].map((s) => `<option value="${s.key}"${attr(p.slot === s.key, 'selected')}>${s.name}</option>`).join('')}</select></figure>`).join('')}</div></div>` : '';
+        ${x.scene ? '' : `<select data-live data-input="batch-slot" data-item="${x.key}" data-look="${i}" data-file="${p.key}" aria-label="${esc(p.file.name)} 的图位"${lock}>${[...OPEN_SLOTS, { key: 'skip', name: '不传' }].map((s) => `<option value="${s.key}"${attr(p.slot === s.key, 'selected')}>${s.name}</option>`).join('')}</select>`}</figure>`).join('')}</div></div>` : '';
   }).join('')}
     ${!x.more && total > PICS_SHOWN ? `<div class="row"><span class="dim">还有 ${total - PICS_SHOWN} 张图</span>${btn('down', '更多', `data-act="batch-more" data-item="${x.key}"`, 'quiet')}</div>` : ''}`;
 }
@@ -304,10 +362,11 @@ Object.assign(inputs, {
   'batch-on'(el) { batchItem(el).on = el.checked; batchChanged(); },
   'batch-set'(el) {
     const x = batchItem(el);
-    if (el.dataset.keyOf === 'name') { namedOf(x).typed(el.value); return; }
+    if (el.dataset.keyOf === 'name' && !x.scene) { namedOf(x).typed(el.value); return; }
     x[el.dataset.keyOf] = el.value;
     batchChanged();
   },
+  'batch-tags'(el) { batchItem(el).tags = partTags(el.value); },
   'batch-look'(el) { batchItem(el).looks[el.dataset.look].name = el.value; batchChanged(); },
   'batch-slot'(el) { moveSlot(batchItem(el).looks[el.dataset.look], el.dataset.file, el.value); batchChanged(); },
 });
@@ -320,6 +379,7 @@ const setAll = (key) => (el) => {
 Object.assign(acts, {
   'batch-all-gender': setAll('gender'),
   'batch-all-style': setAll('style'),
+  'batch-kind'(el) { batch.kind = el.dataset.value; batch.error = ''; render(); },
   'batch-show'(el) { batch.show = el.dataset.value; render(); },
   'batch-more'(el) { batchItem(el).more = true; render(); },
   'batch-owner'() {
@@ -342,7 +402,8 @@ async function uploadItem(x, signal, progress) {
   await stageAll(itemFiles(x), progress, signal);
   const body = (l) => ({ name: l.name, tags: [], files: Object.fromEntries(SLOTS.map(({ key }) => [key, uniqueFiles(l.pics.filter((p) => p.slot === key).map((p) => p.done))])) });
   if (!x.id) {
-    const made = await post('/api/library/assets', { ...namedOf(x).body(), gender: x.gender, style: x.style, tags: [], voices: uniqueFiles(x.voices.map((v) => v.done)), look: body(looks[0]), projects: batch.projects, owner: batch.owner });
+    const { own, all } = x.scene ? partTags(x.tags, x.light) : { own: [], all: x.tags ?? [] };
+    const made = await post('/api/library/assets', { ...(x.scene ? { scene: true, name: x.name } : namedOf(x).body()), gender: x.gender, style: x.style, tags: all, voices: uniqueFiles(x.voices.map((v) => v.done)), look: { ...body(looks[0]), tags: own }, projects: batch.projects, owner: batch.owner });
     x.id = made.id;
     looks[0].id = made.look;
   }
@@ -355,7 +416,7 @@ async function runBatch() {
   batch.error = '';
   const lack = list.find((x) => !x.gender || !x.style);
   if (lack) {
-    batch.error = `「${lack.name}」还没选性别或画风，可以在上面一次设好全部`;
+    batch.error = `「${lack.name}」还没选${lack.scene ? '室内外' : '性别'}或画风，可以在上面一次设好全部`;
     render();
     return;
   }

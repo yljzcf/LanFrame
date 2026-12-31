@@ -82,7 +82,7 @@ func TestReviewAdminLostFile(t *testing.T) {
 	linkAll(t, all...)
 	settleLibs(all...)
 	_, files := mo.lib.now()
-	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "林晚"))
+	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "角色", "林晚"))
 	offline(mo, lin)
 	mo.lib.wake()
 	mo.libraryWork() // 管理员已经知道自己缺了
@@ -127,7 +127,7 @@ func TestReviewSwapSlots(t *testing.T) {
 	settleLibs(all...)
 	for _, a := range all {
 		_, files := a.lib.now()
-		b, _ := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "林晚_日常_HEAD.png"))
+		b, _ := os.ReadFile(filepath.Join(files.Root(), "资产保存", "角色", "林晚", "日常", "林晚_日常_HEAD.png"))
 		if !bytes.Equal(b, blue) {
 			t.Errorf("%s 的头部正视图还是对换以前的那张", a.config().Nickname)
 		}
@@ -305,7 +305,7 @@ func TestReviewTrashMissing(t *testing.T) {
 	a := libTeam(t, "莫", "小林")[1]
 	id := addAsset(t, a, "林晚", red)
 	_, files := a.lib.now()
-	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "林晚"))
+	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "角色", "林晚"))
 	if err := files.Drop(a.state(), id, func(string) error { return errors.New("找不到") }); err != nil || files.Folder(id) != "" {
 		t.Errorf("清理没有成功：%v", err)
 	}
@@ -402,7 +402,7 @@ func TestReviewAdminLostFile2(t *testing.T) {
 	linkAll(t, all...)
 	settleLibs(all...)
 	_, files := mo.lib.now()
-	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "林晚"))
+	os.RemoveAll(filepath.Join(files.Root(), "资产保存", "角色", "林晚"))
 	offline(mo, lin) // 上传人这时不在线
 	mo.lib.wake()
 	mo.libraryWork() // 管理员的电脑已经发现自己缺了

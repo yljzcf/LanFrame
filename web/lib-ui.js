@@ -146,7 +146,7 @@ function mergeNode(el, n) {
 function syncLive(el) {
   if (el.type === 'checkbox') el.checked = el.hasAttribute('checked');
   else {
-    const value = el.options ? [...el.options].find((o) => o.hasAttribute('selected'))?.value ?? '' : el.getAttribute('value') ?? '';
+    const value = el.options ? [...el.options].find((o) => o.hasAttribute('selected'))?.value ?? '' : el.type === 'textarea' ? el.textContent : el.getAttribute('value') ?? '';
     if (el.value !== value) el.value = value;
   }
 }
@@ -400,13 +400,13 @@ function tagBox(start, paint, changed = () => {}) {
       el.value = rest;
       box.add(parts.join(','));
     } },
-    acts: { 'tag-x'(el) { box.list = box.list.filter((t) => t !== el.dataset.tag); changed(); paint(); $('[data-input=tag]', dialogOf(el)?.el ?? document)?.focus(); } },
+    acts: { 'tag-x'(el) { const at = el.closest?.('.tag-box'); box.list = box.list.filter((t) => t !== el.dataset.tag); changed(); paint(); at && $('[data-input=tag]', at)?.focus(); } },
     enter(el) { const text = el.value; el.value = ''; box.add(text); },
     back() { box.list.pop(); changed(); paint(); },
   };
   return box;
 }
-const tagBoxOf = (el) => dialogOf(el)?.tagBox;
+const tagBoxOf = (el) => { const t = dialogOf(el)?.tagBox; return typeof t === 'function' ? t(el) : t; }; // 一个窗口里有好几个时是函数
 document.addEventListener('click', (e) => { if (e.target.classList?.contains('tag-box')) $('input', e.target).focus(); }); // 点空白处也能接着打字
 document.addEventListener('keydown', (e) => {
   const el = e.target.closest?.('[data-input=tag]');

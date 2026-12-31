@@ -133,7 +133,7 @@ func TestLibraryPages(t *testing.T) {
 	ok(t, a, "looks/"+look, obj{"name": "日常", "files": obj{"headFront": []any{head}, "mood": []any{next}}, "updated": before})
 	a.libraryWork()
 	_, files := a.lib.now()
-	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "日常", "林晚_日常_PIC1.png")); err != nil || !bytes.Equal(b, picture2(3)) {
+	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "角色", "林晚", "日常", "林晚_日常_PIC1.png")); err != nil || !bytes.Equal(b, picture2(3)) {
 		t.Errorf("文件也要换成新的：%v", err)
 	}
 	if _, ok := files.Path(mood.Hash); ok {
@@ -200,7 +200,7 @@ func TestLibraryPermissions(t *testing.T) {
 	deny(t, zhe, "只有创建人和管理员", "assets/"+id, edit)
 	deny(t, zhe, "只有创建人和管理员", "purge/"+id, obj{})
 	deny(t, zhe, "只有创建人和管理员", "purge/"+look, obj{})
-	deny(t, zhe, "只有资产创建人", "looks/"+look, obj{"name": "x", "files": obj{"mood": []any{f}}})
+	deny(t, zhe, "只有创建人", "looks/"+look, obj{"name": "x", "files": obj{"mood": []any{f}}})
 	for _, a := range []*App{lin, zhe} {
 		deny(t, a, "只有管理员", "owner", obj{"ids": []string{id}, "owner": a.me().ID})
 		deny(t, a, "只有管理员", "notify", obj{"url": ""})
@@ -231,7 +231,7 @@ func TestLibraryPermissions(t *testing.T) {
 	if view(t, lin).asset(id).CanEdit {
 		t.Error("以前的创建人不能再改")
 	}
-	deny(t, mo, "最后一套", "purge/"+func() string {
+	deny(t, mo, "只剩这一套", "purge/"+func() string {
 		ok(t, mo, "purge/"+look, obj{})
 		return mine
 	}(), obj{})

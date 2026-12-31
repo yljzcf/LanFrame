@@ -16,6 +16,7 @@ const slotName = (key) => SLOTS.find((s) => s.key === key).name;
 const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行
 const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种
 const GENDERS = ['男', '女', '非人'];     // “其他”只有以前的资料里有，不再让人选
+const PLACES = ['室内', '室外'];           // 场景的，和性别放在同一栏（gender）
 const STYLES = ['写实', '非写实'];
 const MAX_VOICES = 10, MAX_IMAGES = 200, MAX_FILE_MB = 200;
 const MAX_ASSET_NAME = 60, MAX_LOOK_NAME = 80;
@@ -64,7 +65,7 @@ function moveChoices(files, from, hash) {
 const assetLink = (a, query) => `#/c/${a.code}${query ? `?${esc(new URLSearchParams(query))}` : ''}`;
 const findAsset = (S, key = '') => S.byId.get(key) ?? S.byCode.get(key.toUpperCase());
 
-const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'random', mine: false }; // 默认随机，每次打开都先看到不一样的（用户定的）
+const blankFilters = { q: '', gender: '', style: '', project: '', tag: '', sort: 'random', mine: false, scene: false }; // 默认随机，每次打开都先看到不一样的（用户定的）
 const hasFilters = (f) => !!(f.q || f.gender || f.style || f.project || f.tag || f.mine);
 const byName = (a, b) => a.localeCompare(b, 'zh', { numeric: true });
 
@@ -75,14 +76,15 @@ function catalog(lib, f, mode) {
   // 「只看我的」：自己创建的资产看全部造型，别人的资产只看自己上传的造型
   const own = (id) => !f.mine || id === lib.me.id;
   const titles = new Map(lib.projects.map((p) => [p.ref, p.name]));
-  const assets = new Map(lib.assets.map((a) => [a.id, a]));
+  const kind = lib.assets.filter((a) => !!a.scene === !!f.scene); // 角色和场景分开看
+  const assets = new Map(kind.map((a) => [a.id, a]));
   const looks = lib.looks.filter((l) => assets.has(l.asset) && l.files[mode].length);
   const words = f.q.toLowerCase().split(/\s+/).filter(Boolean);
   const assetOk = (a) => (!f.gender || a.gender === f.gender) && (!f.style || a.style === f.style)
     && (!f.project || (f.project === 'none' ? !a.projects.length : a.projects.includes(f.project)));
   const matches = (a, l) => {
     if (!words.length) return true;
-    const text = [a.name, ...a.projects.map((ref) => titles.get(ref)), a.gender, a.ownerName, ...a.tags, l.name, l.ownerName, ...l.tags].join(' ').toLowerCase();
+    const text = [a.name, ...a.projects.map((ref) => titles.get(ref)), a.gender, a.ownerName, l.promptZh ?? '', ...a.tags, l.name, l.ownerName, ...l.tags].join(' ').toLowerCase();
     return words.every((word) => text.includes(word) || word === a.style);
   };
   const rank = (l) => ({ saves: assets.get(l.asset).saves, updated: l.updated }[f.sort] ?? l.created);
@@ -96,8 +98,8 @@ function catalog(lib, f, mode) {
     : (x, y) => rank(y) - rank(x));
   const withPictures = new Set(looks.map((l) => l.asset));
   const count = new Map();
-  for (const t of [...lib.assets.filter((a) => withPictures.has(a.id)), ...looks].flatMap((x) => x.tags)) count.set(t, (count.get(t) ?? 0) + 1);
-  return { assets, looks: shown, titles, tags: [...count].sort((x, y) => y[1] - x[1]).map(([t]) => t) };
+  for (const t of [...kind.filter((a) => withPictures.has(a.id)), ...looks].flatMap((x) => x.tags)) count.set(t, (count.get(t) ?? 0) + 1);
+  return { scene: !!f.scene, assets, looks: shown, titles, tags: [...count].sort((x, y) => y[1] - x[1]).map(([t]) => t) };
 }
 
 // scatter 给一张图一个打乱用的数，同一个 seed 每次都一样：资料更新、看完详情返回时，顺序不会变
@@ -116,13 +118,14 @@ const scoreOf = (l, slot, f) => l.scores?.[`${slot}/${f.hash}`];
 function galleryImages(data, mode, sort = '', seed = 0) {
   const first = new Map();
   const keyOfPicture = (l, f) => `${l.asset}/${f.hash}`;
+  const shown = (l) => (data.scene ? l.files[mode].slice(0, 1) : l.files[mode]); // 场景的每个变体只出封面，点进去看全部（用户定的）
   for (const l of data.looks) {
-    for (const f of l.files[mode]) {
+    for (const f of shown(l)) {
       const old = first.get(keyOfPicture(l, f));
       if (!old || l.created < old.created) first.set(keyOfPicture(l, f), l);
     }
   }
-  const pictures = data.looks.flatMap((l) => l.files[mode].map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
+  const pictures = data.looks.flatMap((l) => shown(l).map((file, index) => ({ file, index, l, a: data.assets.get(l.asset) })))
     .filter(({ file, index, l }) => first.get(keyOfPicture(l, file)) === l && l.files[mode].findIndex((x) => x.hash === file.hash) === index);
   if (sort === 'score') {
     const at = new Map(pictures.map((p) => [p, scoreOf(p.l, mode, p.file)?.score ?? -1]));
@@ -136,7 +139,7 @@ function galleryImages(data, mode, sort = '', seed = 0) {
 
 // onlyOther 数一数有几项资产只有另一种主图，现在这种图里看不到。mode 是现在看的。全身图本来就不是都有，不数
 function onlyOther(S, filters, mode) {
-  if (!MAIN_SLOTS.includes(mode)) return 0;
+  if (filters.scene || !MAIN_SLOTS.includes(mode)) return 0;
   const ids = (m) => new Set(galleryImages(catalog(S, filters, m), m).pictures.map(({ a }) => a.id));
   const here = ids(mode);
   return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;
@@ -167,7 +170,7 @@ function myAssets(lib) {
     const mine = (looks.get(a.id) ?? []).filter((l) => owner || l.owner === me).sort((x, y) => x.created - y.created);
     if (!owner && !mine.length) return [];
     // 头部正视图和氛围图有一张就不算缺图，两张都有更好；其他图位是加分项，不提醒
-    const suggest = mine.map((look) => ({ look, slots: MAIN_SLOTS.filter((s) => !look.files[s].length) })).filter((x) => x.slots.length);
+    const suggest = a.scene ? [] : mine.map((look) => ({ look, slots: MAIN_SLOTS.filter((s) => !look.files[s].length) })).filter((x) => x.slots.length);
     return [{ a, owner, looks: mine, suggest, at: Math.max(a.updated, ...mine.map((l) => l.updated)) }];
   }).sort((x, y) => y.at - x.at);
 }

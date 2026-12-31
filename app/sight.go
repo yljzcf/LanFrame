@@ -123,7 +123,7 @@ func (a *App) sightBookLocked(files *library.Files) *sightBook {
 func toCheck(s *library.State) map[string]string {
 	out := map[string]string{}
 	for _, x := range s.Shown() {
-		if x.Gender == "非人" {
+		if x.Scene || x.Gender == "非人" {
 			continue
 		}
 		for _, l := range s.LooksOf(x.ID) {
@@ -219,6 +219,7 @@ func (a *App) sightFine(id string) error {
 }
 
 func (a *App) sightAPI(api *http.ServeMux) {
+	api.HandleFunc("POST /api/library/describe/{kind}", a.apiDescribe) // 见 describe.go
 	api.HandleFunc("POST /api/library/sight", func(w http.ResponseWriter, r *http.Request) {
 		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 16<<20))
 		kind := ""

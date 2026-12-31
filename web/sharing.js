@@ -1,17 +1,16 @@
 'use strict';
 
 // ---------- 分享链接 ----------
-// 链接用这台电脑的局域网地址，同事点开后由这台电脑的引导页转到他自己电脑上的程序，
-// 直接跳到这个文件的这个版本，或者打开加入项目的窗口；他还没装程序的话，引导页上能下载。
+// 复制出来是一行（用户定的）：「小林给你分享了「片名」：短网址」。短链接从大家共用的地址打开，由管理员的电脑转到同事自己电脑上的程序，
+// 见 app/links.go；他还没装程序的话，会打开引导页。管理员的电脑不在线时，改用这台电脑的局域网地址，链接会长一些。
+
+const SITE = 'http://MOREnMO.local';
 
 async function shareVideo() {
   if (!cur) return;
-  // n 是项目名称：对方在几个项目里都有这个文件时分得清，还没加入时告诉他是哪个项目（加入码不写在链接里）。k 只给引导页用，标题写"分享了一张图片""一段音频"
-  const what = versionedName(cur);
-  await copyLink({ v: cur.fp, o: cur.owner, n: S.project.name, p: S.project.linkRef, ...(cur.kind === 'video' ? {} : { k: cur.kind }) },
-    `${S.me.name} 分享了${noun()}「${what}」（项目「${S.project.name}」）：`,
-    '（在同一个局域网里的电脑上打开，用“资产与审片”看；还没装的话，打开链接按提示下载）',
-    (at) => `文件链接已复制（地址 ${at}）。仅供项目成员打开，新成员请先发邀请链接。`);
+  // n 是项目名称：对方还没加入时告诉他是哪个项目（加入码不写在链接里）。k 只给引导页用，标题写"分享了一张图片""一段音频"
+  const params = { v: cur.fp, o: cur.owner, n: S.project.name, p: S.project.linkRef, ...(cur.kind === 'video' ? {} : { k: cur.kind }) };
+  await copyLink(`${S.me.name}给你分享了「${versionedName(cur)}」`, params, (code) => `/${code}`, '仅供项目成员打开，新成员请先发邀请链接');
 }
 
 // shareProject 复制邀请链接：对方点开就填好加入码，确认后加入。加入码写在 # 后面，打开链接时不会发到网络上，
@@ -19,28 +18,26 @@ async function shareVideo() {
 async function shareProject(id) {
   const p = S.project?.id === id ? S.project : activeProjects().find((item) => item.id === id);
   if (!p?.code) { tell('未找到这个项目的加入码，请刷新后重试。'); return; }
-  const note = '链接里带着加入码，拿到的人都能加入，只发给要加入的人';
-  await copyLink({ c: p.code, n: p.name }, `${S.me.name} 邀请你加入项目「${p.name}」：`,
-    '（在同一个局域网里的电脑上打开，确认后就能加入；还没装“资产与审片”的话，打开链接按提示下载）',
-    (at) => `邀请链接已复制（地址 ${at}）。${note}`, note);
+  await copyLink(`${S.me.name}邀请你加入「${p.name}」`, { c: p.code, n: p.name }, () => `/j#${encodeURIComponent(p.code)}`, '拿到链接的人都能加入，只发给要加入的人');
 }
 
-// copyLink 拼好链接，连同前后的说明一起复制。电脑有好几个局域网地址时（多张网卡），程序把同事最可能打得开的排在最前面。
-// 万一不对，文字里另外带一个，也告诉用户用的是哪个，好知道往哪查
-async function copyLink(params, before, after, done, note = '') {
-  const [addr, spare] = S.addrs || [];
-  if (!addr) {
-    tell('这台电脑没连上局域网，同事打不开你的链接。先连上网络再试。');
-    return;
+// copyLink 拼好链接，连同前面的介绍一起复制。short 用编码拼出短的。这台电脑有好几个局域网地址时，程序把同事最可能打得开的排在最前面
+async function copyLink(intro, params, short, note) {
+  let link = '';
+  const { v, o, n, p, k } = params;
+  try { link = SITE + short((await post('/api/short-link', v ? { v, o, n, p, k } : {})).code); } catch { /* 用长的 */ }
+  if (!link) {
+    const [addr] = S.addrs || [];
+    if (!addr) { tell('这台电脑没连上局域网，同事打不开你的链接。先连上网络再试。'); return; }
+    link = `http://${addr}:${S.port}/#${new URLSearchParams(params)}`;
   }
-  const link = (ip) => `http://${ip}:${S.port}/#${new URLSearchParams(params)}`;
-  const text = `${before}\n${link(addr)}\n${spare ? `打不开的话换这个：${link(spare)}\n` : ''}${after}`;
+  const text = `${intro}：${link}`;
   try {
     await navigator.clipboard.writeText(text);
-    toast(done(addr), note ? 6000 : 4000);
+    toast(`链接已复制。${note}`, 5000);
   } catch { // 浏览器不让写剪贴板，显示出来让用户自己复制
     openModal('share', `<h2>复制链接</h2><textarea class="share-text" readonly>${esc(text)}</textarea>
-      <p class="muted">按 ${S.os === 'darwin' ? '⌘' : 'Ctrl'}+C 复制。用的是这台电脑的地址 ${esc(addr)}。${note ? `${note}。` : ''}</p>
+      <p class="muted">按 ${S.os === 'darwin' ? '⌘' : 'Ctrl'}+C 复制。${note}。</p>
       <div class="modal-actions">${btn('x', '关闭', 'class="primary" id="sh-ok"')}</div>`);
     $('.share-text').select();
     $('#sh-ok').onclick = closeModal;

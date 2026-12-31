@@ -29,10 +29,10 @@ function mineCard({ a, owner, looks, suggest }) {
   const link = assetLink(a, owner ? null : { look: looks[0].id });
   return `<li data-key="${a.id}">${cardTop(a, link)}<div>
     <h2><a href="${link}">${esc(a.name)}</a></h2>
-    <p class="dim">${owner ? `${looks.length} 套造型` : `${esc(who(a.owner, a.ownerName))} 创建 · 我上传了 ${looks.length} 套造型`} · <span class="${a.safe && a.holders.length > 1 ? '' : 'warn'}">${copies(a)}</span></p>
+    <p class="dim">${a.scene ? '场景 · ' : ''}${owner ? '' : `${esc(who(a.owner, a.ownerName))} 创建 · 我上传了 `}${looks.length} ${wordsOf(a).unit} · <span class="${a.safe && a.holders.length > 1 ? '' : 'warn'}">${copies(a)}</span></p>
     <p class="dim">${usedIn(a)}</p>
     ${suggest.length ? `<ul class="suggest">${suggest.slice(0, SUGGEST_SHOWN).map(({ look, slots }) => `<li><a href="${assetLink(a, { look: look.id })}">${esc(look.name)}</a> 建议补 ${slots.map(slotName).join('、')}</li>`).join('')}
-      ${suggest.length > SUGGEST_SHOWN ? `<li>还有 ${suggest.length - SUGGEST_SHOWN} 套建议补图</li>` : ''}</ul>` : '<p class="complete">主图齐全</p>'}</div></li>`;
+      ${suggest.length > SUGGEST_SHOWN ? `<li>还有 ${suggest.length - SUGGEST_SHOWN} 套建议补图</li>` : ''}</ul>` : a.scene ? '' : '<p class="complete">主图齐全</p>'}</div></li>`;
 }
 
 function savedCard(a) {

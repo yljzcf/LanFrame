@@ -55,7 +55,10 @@ func (a *App) routes() http.Handler {
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
 	a.libraryRoutes(peer)
 	a.ratingRoutes(peer)
-	peer.HandleFunc("POST /peer/bug", a.peerBug) // 同事提的 bug，见 bug.go
+	peer.HandleFunc("POST /peer/describe/{kind}", a.peerDescribe) // 替同事看图写标签，见 describe.go
+	peer.HandleFunc("POST /peer/about", a.peerAbout)              // 同事的系统版本，见 about.go
+	peer.HandleFunc("POST /peer/link", a.peerLink)                // 同事要短链接，见 links.go
+	peer.HandleFunc("POST /peer/bug", a.peerBug)                  // 同事提的 bug，见 bug.go
 	mux.Handle("/peer/", onlyPrograms(peer))
 	mux.HandleFunc("GET /download/{name}", a.download)
 	mux.HandleFunc("GET /guide/status", a.guideStatus)
@@ -65,9 +68,10 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("GET /api/state", a.apiState)
 	api.HandleFunc("GET /api/here", a.apiHere)
 	api.HandleFunc("POST /api/setup", a.apiSetup)
-	api.HandleFunc("POST /api/bug", a.apiBug) // 提个 bug，见 bug.go
-	a.libraryAPI(api)                         // 资产库，见 library_api.go
-	a.ratingAPI(api)                          // 评分，见 rating.go、rating_admin.go
+	api.HandleFunc("POST /api/short-link", a.apiShortLink) // 分享用的短链接，见 links.go
+	api.HandleFunc("POST /api/bug", a.apiBug)              // 提个 bug，见 bug.go
+	a.libraryAPI(api)                                      // 资产库，见 library_api.go
+	a.ratingAPI(api)                                       // 评分，见 rating.go、rating_admin.go
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)

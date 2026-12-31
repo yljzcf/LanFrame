@@ -316,7 +316,7 @@ test('列数滑杆：氛围图、头部图默认 5 列，2 到 9；全身图默�
   assert.match(list(), /--cols:7"/, '另外两种不跟着变');
   assert.match(page.run("gallery({ pictures: [] }, 'headFront')"), /--cols:7"/);
   page.run('localStorage = { getItem: (k) => ({ "library-cols": "8", "library-cols-body": "9" })[k] ?? null }');
-  assert.deepEqual(page.json('savedCols()'), { body: 3, rest: 8 }, '超出范围的用默认的');
+  assert.deepEqual(page.json('savedCols()'), { body: 3, rest: 8, scene: 4 }, '超出范围的用默认的');
 });
 
 test('资产仓库先看氛围图，切换按钮写“氛围图”“头部图”“全身图”', () => {
@@ -438,7 +438,7 @@ test('批量上传：拖一个文件夹进来当作选中的，一次拖几个�
 });
 
 // 用户点名要写清楚的几个按钮，不受两个字的限制
-const LONGER = ['提个bug', '继续裁切', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
+const LONGER = ['提个bug', '继续裁切', '并到上面', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
 test('按钮都是图标加两个字，用户点名写清楚的除外', () => {
   const code = names.map(web).join('\n');
   const texts = [...code.matchAll(/\bbtn\([^,()]+, '([^']+)'/g), ...code.matchAll(/\b(?:okBtn|submitBtn)\(\w+, [^,]+, '([^']+)'/g)].map(([, text]) => text);
@@ -550,7 +550,7 @@ test('只用浏览器来看的：能看能下载，没有任何能改的按钮',
   assert.equal(page.run('startPage()'), ''); // 不问用户名
   const all = ['', 'c/甲', 'projects', 'mine', 'batch', 'logs', 'storage', 'rate', 'rating'].map((at) => page.run('ui.route = resolveRoute("#/" + at); workspace()', { at }));
   const acts = new Set(all.flatMap((html) => [...html.matchAll(/data-act="([^"]+)"/g)].map((m) => m[1])));
-  for (const act of acts) assert.ok(['mode', 'filter-gender', 'filter-style', 'filter-tag', 'all-tags', 'clear-filters', 'leave-project', 'see-image', 'tap-slot', 'scores'].includes(act), act);
+  for (const act of acts) assert.ok(['mode', 'filter-scene', 'filter-gender', 'filter-style', 'filter-tag', 'all-tags', 'clear-filters', 'leave-project', 'see-image', 'tap-slot', 'scores'].includes(act), act);
   assert.match(all[1], /href="\/api\/library\/download\/甲" download/);
   assert.match(all[1], /href="#\/\?project=r1"/);
   assert.match(all[1], /小林/);
@@ -873,4 +873,147 @@ test('检查：列出全库放得不像的，标过没错的、非人的不列�
   assert.deepEqual([after.headFront[0].hash, after.headTurn[0].hash], ['t2', 'h2']);
   page.run('check.data = { can: true, left: 0, total: 1, kinds: {}, fine: [] }');
   assert.match(page.run('checkPage()'), /没有发现放错的图/);
+});
+
+const scene = (id, over = {}) => asset(id, { scene: true, gender: '室内', ...over });
+
+test('场景：和角色分开看，瀑布流每个变体出一张封面，筛选换成室内外，右上角没有三种图的切换', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲', { tags: ['冷'] }), scene('走廊', { tags: ['医院'] }), scene('码头', { gender: '室外' })], [
+    look('l1', '甲', { headFront: ['h1'], mood: ['m1', 'm2'] }), look('s1', '走廊', { mood: ['a', 'a2', 'a3'] }, { name: '夜晚', tags: ['夜晚'] }), look('s2', '走廊', { mood: ['b'] }, { name: '白天', tags: ['白天'] }), look('s3', '码头', { mood: ['d'] })]) });
+  const names = () => page.json('galleryImages(catalog(S, ui.filters, modeNow()), modeNow()).pictures.map((p) => p.file.hash)').sort();
+  assert.deepEqual(names(), ['m1', 'm2'], '平时只有角色');
+  const html = () => page.run('(() => { const d = catalog(S, ui.filters, modeNow()); return filtersPanel(d.tags) + libraryPage(d, { ...galleryImages(d, modeNow()), only: 0 }); })()');
+  assert.match(html(), /只看我的[^]*class="switcher"[^]*角色[^]*场景[^]*性别[^]*画风[^]*氛围图[^]*头部图[^]*全身图/);
+  page.run("ui.filters.sort = 'score'; ui.filters.gender = '女'; render = () => {}; scrollTo = () => {}; acts['filter-scene']({ dataset: { value: '1' } })");
+  assert.deepEqual(names(), ['a', 'b', 'd'], '每个变体只出封面');
+  assert.match(html(), /室内外[^]*室内[^]*室外[^]*画风[^]*医院[^]*2 个场景[^]*data-act="new-scene"[^]*look=s1/);
+  assert.doesNotMatch(html(), /性别|头部图|全身图|评分最高|>冷</);
+  page.run("setFilters({ tag: '夜晚' })");
+  assert.deepEqual(names(), ['a'], '靠标签找到那个变体');
+  page.run("acts['clear-filters']()");
+  assert.equal(page.run('ui.filters.scene'), true, '重置筛选，还在场景里');
+  assert.equal(page.json('onlyOther(S, ui.filters, "mood")'), 0);
+  assert.equal(page.run('nameHolder("走廊", "")'), undefined, '场景不占角色的名字');
+});
+
+const viewer = (page) => page.run('let shown; openDialog = (o) => { shown = o; return { ...o, paint() {}, close() {}, async run(fn) { await fn(); return true; }, el: { querySelector: () => null, style: { setProperty() {} } } }; }');
+test('场景页：和角色的一样，下面是变体；点开看全部图和提示词；能编辑、加图、设封面，同名的能合并', () => {
+  const page = load();
+  const lib = library([scene('走廊', { tags: ['医院'] }), scene('走廊2', { name: '走廊', tags: ['医院', '旧楼'] })], [look('s1', '走廊', { mood: ['a', 'b'] }, { name: '白天', tags: ['晴天'], prompt: 'A hallway', promptZh: '一条走廊', rated: false }),
+    look('s3', '走廊', { mood: ['d'] }, { name: '夜晚', created: 2, rated: false }), look('s2', '走廊2', { mood: ['c'] }, { name: '默认' })], { describe: true });
+  page.run('setState(lib)', { lib });
+  const html = () => page.run('ui.route = { parts: ["c", "走廊"], query: new Map() }; assetPage("走廊")');
+  assert.match(html(), /走廊[^]*室内[^]*写实[^]*医院[^]*编辑[^]*删除[^]*2 个变体[^]*新增[^]*白天[^]*夜晚[^]*class="look variant"[^]*白天[^]*编辑[^]*加图[^]*删除[^]*晴天[^]*封面[^]*提示词[^]*一条走廊[^]*同名的场景[^]*合并[^]*旧楼/);
+  assert.doesNotMatch(html(), /声线|造型|补图|评测中|机位|改名/);
+  viewer(page);
+  page.run('imageDialog("s1", "b")');
+  const view = () => page.run('shown.view({ busy: false, error: "" })');
+  assert.match(view(), /这个变体[^]*移除[^]*封面[^]*添加[^]*替换/);
+  assert.doesNotMatch(view(), /切图|挪到|机位/);
+  assert.equal(page.run('shown.title()'), '走廊 · 白天');
+  page.run('acts["merge-scenes"]({ dataset: { id: "走廊" } })');
+  assert.match(view(), /并进「走廊」[^]*aria-pressed="true"[^]*放进「白天」[^]*各算一个变体[^]*合并/);
+  const sent = []; // 点「合并」提交的内容
+  page.run('dialogs.push({ paint() {}, close() {}, async run(fn) { await fn(); return true; }, el: { contains: () => true } }); api = async (url, o) => { sent.push([url, o.body]); }; shown.acts.together({ dataset: { value: "" } }); shown.acts.merge({}); dialogs.pop()', { sent });
+  assert.deepEqual(sent.map(([url, body]) => [url, JSON.parse(body)]), [['/api/library/merge/走廊', { ids: ['走廊2'], look: 's1', together: false }]]);
+  page.run('acts["edit-asset"]({ dataset: { id: "走廊" } })');
+  assert.match(view(), /场景名[^]*室内外[^]*画风[^]*标签[^]*识别[^]*所属项目/);
+  assert.match(view(), /type="submit" class="btn primary"[^>]*disabled/, '没改过不用保存');
+  page.run('shown.acts.trait({ dataset: { keyOf: "gender", value: "室外" } })');
+  assert.doesNotMatch(view(), /type="submit" class="btn primary"[^>]*disabled/);
+  page.run('variantEdit("s1")');
+  assert.match(view(), /变体名[^]*白天[^]*标签[^]*识别[^]*提示词[^]*生成[^]*A hallway/);
+  page.run('purgeDialog("走廊2", "s2")');
+  assert.match(view(), /这一个变体[^]*整个场景/);
+  lib.assets.forEach((a) => { a.canEdit = false; });
+  lib.looks.forEach((l) => { l.canEdit = false; });
+  page.run('setState(lib)', { lib });
+  assert.doesNotMatch(html(), /加图|合并|data-act="purge"/, '不能改的人只能看，但能新增变体');
+  assert.match(html(), /data-act="new-look"/);
+});
+
+test('识别的结果：变成名称、变体名、室内外、画风和标签，写错的不收；时间和光线的标签跟着变体走；角色的合成一串标签', () => {
+  const page = load();
+  const got = page.json('seenScene(r)', { r: { name: ['医院走廊'], place: ['室内'], style: ['写实'], site: ['医院'], time: ['夜晚'], mood: ['昏暗', '室内'], things: ['病床', '医院'] } });
+  assert.deepEqual(got, { name: '医院走廊', gender: '室内', style: '写实', tags: ['医院', '夜晚', '昏暗', '病床'], variant: '夜晚', light: ['夜晚', '昏暗', '室内'] });
+  assert.deepEqual(page.json('partTags(["医院", "雨天", "昏暗", "病床"], light)', { light: got.light }), { own: ['雨天', '昏暗'], all: ['医院', '病床'] });
+  assert.deepEqual(page.json('seenScene(r)', { r: { place: ['水下'] } }), { name: '', gender: '', style: '', tags: [], variant: '', light: [] });
+  assert.deepEqual(page.json('seenRole(r)', { r: { hair: ['短发'], wear: ['西装'], extra: [], feel: ['清冷', '短发'] } }), ['短发', '西装', '清冷']);
+});
+
+test('上传场景：每张一行，一行是一个变体；角度不同的并到一行，场景名一样的归到同一个场景', async () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([scene('天台', { tags: ['城市'] })], [look('s1', '天台', { mood: ['a'] }, { name: '白天' })], { describe: false }) });
+  viewer(page);
+  page.run('URL.createObjectURL = () => "blob:x"; URL.revokeObjectURL = () => {}; render = () => {}', {});
+  page.run('sceneDialog(); shown.drops.file(["医院走廊.png", "码头.jpg", "天台.png"].map((name) => ({ name, type: "image/png", size: 5 })))');
+  const view = () => page.run('shown.view({ busy: false, error: "" })');
+  const row = (n) => ({ closest: () => ({ dataset: { row: view().match(/data-row="(\w+)"/g)[n].match(/"(\w+)"/)[1] } }) });
+  const type = (n, key, value) => page.run('shown.inputs["row-text"](el)', { el: { ...row(n), value, dataset: { keyOf: key } } });
+  const create = async () => { page.run('shown.forms.create()'); await new Promise((r) => setTimeout(r)); };
+  assert.match(view(), /value="医院走廊"[^]*变体名[^]*室内[^]*室外[^]*写实[^]*非写实[^]*管理员的电脑不在线[^]*value="码头"[^]*并到上面[^]*value="天台"[^]*归到已有的「天台」[^]*每行是一个变体/);
+  await create();
+  assert.match(view(), /第 1 行还没选室内或室外/);
+  type(1, 'name', '医院走廊');
+  assert.match(view(), /归到上面的「医院走廊」/);
+  for (const [k, v] of [['gender', '室内'], ['style', '写实']]) page.run('shown.acts["row-set"](el)', { el: { ...row(0), dataset: { keyOf: k, value: v } } });
+  await create();
+  assert.match(view(), /第 2 行的变体名「默认」和上面的一样[^]*并到上面/);
+  type(1, 'variant', '夜晚');
+  type(2, 'variant', '白天');
+  await create();
+  assert.match(view(), /第 3 行的变体名「白天」和「天台」里已有的一样/);
+  page.run('shown.acts["row-up"](el)', { el: row(1) });
+  assert.equal(view().match(/data-row=/g).length, 2);
+  assert.match(view(), /封面[^]*码头\.jpg/, '两张并成一个变体');
+  // 一次传同一个场景的两个变体：第二个归到刚建好的那个，这时网页上的资料还没刷新
+  type(1, 'name', '医院走廊');
+  type(1, 'variant', '夜晚');
+  const sent = [];
+  page.run('stageAll = async (list) => { list.forEach((p) => { p.done = { hash: p.file.name }; }); }; api = async (url, o) => { const b = JSON.parse(o.body); sent.push([url, b.name, b.asset ?? "", (b.look ?? b).files.mood.map((f) => f.hash).join()]); return { id: "新的" }; }; toast = () => {}', { sent });
+  await create();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(JSON.parse(JSON.stringify(sent)), [['/api/library/assets', '医院走廊', '', '医院走廊.png,码头.jpg'], ['/api/library/looks', '夜晚', '新的', '天台.png']]);
+});
+
+test('批量上传场景：一张图一个，子文件夹是一个场景，再下一层是变体，和角色的放法一样', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  const got = page.json('planScenes(list)', { list: ['医院走廊.png', '码头.jpg', '天台/2.png', '天台/1.png', '天台/夜晚/x.png', '天台/夜晚/深/x.png', '说明.txt', '.DS_Store'].map((p) => ({ path: p.split('/'), file: { name: p.split('/').at(-1), size: 10 } })) });
+  assert.deepEqual(got.items.map((x) => [x.name, x.looks.map((l) => `${l.name} ${l.pics.length}`)]).sort(), [['医院走廊', ['默认 1']], ['天台', ['默认 2', '夜晚 1']], ['码头', ['默认 1']]].sort());
+  assert.equal(got.items.find((x) => x.name === '天台').looks[0].pics[0].file.name, '1.png', '排在最前的当封面');
+  assert.deepEqual([got.skipped.hidden, got.skipped.other, got.skipped.deep], [1, 1, 1]);
+  assert.deepEqual(page.json('checkItem(x, false, new Map())', { x: got.items[0] }).block, []);
+  assert.match(page.json('checkItem(x, true, new Map())', { x: got.items[0] }).block[0], /已经有这个场景/);
+});
+
+test('资产页的分享：一行介绍加短链接', async () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲', { code: 'AB12' })], [look('l1', '甲', { headFront: ['h1'] })]) });
+  assert.match(page.run('ui.route = { parts: ["c", "甲"], query: new Map() }; assetPage("甲")'), /data-act="share-asset"[^]*分享/);
+  const got = [];
+  page.run('toast = () => {}; globalThis.navigator = { clipboard: { writeText: async (t) => { got.push(t); } } }; acts["share-asset"]({ dataset: { id: "甲" } })', { got });
+  await new Promise((r) => setTimeout(r));
+  assert.deepEqual(got, [`${page.run('S.me.name')}给你分享了「甲」：http://MOREnMO.local/AB12`]);
+});
+
+test('项目页分成角色和场景两块，选用资产时能切换', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲', { projects: ['r'] }), scene('走廊', { projects: ['r'] }), scene('码头')], [look('l1', '甲', { headFront: ['h1'] }), look('s1', '走廊', { mood: ['a', 'b'] }), look('s2', '码头', { mood: ['d'] })], { projects: [{ ref: 'r', name: '剧', pid: 'p', active: true, people: [] }] }) });
+  assert.match(page.run('projectPage(S.projects[0])'), /角色 <small class="dim">1<[^]*甲[^]*1 套造型[^]*场景 <small class="dim">1<[^]*走廊[^]*1 个变体/);
+  page.run('let shown; openDialog = (o) => { shown = o; return o; }; pickAssets("r")');
+  const view = () => page.run('shown.view({ busy: false, error: "" })');
+  assert.match(view(), /aria-label="甲"/);
+  assert.doesNotMatch(view(), /aria-label="码头"/);
+  page.run('dialogs.push({ paint() {}, el: { contains: () => true, querySelector: () => ({}) } }); shown.acts["pick-kind"]({ dataset: { value: "1" } })');
+  assert.match(view(), /aria-label="码头"[^]*已选 2 项/);
+  assert.doesNotMatch(view(), /aria-label="甲"/);
+});
+
+test('大家的电脑：只在管理员的操作记录页，没更新的写明', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  page.run("ui.logTab = 'devices'; fetched.devices.data = list", { list: [{ id: 'a', code: 'A', name: '小林', version: '0.9.5', os: 'macOS 27.2', arch: 'arm64', sees: true, online: true }, { id: 'b', code: 'B', name: '阿哲', version: '0.9.4', os: '', arch: '', sees: false, online: false }] });
+  assert.match(page.run('logPage()'), /只有你看得到[^]*小林[^]*0\.9\.5[^]*macOS 27\.2，M 系列[^]*能[^]*在线[^]*阿哲[^]*0\.9\.4[^]*还没更新[^]*不在线/);
 });

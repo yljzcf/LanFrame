@@ -47,9 +47,10 @@ const (
 	KindRate  = "rate"  // 0.8.8 的星级打分，现在不用了，留着才收得下别人那里的旧记录。评分见 internal/rating
 	KindOld   = "old"   // 旧项目，只有管理员能建、改名、删除，Key 是 old- 开头的项目标记
 	KindAsk   = "ask"   // 请别的资产让出名字，Key 是自己的资产编号，见 names.go
+	KindScene = "scene" // 场景的资料，内容和 asset 一样。单独一种，0.9.4 和更早的版本不认识，就不会把场景混在角色里显示
 )
 
-var kinds = []string{KindAsset, KindLook, KindPick, KindClean, KindPurge, KindHold, KindRate, KindOld, KindAsk}
+var kinds = []string{KindAsset, KindLook, KindPick, KindClean, KindPurge, KindHold, KindRate, KindOld, KindAsk, KindScene}
 
 // 一个人最多写多少，免得有人乱塞，把大家的硬盘占满。管理员要批量录入，不限。测试里改小
 var (

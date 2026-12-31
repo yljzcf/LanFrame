@@ -35,7 +35,7 @@ const helpTopics = () => [
     { at: '.cols-slider', side: 'right', icon: 'columns', title: '一行排几列', html: '拖动滑杆，图片变大或变小。这台电脑会记住。' },
   ] },
   { icon: 'upload', title: '上传', brief: '新建资产、改资料', steps: [
-    { at: '[data-act=new-asset]', side: 'bottom', icon: 'upload', title: '上传一项新资产', html: '头部正视图和氛围图，有一张就能建。几张拼在一起的图，用窗口左下角的「切图」切开。名字用英文，点骰子可以随机起；和别人重名时，可以请对方让出名字。' },
+    { at: '[data-act=new-asset]', side: 'bottom', icon: 'upload', title: '上传一项新资产', html: '头部正视图和氛围图，有一张就能建。几张拼在一起的图，用窗口左下角的「切图」切开。场景在左边筛选里切换到「场景」以后上传。名字用英文，点骰子可以随机起；和别人重名时，可以请对方让出名字。' },
     { at: '.tabs a[href="#/mine"]', side: 'bottom', icon: 'user', title: '自己的资产', html: '你创建的资产和上传的造型都在这里。要新增造型、补图或者改名，点进去改。' },
   ] },
   { icon: 'download', title: '下载', brief: '存到本机、清理', steps: [

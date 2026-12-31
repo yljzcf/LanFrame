@@ -27,11 +27,15 @@ import (
 // 「资产库」文件夹里的样子：
 //
 //	资产库/
-//	├── 资产保存/      原图，按 资产名/造型名/图位 放好，可以直接拿去用
+//	├── 资产保存/      原图，可以直接拿去用（用户定的）
+//	│   ├── 角色/      按 资产名/造型名 放
+//	│   └── 场景/      按 场景名/变体名 放
 //	├── 内部审片/      审片项目，见 app 的 library_folder.go
 //	└── .资料/         程序用的：记录、小图、刚传上来和正在取的文件。复制整个「资产库」就是完整的备份
 const (
 	SavedDir  = "资产保存"
+	roleDir   = "角色"
+	sceneDir  = "场景"
 	ReviewDir = "内部审片"
 	metaDir   = ".资料"
 	thumbDir  = "小图"
@@ -57,7 +61,8 @@ type spot struct {
 }
 
 type index struct {
-	// 资产和造型的编号 -> 文件夹名。改名以后文件夹不跟着改，免得工程里的素材断开
+	// 资产的编号 -> 文件夹，例如“角色/林晚”；造型（场景的是变体）的编号 -> 里面的文件夹名。
+	// 改名以后文件夹不跟着改，免得工程里的素材断开
 	Folders map[string]string `json:"folders"`
 	Spots   []spot            `json:"spots"`
 }
@@ -286,14 +291,14 @@ type SavedFile struct{ Name, Path string }
 func (f *Files) Saved(s *State, asset string) (list []SavedFile, complete bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	want := map[string]bool{}
+	want, dir := map[string]bool{}, f.idx.Folders[asset]+"/"
 	for _, x := range s.FilesOf(asset) {
 		want[x.Hash] = true
 	}
 	have := map[string]bool{}
 	for i := range f.idx.Spots {
 		sp := &f.idx.Spots[i]
-		if _, name, ok := strings.Cut(sp.At, "/"); ok && sp.Asset == asset && want[sp.Hash] && f.intact(sp) {
+		if name, ok := strings.CutPrefix(sp.At, dir); ok && sp.Asset == asset && want[sp.Hash] && f.intact(sp) {
 			list, have[sp.Hash] = append(list, SavedFile{name, f.abs(sp.Rel)}), true
 		}
 	}
@@ -317,9 +322,9 @@ func (f *Files) Rebuild(s *State) error {
 		}
 		rel, _ := filepath.Rel(f.saved(), p)
 		rel = filepath.ToSlash(rel)
-		parts := strings.Split(rel, "/")
+		folder, sub, file, ok := split(rel)
 		st, err := d.Info()
-		if err != nil || len(parts) != 3 {
+		if err != nil || !ok {
 			return nil
 		}
 		hash, err := hashFile(p)
@@ -327,15 +332,15 @@ func (f *Files) Rebuild(s *State) error {
 			return nil
 		}
 		for _, asset := range s.users[hash] {
-			ours := parts[1] == voiceDir && slices.ContainsFunc(s.Assets[asset].Voices, func(v File) bool { return v.Hash == hash }) ||
-				slices.ContainsFunc(s.LooksOf(asset), func(l *Look) bool { return l.has(hash, parts[2]) })
-			if !ours {
+			ours := sub == voiceDir && slices.ContainsFunc(s.Assets[asset].Voices, func(v File) bool { return v.Hash == hash }) ||
+				slices.ContainsFunc(s.LooksOf(asset), func(l *Look) bool { return l.has(hash, file) })
+			if !ours || s.Assets[asset].Scene != strings.HasPrefix(folder, sceneDir+"/") {
 				continue
 			}
 			if found[asset] == nil {
 				found[asset] = map[string][]spot{}
 			}
-			found[asset][parts[0]] = append(found[asset][parts[0]], spot{Hash: hash, Asset: asset, At: rel, Rel: rel, Size: st.Size(), MTime: st.ModTime().UnixMilli()})
+			found[asset][folder] = append(found[asset][folder], spot{Hash: hash, Asset: asset, At: rel, Rel: rel, Size: st.Size(), MTime: st.ModTime().UnixMilli()})
 		}
 		return nil
 	})
@@ -356,9 +361,9 @@ func (f *Files) Rebuild(s *State) error {
 	for asset := range f.idx.Folders {
 		for _, l := range s.LooksOf(asset) {
 			for _, sp := range f.idx.Spots {
-				parts := strings.Split(sp.At, "/")
-				if sp.Asset == asset && len(parts) == 3 && !taken[parts[0]+"/"+parts[1]] && l.has(sp.Hash, parts[2]) {
-					f.idx.Folders[l.ID], taken[parts[0]+"/"+parts[1]] = parts[1], true
+				folder, sub, file, ok := split(sp.At)
+				if sp.Asset == asset && ok && !taken[folder+"/"+sub] && l.has(sp.Hash, file) {
+					f.idx.Folders[l.ID], taken[folder+"/"+sub] = sub, true
 					break
 				}
 			}
@@ -401,12 +406,117 @@ func slotOf(file string) string {
 	return ""
 }
 
-// Misnamed 判断一项资产放好的文件里，有没有还是旧叫法的。
+// dir 是这项资产放在「资产保存」的哪个文件夹里。
+func (a *Asset) dir() string {
+	if a.Scene {
+		return sceneDir
+	}
+	return roleDir
+}
+
+// split 把一个文件的位置拆成资产的文件夹、造型的文件夹和文件名。0.9.4 和更早的版本不分角色和场景，资产直接放在「资产保存」里。
+func split(rel string) (folder, sub, file string, ok bool) {
+	p := strings.Split(rel, "/")
+	switch {
+	case (p[0] == roleDir || p[0] == sceneDir) && len(p) == 4:
+		return p[0] + "/" + p[1], p[2], p[3], true
+	case len(p) == 3:
+		return p[0], p[1], p[2], true
+	}
+	return "", "", "", false
+}
+
+func (f *Files) taken(folder string) bool {
+	for _, x := range f.idx.Folders {
+		if strings.EqualFold(x, folder) {
+			return true
+		}
+	}
+	return false
+}
+
+// Rehome 把 0.9.4 和更早的版本直接放在「资产保存」里的，整个文件夹挪进「角色」。用户自己放进去的文件也跟着走，文件名不变。
+// 返回挪了几项。挪完就断了电、没来得及记下的，下次看到旧位置没有了、新位置有，就直接记上。
+func (f *Files) Rehome(s *State) (moved int, first error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if first = f.unflat(s); first != nil {
+		return 0, first
+	}
+	for _, id := range slices.Sorted(maps.Keys(f.idx.Folders)) {
+		a, old := s.Assets[id], f.idx.Folders[id]
+		if a == nil || strings.Contains(old, "/") || old == roleDir || old == sceneDir { // 资产正好叫“角色”“场景”的，留在原处
+			continue
+		}
+		to := a.dir() + "/" + old
+		_, gone := os.Lstat(f.abs(old))
+		if _, err := os.Lstat(f.abs(to)); !errors.Is(gone, fs.ErrNotExist) || err != nil || f.taken(to) {
+			to = a.dir() + "/" + f.free(a.dir(), old, "")
+		}
+		if gone == nil {
+			err := os.MkdirAll(f.abs(a.dir()), 0o755)
+			if err == nil {
+				err = store.Rename(f.abs(old), f.abs(to), 2*time.Second)
+			}
+			if err != nil { // 正被别的程序占用，下次再挪
+				first = cmp.Or(first, err)
+				continue
+			}
+		}
+		move := func(p *string) {
+			if rest, ok := strings.CutPrefix(*p, old+"/"); ok {
+				*p = to + "/" + rest
+			}
+		}
+		for i := range f.idx.Spots {
+			if sp := &f.idx.Spots[i]; sp.Asset == id {
+				move(&sp.At)
+				move(&sp.Rel)
+			}
+		}
+		f.idx.Folders[id] = to
+		if err := f.save(); err != nil {
+			return moved, err
+		}
+		if gone == nil {
+			moved++
+		}
+	}
+	return moved, first
+}
+
+// unflat 改正 0.9.5 试用版的场景：那时图直接放在场景的文件夹里，同名的几个场景共用一个。
+// 只忘掉文件夹的安排，图记着的位置不动，之后由 Place 挪进各自的文件夹。
+func (f *Files) unflat(s *State) error {
+	seen, changed := map[string]bool{}, false
+	for _, id := range slices.Sorted(maps.Keys(f.idx.Folders)) {
+		a, folder := s.Assets[id], f.idx.Folders[id]
+		if a == nil || !a.Scene || !slices.ContainsFunc(f.idx.Spots, func(sp spot) bool { return sp.Asset == id && path.Dir(sp.At) == folder }) {
+			continue
+		}
+		for _, l := range s.AllLooks(id) {
+			delete(f.idx.Folders, l.ID)
+		}
+		if key := strings.ToLower(folder); seen[key] {
+			delete(f.idx.Folders, id)
+		} else {
+			seen[key] = true
+		}
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	return f.save()
+}
+
+// Misnamed 判断一项资产放好的文件里，有没有还是旧叫法、或者旧放法的。
 func (f *Files) Misnamed(asset string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.ContainsFunc(f.idx.Spots, func(sp spot) bool {
-		return sp.Asset == asset && !reCoded.MatchString(strings.TrimSuffix(sp.At, filepath.Ext(sp.At)))
+		flat := strings.HasPrefix(sp.At, sceneDir+"/") && strings.Count(sp.At, "/") == 2 // 见 unflat
+		return sp.Asset == asset && (flat || !reCoded.MatchString(strings.TrimSuffix(sp.At, filepath.Ext(sp.At))))
 	})
 }
 
@@ -448,7 +558,7 @@ func (f *Files) layout(s *State, a *Asset, folder string, skip Skip, naming bool
 				if slot.Key == "mood" {
 					code = fmt.Sprintf("PIC%d", i+1)
 				}
-				want[f.name(want, dir, fileName(code, folder, name), mimes[x.Mime])] = x
+				want[f.name(want, dir, fileName(code, path.Base(folder), name), mimes[x.Mime])] = x
 				needed[x.Hash] = true
 			}
 		}
@@ -462,7 +572,7 @@ func (f *Files) voiceAt(want map[string]File, folder string, i int, v File) stri
 	if i > 0 {
 		code = fmt.Sprintf("VOICE%d", i+1)
 	}
-	return f.name(want, folder+"/"+voiceDir, fileName(code, folder), mimes[v.Mime])
+	return f.name(want, folder+"/"+voiceDir, fileName(code, path.Base(folder)), mimes[v.Mime])
 }
 
 // VoiceNames 是每段声线在网页上显示的文件名：存在本机的写本机的，没存的写存下来会叫什么。
@@ -516,7 +626,7 @@ func (f *Files) Place(s *State, asset string, skip Skip, trash func(path string)
 	folder := f.idx.Folders[asset]
 	if folder == "" {
 		if folder = f.orphan(s, a); folder == "" {
-			folder = f.free("", SafeName(a.Name), "")
+			folder = a.dir() + "/" + f.free(a.dir(), SafeName(a.Name), "")
 		}
 		f.idx.Folders[asset] = folder
 	}
@@ -593,7 +703,8 @@ func (f *Files) Place(s *State, asset string, skip Skip, trash func(path string)
 // orphan 找这项资产以前放好、却没有记下来的文件夹：刚放好就断了电，或者索引退回了上一份。
 func (f *Files) orphan(s *State, a *Asset) string {
 	name := SafeName(a.Name)
-	if slices.ContainsFunc(slices.Collect(maps.Values(f.idx.Folders)), func(x string) bool { return strings.EqualFold(x, name) }) {
+	folder := a.dir() + "/" + name
+	if f.taken(folder) {
 		return ""
 	}
 	for _, l := range s.LooksOf(a.ID) {
@@ -605,8 +716,8 @@ func (f *Files) orphan(s *State, a *Asset) string {
 					code = "PIC1"
 				}
 				for _, base := range []string{fileName(code, name, look), slot.Old} {
-					if got, err := hashFile(f.abs(name + "/" + look + "/" + base + mimes[x.Mime])); err == nil && got == x.Hash {
-						return name
+					if got, err := hashFile(f.abs(path.Join(folder, look, base+mimes[x.Mime]))); err == nil && got == x.Hash {
+						return folder
 					}
 				}
 			}
@@ -654,9 +765,8 @@ func (f *Files) name(taken map[string]File, dir, base, ext string) string {
 func (f *Files) free(dir, base, ext string) string {
 	name := base + ext
 	for n := 2; ; n++ {
-		_, err := os.Lstat(f.abs(strings.TrimPrefix(dir+"/"+name, "/")))
-		used := dir == "" && slices.ContainsFunc(slices.Collect(maps.Values(f.idx.Folders)), func(x string) bool { return strings.EqualFold(x, name) })
-		if errors.Is(err, fs.ErrNotExist) && !used {
+		_, err := os.Lstat(f.abs(dir + "/" + name))
+		if errors.Is(err, fs.ErrNotExist) && !f.taken(dir+"/"+name) {
 			return name
 		}
 		name = fmt.Sprintf("%s (%d)%s", base, n, ext)

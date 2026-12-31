@@ -3,7 +3,7 @@
 // 操作记录和存储空间。
 
 // fetched 是打开页面时才读的内容：{ data, error, busy }
-const fetched = { log: {}, storage: {} };
+const fetched = { log: {}, storage: {}, devices: {} };
 async function load(name) {
   const box = fetched[name];
   if (box.busy) return;
@@ -17,9 +17,20 @@ acts.reload = (el) => load(el.dataset.name);
 const reloadBtn = (name, title) => btn(fetched[name].busy ? 'spinner' : 'retry', fetched[name].busy ? '等待' : '刷新', `data-act="reload" data-name="${name}" title="${title}"${attr(fetched[name].busy, 'disabled')}`);
 const waiting = (box, text) => (box.error ? `<p class="error" role="alert">${esc(box.error)}</p>` : `<p class="dim">${text}</p>`);
 
+// 操作记录页有两样：记录，和大家用的电脑（只有管理员看得到，见 app/about.go）
+const logTabs = (now) => choice('看记录还是电脑', 'log-tab', now, [['', '记录'], ['devices', '电脑']]);
+acts['log-tab'] = (el) => { ui.logTab = el.dataset.value; render(); if (ui.logTab) load('devices'); };
+function devicesPage() {
+  const box = fetched.devices, arch = { arm64: 'M 系列', amd64: 'Intel' };
+  return `<main class="page" data-key="devices"><div class="row"><h1>操作记录</h1>${logTabs('devices')}<span class="grow"></span>${reloadBtn('devices', '重新读取')}</div>
+    <p class="dim">大家用的电脑，只有你看得到。更新到 0.9.5 以后才有系统版本。</p>
+    ${!box.data ? waiting(box, '正在读取…') : `<div class="scroll"><table><thead><tr><th>用户</th><th>程序版本</th><th>系统</th><th>自己能认图</th><th>状态</th></tr></thead><tbody>${box.data
+    .map((x) => `<tr><td title="设备码 ${esc(x.code)}">${esc(who(x.id, x.name))}</td><td>${esc(x.version || '不知道')}</td><td class="pre">${x.os ? `${esc(x.os)}${/^macOS/.test(x.os) && arch[x.arch] ? `，${arch[x.arch]}` : ''}` : '<span class="dim">还没更新</span>'}</td><td>${x.os ? (x.sees ? '能' : '不能') : ''}</td><td>${x.online ? '在线' : '不在线'}</td></tr>`).join('')}</tbody></table></div>`}</main>`;
+}
 function logPage() {
+  if (ui.logTab) return devicesPage();
   const box = fetched.log;
-  return `<main class="page" data-key="log"><div class="row"><h1 class="grow">操作记录</h1>${reloadBtn('log', '重新读取操作记录')}</div><p class="dim">最近 1000 条，从新到旧。</p>
+  return `<main class="page" data-key="log"><div class="row"><h1>操作记录</h1>${logTabs('')}<span class="grow"></span>${reloadBtn('log', '重新读取操作记录')}</div><p class="dim">最近 1000 条，从新到旧。</p>
     ${!box.data ? waiting(box, '正在读取…') : `<div class="scroll"><table><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>对象</th></tr></thead><tbody>${box.data
     .map((r) => `<tr><td>${when(r.time)}</td><td title="设备码 ${esc(r.code)}">${esc(who(r.author, r.name))}</td><td class="pre">${esc(r.what)}</td><td class="pre">${esc(r.target)}</td></tr>`).join('')}</tbody></table></div>`}</main>`;
 }

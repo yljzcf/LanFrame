@@ -54,10 +54,11 @@ function showGuide() {
   const invite = p.get('c');
   const shared = p.get('v');
   const project = (p.get('n') || '').slice(0, 40);
-  const sender = get('sender').textContent || '同事';
+  const by = p.get('u') ?? get('sender').textContent; // 短链接是从管理员的电脑打开的，分享的人写在 u 里
+  const sender = by || '同事';
   const { appPort, port } = get('guide').dataset;
   // h 是邀请人的地址，也就是现在打开的这个：自动发现不灵时，对方的程序靠它连过来。u 是邀请人的名字
-  const fragment = invite ? { c: invite, n: project, h: location.host, u: get('sender').textContent } : shared
+  const fragment = invite ? { c: invite, n: project, h: location.host, u: by } : shared
     ? { v: shared, o: p.get('o') || '', n: project, p: p.get('p') || '' } : null;
   const localURL = (number) => `http://localhost:${number}/${fragment ? '#' + new URLSearchParams(fragment) : ''}`;
   const open = get('open-app');

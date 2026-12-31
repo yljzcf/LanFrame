@@ -182,7 +182,7 @@ func TestLibraryReachesEveryone(t *testing.T) {
 		zhe.libraryWork()
 	}
 	_, files := zhe.lib.now()
-	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "林晚_造型 1_PIC1.png")); err != nil || !bytes.Equal(b, red) {
+	if b, err := os.ReadFile(filepath.Join(files.Root(), "资产保存", "角色", "林晚", "造型 1", "林晚_造型 1_PIC1.png")); err != nil || !bytes.Equal(b, red) {
 		t.Errorf("没有存到「资产保存」：%v", err)
 	}
 	if len(holders(zhe, id)) != 3 || zhe.lib.isAsked(id) || len(zhe.lib.jobs) != 0 {
@@ -195,7 +195,7 @@ func TestCleaningKeepsOriginalUntilAdminHasIt(t *testing.T) {
 	mo, lin := all[0], all[1]
 	id := addAsset(t, lin, "林晚", red)
 	_, files := lin.lib.now()
-	saved := filepath.Join(files.Root(), "资产保存", "林晚", "造型 1", "林晚_造型 1_PIC1.png")
+	saved := filepath.Join(files.Root(), "资产保存", "角色", "林晚", "造型 1", "林晚_造型 1_PIC1.png")
 	// 管理员没开机时就清理本机的：原图先留着
 	ok(t, lin, "keep/"+id, obj{"on": false})
 	lin.libraryWork()

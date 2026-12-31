@@ -97,7 +97,10 @@ func (a *App) guideStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int{"port": a.visitorAppPort(r)})
 }
 
-var guideTmpl = template.Must(template.ParseFS(web.FS, "guide.html"))
+var (
+	guideTmpl = template.Must(template.ParseFS(web.FS, "guide.html"))
+	joinTmpl  = template.Must(template.ParseFS(web.FS, "join.html"))
+)
 
 // servePage 给出程序自带的一个网页。
 func servePage(w http.ResponseWriter, name string) {

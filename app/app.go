@@ -56,29 +56,32 @@ func loadConfig(dataDir string) (c Config, notice string, err error) {
 }
 
 type App struct {
-	dataDir  string
-	port     int
-	homeAt   string // 启动参数里指定的「资产库」文件夹
-	bugs     bugs   // 提的 bug，见 bug.go
-	sights   sights // 认过的图，见 sight.go
-	peers    *Peers
-	sessions *sessions    // 发给同事的通行证，见 auth.go
-	client   *http.Client // 访问其他电脑的小请求
-	stream   *http.Client // 转发视频、传图片，不设总超时
-	radio    *radio       // 组播，见 discovery.go
-	nets     netCache     // 本机的网卡
-	look     lookout      // 有人在"选择项目"窗口里找附近的项目
-	live     atomic.Bool  // 后台的循环开始跑了。测试里不跑，由测试一步步调用
-	upd      *updater
-	dl       *downloads    // 从同事那里拿的文件，见 backup_jobs.go
-	lib      *assetLib     // 资产库，见 library.go
-	libPush  *libPusher    // 资产库的通知，见 library_names.go
-	rater    *rater        // 评分，见 rating.go
-	sitePort atomic.Int32  // 只读网页开在哪个端口，没开是 0
-	perms    *perms        // 系统权限，见 perms.go
-	push     pusher        // 系统通知，见 notify_push.go
-	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
-	reading  chan struct{} // 正在读硬盘查文件的项目占着，见 turn
+	dataDir   string
+	port      int
+	homeAt    string    // 启动参数里指定的「资产库」文件夹
+	links     linkBook  // 短链接，只有管理员的电脑记，见 links.go
+	bugs      bugs      // 提的 bug，见 bug.go
+	sights    sights    // 认过的图，见 sight.go
+	describer describer // 看图写标签，见 describe.go
+	about     aboutBook // 大家用的什么电脑，只有管理员的电脑记，见 about.go
+	peers     *Peers
+	sessions  *sessions    // 发给同事的通行证，见 auth.go
+	client    *http.Client // 访问其他电脑的小请求
+	stream    *http.Client // 转发视频、传图片，不设总超时
+	radio     *radio       // 组播，见 discovery.go
+	nets      netCache     // 本机的网卡
+	look      lookout      // 有人在"选择项目"窗口里找附近的项目
+	live      atomic.Bool  // 后台的循环开始跑了。测试里不跑，由测试一步步调用
+	upd       *updater
+	dl        *downloads    // 从同事那里拿的文件，见 backup_jobs.go
+	lib       *assetLib     // 资产库，见 library.go
+	libPush   *libPusher    // 资产库的通知，见 library_names.go
+	rater     *rater        // 评分，见 rating.go
+	sitePort  atomic.Int32  // 只读网页开在哪个端口，没开是 0
+	perms     *perms        // 系统权限，见 perms.go
+	push      pusher        // 系统通知，见 notify_push.go
+	notice    notice        // 要告诉用户的话，和哪个项目都没关系的
+	reading   chan struct{} // 正在读硬盘查文件的项目占着，见 turn
 
 	mu        sync.Mutex
 	viewing   string // 网页正在看的项目
@@ -125,21 +128,22 @@ func newApp(dataDir string, port int) (*App, error) {
 	long := directTransport()
 	long.ResponseHeaderTimeout = 10 * time.Second
 	a := &App{
-		dataDir:  dataDir,
-		port:     port,
-		id:       id,
-		cfg:      cfg,
-		revision: store.RandomHex(8),
-		reading:  make(chan struct{}, 1),
-		peers:    newPeers(),
-		sessions: newSessions(),
-		upd:      newUpdater(dataDir),
-		client:   peerClient(directTransport(), 30*time.Second),
-		stream:   peerClient(long, 0),
-		radio:    newRadio(),
-		lib:      newAssetLib(),
-		libPush:  newLibPusher(dataDir),
-		rater:    &rater{phones: newPhoneBook(dataDir)},
+		dataDir:   dataDir,
+		port:      port,
+		id:        id,
+		cfg:       cfg,
+		revision:  store.RandomHex(8),
+		reading:   make(chan struct{}, 1),
+		peers:     newPeers(),
+		sessions:  newSessions(),
+		upd:       newUpdater(dataDir),
+		client:    peerClient(directTransport(), 30*time.Second),
+		describer: newDescriber(),
+		stream:    peerClient(long, 0),
+		radio:     newRadio(),
+		lib:       newAssetLib(),
+		libPush:   newLibPusher(dataDir),
+		rater:     &rater{phones: newPhoneBook(dataDir)},
 	}
 	a.notice.add(renewed)
 	a.notice.add(restored)
@@ -386,6 +390,7 @@ func (a *App) start() {
 			a.pushLibraryNotes(time.Now(), notes)
 			a.publishScores(time.Now())
 			go a.retryBugs(time.Now())
+			go func() { a.canDescribe(); a.tellAbout(time.Now()) }()
 			a.remindUpdate()
 		}
 	}()

@@ -11,6 +11,7 @@ const ui = {
   mineOnly: '',
   cols: savedCols(),          // 瀑布流排几列，{ body, rest }，见 COLS
   seed: Math.floor(Math.random() * 2 ** 32), // 随机顺序用的，每次打开、刷新网页都不同
+  logTab: '',                 // 操作记录页在看哪一样：空的是记录，devices 是大家的电脑
   batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，check 检查放错的图，old 旧项目
   bulk: null,                 // 分配时选中的资产编号，不在分配时是空的
 };
@@ -26,7 +27,7 @@ function setState(next) {
     ...next,
     byId: new Map(next.assets.map((a) => [a.id, a])),
     byCode: new Map(next.assets.map((a) => [a.code, a])),
-    byName: Map.groupBy([...next.assets].sort((x, y) => x.created - y.created), (a) => nameKey(a.name)),
+    byName: Map.groupBy(next.assets.filter((a) => !a.scene).sort( /* 场景可以同名 */ (x, y) => x.created - y.created), (a) => nameKey(a.name)),
     lookById: new Map(next.looks.map((l) => [l.id, l])),
     looksOf: (id) => byLook.get(id) ?? [], // 从旧到新
     person: new Map(next.people.map((p) => [p.id, p])),
@@ -124,8 +125,8 @@ function workspace() {
   if (assigning) ui.bulk ??= new Set(); else ui.bulk = null;
   let content, side = '', results;
   if (isGallery) {
-    const data = catalog(S, ui.filters, ui.mode);
-    shownImages = { ...galleryImages(data, ui.mode, ui.filters.sort, ui.seed), only: onlyOther(S, ui.filters, ui.mode) };
+    const data = catalog(S, ui.filters, modeNow());
+    shownImages = { ...galleryImages(data, modeNow(), ui.filters.sort, ui.seed), only: onlyOther(S, ui.filters, ui.mode) };
     content = assigning ? assignPage(shownImages) : libraryPage(data, shownImages);
     side = filtersPanel(data.tags);
     results = shownImages.pictures.length;
@@ -197,7 +198,7 @@ function enter() {
   if (page === 'new' && !dialogs.length) newAsset();
   const asset = page === 'c' && findAsset(S, key);
   if (asset && key !== asset.code) history.replaceState(null, '', location.hash.replace(key, asset.code)); // 长编号、小写都换成编码
-  if (addLook && asset) createDialog(asset.id);
+  if (addLook && asset) addTo(asset.id);
   if (query.get('notes')) { history.replaceState(null, '', '#/'); notesDialog(); }
   // 手机上详情页很长，直接滚到点进来的那套造型
   if (page === 'c' && query.get('look') && matchMedia('(max-width: 610px)').matches) document.getElementById(query.get('look'))?.scrollIntoView({ block: 'nearest' });

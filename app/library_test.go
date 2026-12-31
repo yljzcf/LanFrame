@@ -581,3 +581,49 @@ func TestMadeUpDevicesAreForgotten(t *testing.T) {
 		t.Errorf("记了 %d 台", n)
 	}
 }
+
+// 托盘图标上的数字是审片和资产库加起来的，菜单里各一行；看过、处理过以后马上减掉。
+func TestTrayCountsBoth(t *testing.T) {
+	for _, c := range []struct {
+		review, library int
+		both            bool
+		want            trayNews
+	}{
+		{0, 0, true, trayNews{}},
+		{3, 0, false, trayNews{"3", "3 条新提醒", ""}}, // 还没开放的同事和以前一样
+		{3, 1, true, trayNews{"4", "审片 3 条新提醒", "资产库 1 条新通知"}},
+		{0, 2, true, trayNews{"2", "", "资产库 2 条新通知"}},
+	} {
+		if got := newsFor(c.review, c.library, c.both); got != c.want {
+			t.Errorf("%+v：%+v", c, got)
+		}
+	}
+	all := libTeam(t, "莫", "小林", "阿哲")
+	lin, zhe := all[1], all[2]
+	id := addAsset(t, lin, "林晚", red)
+	linkAll(t, all...)
+	settleLibs(all...)
+	ok(t, zhe, "keep/"+id, obj{"on": true})
+	settleLibs(all...)
+	shown := func() int { // 图标上现在用的数字
+		zhe.mu.Lock()
+		defer zhe.mu.Unlock()
+		return zhe.libUnread
+	}
+	ok(t, lin, "purge/"+id, obj{})
+	settleLibs(all...)
+	if zhe.checkInbox(); shown() != 0 {
+		t.Error("还没开放的同事不知道有资产库，不能显示")
+	}
+	if err := all[0].launchLibrary(); err != nil {
+		t.Fatal(err)
+	}
+	zhe.heardOpen(all[0].config().LibraryOpen)
+	if zhe.checkInbox(); shown() != 1 {
+		t.Errorf("下载过的资产被删除：%d 条", shown())
+	}
+	ok(t, zhe, "gone/"+id, obj{"on": true})
+	if shown() != 0 {
+		t.Errorf("处理完要马上减掉：%d 条", shown())
+	}
+}

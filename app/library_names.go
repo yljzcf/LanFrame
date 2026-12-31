@@ -240,19 +240,36 @@ func addNotes(list, ids []string) []string {
 	return next[max(0, len(next)-maxSeenNotes):]
 }
 
+func (a *App) notesNow(s *library.State) []noteView {
+	return a.libraryNotes(s, func(id, old string) string {
+		if n := a.personName(s, id); n != store.DeviceCode(id) || old == "" {
+			return n
+		}
+		return old
+	})
+}
+
+// libraryUnread 是资产库里没看过、或者等着处理的通知，给托盘看。
+func (a *App) libraryUnread() (n int) {
+	lib, _ := a.lib.now()
+	if lib == nil || !a.libraryOn() {
+		return 0
+	}
+	for _, x := range a.notesNow(lib.State()) {
+		if x.New {
+			n++
+		}
+	}
+	return n
+}
+
 // pushLibraryNotes 弹资产库的系统通知，每条只弹一次。有人正看着资产库网页时不弹，右上角的数字他看得到。
 func (a *App) pushLibraryNotes(now time.Time, state platform.PermState) {
 	lib, _ := a.lib.now()
 	if lib == nil || !a.libraryOn() {
 		return
 	}
-	s := lib.State()
-	notes := a.libraryNotes(s, func(id, old string) string {
-		if n := a.personName(s, id); n != store.DeviceCode(id) || old == "" {
-			return n
-		}
-		return old
-	})
+	notes := a.notesNow(lib.State())
 	p := a.libPush
 	p.mu.Lock()
 	quiet := now.Sub(p.watched) < watchGap

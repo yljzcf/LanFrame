@@ -57,7 +57,7 @@ const scoreMark = (l, slot, f) => {
 
 // gallery 是首页的瀑布流：每张图单独成卡，点击进入资产详情。分配时点击是勾选整项资产
 function gallery({ pictures }, mode) {
-  return `<ul class="cards${ui.cols && !compact.matches ? ' set' : ''}"${ui.cols ? ` style="--cols:${ui.cols}"` : ''}>${pictures.map(({ a, l, file, index }) => {
+  return `<ul class="cards${compact.matches ? '' : ' set'}" style="--cols:${ui.cols}">${pictures.map(({ a, l, file, index }) => {
     const alt = `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
     const on = ui.bulk?.has(a.id);
     const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
@@ -78,10 +78,10 @@ acts.mode = (el) => { ui.mode = el.dataset.mode; render(); };
 
 // ---------- 列数 ----------
 
-// 左下角的滑杆调瀑布流的列数，记在这台电脑的浏览器里。没调过时按窗口宽度自动排；窄窗口、手机上不用它
-const COLS = 'library-cols', MIN_COLS = 2, MAX_COLS = 9;
+// 左下角的滑杆调瀑布流的列数，记在这台电脑的浏览器里，没调过时是 5 列（用户定的）。窄窗口、手机上不用它，按宽度自动排
+const COLS = 'library-cols', MIN_COLS = 2, MAX_COLS = 9, FIRST_COLS = 5;
 function savedCols() {
-  try { const n = Number(localStorage.getItem(COLS)); return n >= MIN_COLS && n <= MAX_COLS ? Math.round(n) : 0; } catch { return 0; }
+  try { const n = Number(localStorage.getItem(COLS)); return n >= MIN_COLS && n <= MAX_COLS ? Math.round(n) : FIRST_COLS; } catch { return FIRST_COLS; }
 }
 const colsSlider = () => `<label class="cols-slider" title="调节瀑布流的列数">${ico('columns', 16)}<input type="range" min="${MIN_COLS}" max="${MAX_COLS}" step="1" aria-label="瀑布流的列数" data-input="cols"><output></output></label>`;
 inputs.cols = (el) => {
@@ -89,13 +89,12 @@ inputs.cols = (el) => {
   try { localStorage.setItem(COLS, ui.cols); } catch { /* 存不了，这次开着时有效 */ }
   render();
 };
-// paintCols 每次画完以后叫：没调过时，滑杆停在现在自动排出来的列数上
+// paintCols 每次画完以后叫，滑杆停在现在的列数上
 function paintCols() {
-  const slider = $('.cols-slider input'), cards = $('.library > .cards');
+  const slider = $('.cols-slider input');
   if (!slider) return;
-  const n = ui.cols || (cards ? getComputedStyle(cards).gridTemplateColumns.split(' ').length : 4);
-  slider.value = n;
-  slider.nextElementSibling.textContent = `${n} 列`;
+  slider.value = ui.cols;
+  slider.nextElementSibling.textContent = `${ui.cols} 列`;
 }
 
 // ---------- 首页 ----------

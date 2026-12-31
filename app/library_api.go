@@ -1163,7 +1163,7 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		}
 		return a.keep(id, b.On)
 	})
-	act("gone/{id}", func(id string, b small) error { return a.answerGone(id, b.On) })
+	act("gone/{id}", func(id string, b small) error { defer a.checkInbox(); return a.answerGone(id, b.On) })
 	act("purge/{id}", func(id string, _ small) error { return a.purge(id) })
 	act("owner", func(_ string, b small) error { return a.giveTo(b.IDs, b.Owner) })
 	act("picks", func(_ string, b small) error { return a.pickAssets(b.Project, b.Add, b.Remove) })
@@ -1176,8 +1176,8 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		return map[string]string{"ref": ref}, err
 	})
 	act("old/{id}", func(ref string, b small) error { _, err := a.editOld(ref, b.Name, b.Gone); return err })
-	act("ask/{id}", func(id string, _ small) error { return a.refuseName(id) })
-	act("notes", func(_ string, b small) error { return a.libPush.read(b.IDs) })
+	act("ask/{id}", func(id string, _ small) error { defer a.checkInbox(); return a.refuseName(id) })
+	act("notes", func(_ string, b small) error { defer a.checkInbox(); return a.libPush.read(b.IDs) })
 	a.libraryAdminAPI(api, post)
 }
 

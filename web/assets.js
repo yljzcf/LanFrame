@@ -14,14 +14,13 @@ function showBrand() {
   $('#btn-assets').hidden = !S.library;
 }
 
-// 切换回来：不用再选一次项目，接着看刚才的文件。只用一次，之后刷新照常
+// 切换回来：接着看刚才的文件。只用一次，之后刷新照常
 let backTo = null;
 try {
   backTo = JSON.parse(sessionStorage.getItem(VIEW_KEY));
   sessionStorage.removeItem(VIEW_KEY);
 } catch { /* 没有写权限，或者内容坏了 */ }
 if (backTo) {
-  toPick = false;
   backTo.since = Date.now();
 }
 

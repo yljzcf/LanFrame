@@ -9,7 +9,7 @@ const ui = {
   filters: { ...blankFilters },
   allTags: false,
   mineOnly: '',
-  cols: savedCols(),          // 瀑布流排几列，0 是自动
+  cols: savedCols(),          // 瀑布流排几列
   seed: Math.floor(Math.random() * 2 ** 32), // 随机顺序用的，每次打开、刷新网页都不同
   batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，old 旧项目
   bulk: null,                 // 分配时选中的资产编号，不在分配时是空的
@@ -206,7 +206,6 @@ addEventListener('hashchange', () => {
   enter();
 });
 compact.addEventListener('change', render);
-addEventListener('resize', () => { if (!ui.cols) paintCols(); });
 // 去审片前记下在看哪一页，回来时接着看
 addEventListener('click', (e) => { if (e.target.closest?.('a[href="/review"]')) rememberPage(); }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

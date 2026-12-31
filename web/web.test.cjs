@@ -175,22 +175,20 @@ test('从邀请链接来的：找到邀请人才能加入，20 秒找不到就�
   assert.match(el('#toast').textContent, /已经在项目「甲」里/);
 });
 
-test('选项目窗口什么时候出现：新开的网页先问，刷新、从文件链接和提醒打开的不问；没有项目时一定要选', () => {
+test('打开网页直接进上次的项目，不用再选；没有项目、没填用户名时一定要选', () => {
   const kind = (prep) => { const { run } = load(); run(`${picker} S.projects=[{id:'甲',name:'甲'}]; ${prep}; greet()`); return run('modalKind'); };
-  assert.equal(kind(''), 'pick');
-  assert.equal(kind('toPick=false'), null); // 同一个标签页里刷新
+  assert.equal(kind(''), null);
   assert.equal(kind("pendingLink={fp:'x'}"), null);
   assert.equal(kind('pendingInbox=true'), null);
   assert.equal(kind("pendingInbox=true; S.projects=[]; S.project=null"), 'pick');
-  assert.equal(kind('S.perms={need:true}'), null); // 先问完系统权限
-  assert.equal(kind("openModal('setup','设置')"), 'setup');
+  assert.equal(kind("S.me={...S.me,name:''}"), 'pick');
+  assert.equal(kind('S.project=null; S.perms={need:true}'), null); // 先问完系统权限
+  assert.equal(kind("S.project=null; openModal('setup','设置')"), 'setup');
   assert.equal(kind("pendingInvite={code:'abcdef',name:'乙'}"), 'invite');
-  // 看过一次就不再自己弹
-  const { run } = load();
-  run(`S.projects=[{id:'甲',name:'甲'}]; greet(); stepBack(); greet()`);
-  assert.equal(run('modalKind'), null);
+  assert.equal(kind('toPick=true'), 'pick'); // 选到一半去看了权限，回来接着选
   // 一个项目都没有时关不掉
-  run(`S.projects=[]; S.project=null; greet(); stepBack()`);
+  const { run } = load();
+  run(`${picker} S.projects=[]; S.project=null; greet(); stepBack()`);
   assert.equal(run('modalKind'), 'pick');
 });
 
@@ -2326,12 +2324,11 @@ test('图片按批注时间排列，换回音频后恢复之前的时间码偏�
   assert.equal(el('#sort-anns option[value="tc"]').hidden, false);
 });
 
-test('从资产库切换回来，不用再选项目，接着看刚才的文件和那一帧，只恢复一次', async () => {
+test('从资产库切换回来，接着看刚才的文件和那一帧，只恢复一次', async () => {
   const back = JSON.stringify({ project: '甲', owner: 'b', fp: 'fp', frame: 48 });
   const session = new Map([['assets-back', back]]);
   const { run } = load(new Map(), session);
   assert.equal(session.has('assets-back'), false);
-  assert.equal(run('toPick'), false);
   run("S.projects = [{ id: '甲', name: '甲' }]");
   await run('resumeView()');
   assert.deepEqual([run('cur?.fp'), run('cur?.owner'), run('pendingSeek?.frame'), run('backTo')], ['fp', 'b', 48, null]);
@@ -2347,7 +2344,6 @@ test('从资产库切换回来，不用再选项目，接着看刚才的文件�
   const gone = load(new Map(), new Map([['assets-back', back]])).run;
   await gone('resumeView()');
   assert.equal(gone('backTo || cur'), null);
-  assert.equal(load().run('toPick'), true);
   assert.equal(load(new Map(), new Map([['assets-back', '坏的']])).run('backTo'), null);
 });
 

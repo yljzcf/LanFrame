@@ -80,14 +80,15 @@ type App struct {
 	notice   notice        // 要告诉用户的话，和哪个项目都没关系的
 	reading  chan struct{} // 正在读硬盘查文件的项目占着，见 turn
 
-	mu       sync.Mutex
-	viewing  string // 网页正在看的项目
-	id       *store.Identity
-	cfg      Config
-	projects []*Project // 正在用的项目
-	revision string     // 项目版本号，见 rev()
-	unread   int        // 上次告诉托盘的未读数
-	onChange func()     // 设置变了时通知托盘刷新，有托盘时才有
+	mu        sync.Mutex
+	viewing   string // 网页正在看的项目
+	id        *store.Identity
+	cfg       Config
+	projects  []*Project // 正在用的项目
+	revision  string     // 项目版本号，见 rev()
+	unread    int        // 上次告诉托盘的未读数
+	libUnread int        // 上次看到的资产库新通知，见 checkInbox
+	onChange  func()     // 设置变了时通知托盘刷新，有托盘时才有
 
 	saveMu sync.Mutex // 改配置一次一个，见 editConfig
 	projMu sync.Mutex // 添加、切换目录、移除项目一次一个

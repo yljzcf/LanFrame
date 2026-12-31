@@ -1,19 +1,15 @@
 'use strict';
 
 // ---------- 选择项目 ----------
-// 打开网页先出现这个窗口，点顶栏的“添加”也是它。上面是已经加入的项目，从配置里来，马上就列得出；
+// 点顶栏的“添加”出现这个窗口；打开网页直接进上次的项目，一个项目都没有时才自己出现（用户定的）。
+// 上面是已经加入的项目，从配置里来，马上就列得出；
 // 下面是局域网里的其他项目，边找边加。选已经加入的就进去，选没加入的就地填加入码，也可以新建一个。
 // 从邀请链接来的另有一页，直接显示要加入的那一个（openInvite）。
 //
 // 窗口开着时每秒问一次 /api/nearby。被问到，程序就知道有人在找，会马上在局域网里问一遍“谁在”。
 // 窗口后面照常加载上次用的项目，进去时不用再等。
 
-// 同一个标签页里刷新的不再问一遍，新开的标签页才问
-let toPick = true; // 还要不要自动弹出来
-try {
-  toPick = !sessionStorage.getItem('opened');
-  sessionStorage.setItem('opened', '1');
-} catch { /* 隐私模式，每次都问 */ }
+let toPick = false; // 从这个窗口去看权限的，看完再回来接着选
 
 const NEAR = { searching: true, devices: 0, projects: [], mismatch: [] };
 let near = NEAR;       // 附近的情况，上次问到的
@@ -27,15 +23,14 @@ let newDraft = {};     // 新建时填了一半退回去的，再点“新建”
 const picking = () => ['pick', 'create', 'invite'].includes(modalKind);
 const pause = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
-// greet 在每次拿到状态以后看看要不要先选项目。一个项目都没有时必须选；
-// 从文件链接、“N 条新提醒”打开的，先让他看要看的
+// greet 在每次拿到状态以后看看要不要先选项目。一个项目都没有、还没填用户名时必须选，其他时候直接进上次的项目
 function greet() {
   const must = !S.me.name || !S.project;
   if (S.perms.need || covered()) return; // 先问完系统权限
   openInvite();
   if (covered() || (!must && !toPick)) return;
   toPick = false;
-  if (must || (!pendingLink && !pendingInbox && !pendingGone)) openPick();
+  openPick();
 }
 
 // ---------- 附近的项目 ----------

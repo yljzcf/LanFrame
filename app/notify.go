@@ -173,10 +173,10 @@ func (a *App) unreadTotal() int {
 
 // checkInbox 定时看看未读数变了没有，变了就刷新托盘。
 func (a *App) checkInbox() {
-	n := a.unreadTotal()
+	n, notes := a.unreadTotal(), a.libraryUnread()
 	a.mu.Lock()
-	changed := n != a.unread
-	a.unread = n
+	changed := n != a.unread || notes != a.libUnread
+	a.unread, a.libUnread = n, notes
 	a.mu.Unlock()
 	if changed {
 		a.changed()

@@ -300,10 +300,10 @@ test('资产页：造型从旧到新排，每套一张卡片，优先分数最�
   assert.match(page.run('assetPage("甲")'), /<article id="a"/, '没指定时看第一套');
 });
 
-test('列数滑杆：调过以后按选的列数排，没调过时自动', () => {
+test('列数滑杆：默认 5 列，调过以后按选的列数排', () => {
   const page = load();
   const list = () => page.run("gallery({ pictures: [] }, 'mood')");
-  assert.match(list(), /<ul class="cards">/);
+  assert.match(list(), /<ul class="cards set" style="--cols:5">/);
   page.run("inputs.cols({ value: '7' })");
   assert.match(list(), /<ul class="cards set" style="--cols:7">/);
   assert.match(page.run('colsSlider()'), /type="range" min="2" max="9"/);

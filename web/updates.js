@@ -96,7 +96,7 @@ function updateNotice(u) {
   const later = u.latest === updateLater.ver && Date.now() < updateLater.until;
   if (u.ready && (u.must || !later)) {
     const how = u.blocked ? `新版本 ${u.latest} 已经下载好，但不能自动换上：${u.blocked}。`
-      : `新版本 ${u.latest} 已经下载好，更新时程序会重启几秒钟${u.must ? '' : '，正在看你文件的同事会短暂中断'}。`;
+      : `新版本 ${u.latest} 已经下载好${u.early ? '（还没发布给同事，只有你收到）' : ''}，更新时程序会重启几秒钟${u.must ? '' : '，正在看你文件的同事会短暂中断'}。`;
     return [(u.must ? mustText().why : '') + how, notesBtn(u, 'data-act="notes"') + updateBtn(u, 'data-act="apply"') + (u.must ? '' : laterBtn('data-act="later"'))];
   }
   // 安装包一下好就被杀毒软件删掉的，要用户自己去放行。别的下载失败会自己再试，写在“设置”里就行

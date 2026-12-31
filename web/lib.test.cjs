@@ -284,6 +284,31 @@ test('评分最高：按每张图自己的分数排，没上榜的在最后；�
   assert.doesNotMatch(page.run('lookScores(S.lookById.get("a"))'), /人像/);
 });
 
+test('资产页：造型从旧到新排，每套一张卡片，优先分数最高的氛围图，没有就用头部图', () => {
+  const page = load('#/c/甲?look=c');
+  const cell = (score) => ({ score, status: '正式' });
+  page.run('setState(lib)', { lib: library([asset('甲')], [
+    look('c', '甲', { headFront: ['h3'] }, { created: 3, name: '新的' }),
+    look('a', '甲', { headFront: ['h1'], mood: ['m1', 'm2', 'm3'] }, { created: 1, name: '日常', scores: { 'mood/m1': cell(4), 'mood/m3': cell(7) } }),
+    look('b', '甲', { mood: ['n1', 'n2'] }, { created: 2, name: '晚宴' })]) });
+  assert.deepEqual(page.json("['a','b','c'].map((id) => lookPhoto(S.lookById.get(id))).map((p) => [p.slot, p.file.hash])"), [['mood', 'm3'], ['mood', 'n1'], ['headFront', 'h3']]);
+  const html = page.run('assetPage("甲")');
+  assert.deepEqual([...html.matchAll(/class="look-card"[^>]*data-id="(\w)" aria-pressed="(\w+)"/g)].map((m) => m.slice(1)), [['a', 'false'], ['b', 'false'], ['c', 'true']], '新增的在最后');
+  assert.equal((html.match(/<article /g) ?? []).length, 1);
+  assert.match(html, /<article id="c"/);
+  page.run("ui.route = resolveRoute('#/c/甲')");
+  assert.match(page.run('assetPage("甲")'), /<article id="a"/, '没指定时看第一套');
+});
+
+test('列数滑杆：调过以后按选的列数排，没调过时自动', () => {
+  const page = load();
+  const list = () => page.run("gallery({ pictures: [] }, 'mood')");
+  assert.match(list(), /<ul class="cards">/);
+  page.run("inputs.cols({ value: '7' })");
+  assert.match(list(), /<ul class="cards set" style="--cols:7">/);
+  assert.match(page.run('colsSlider()'), /type="range" min="2" max="12"/);
+});
+
 test('资产仓库先看氛围图，切换按钮写“氛围图”“头部图”', () => {
   const page = load();
   assert.equal(page.run('ui.mode'), 'mood');

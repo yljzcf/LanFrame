@@ -33,6 +33,10 @@ const (
 	maxLost        = 2                // 安装包下好又不见了这么多次，就不再下了
 )
 
+// 新版本先只给管理员的电脑：发布出来时 GitHub 上标着“预发布”，LatestURL 查不到，同事的程序不知道有它。
+// 管理员的电脑另外查一遍全部版本（fetchEarly），自己先用；没对大家发布以前，不告诉同事、也不给同事安装包（early）。
+// 负责人说可以了，再把“预发布”去掉，大家就照常收到。
+
 // updateKick 是一次检查的要求。
 type updateKick struct {
 	github bool // 也查 GitHub（不然只看同事那里有没有新版本）
@@ -52,6 +56,7 @@ type updater struct {
 	err      string               // 上次检查或下载失败的原因
 	blocked  string               // 新版本下载好了，但不能原地替换的原因
 	broken   string               // 换上后打不开、又换回来的版本，不再提醒用户更新到它
+	public   string               // 对大家发布了的最新版本，还没查过时是空的
 	checked  time.Time            // 上次查 GitHub 的时间
 	next     time.Time            // 下次查 GitHub 的时间
 	failed   map[string]time.Time // 来源（同事地址或 github）-> 上次失败的时间
@@ -182,6 +187,8 @@ type updateState struct {
 	// 在线的同事里有人换了新的互通版本（protocol），这台的新版本也下载好了：更新后才能继续和他同步。
 	// 只是同步停着，程序照样能用
 	Must bool `json:"must,omitempty"`
+	// 新版本还没有对大家发布，只有管理员的电脑收得到
+	Early bool `json:"early,omitempty"`
 	// 局域网里有人已经在用更新的版本，这台的新版本也下载好了：除了提示条，再弹窗提醒，见 remindUpdate
 	Urge bool     `json:"urge,omitempty"`
 	By   []string `json:"by,omitempty"` // 已经更新的人
@@ -190,6 +197,7 @@ type updateState struct {
 func (a *App) updateState() updateState {
 	u := a.upd
 	latest, ready := u.ready()
+	early := a.early()
 	by, must := a.updatedPeers()
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -198,7 +206,7 @@ func (a *App) updateState() updateState {
 		Applying: u.applying,
 	}
 	if update.Newer(latest, version) {
-		s.Latest = latest
+		s.Latest, s.Early = latest, early
 	}
 	_, m := u.cache.Manifest()
 	if m != nil {
@@ -400,17 +408,20 @@ func (a *App) checkUpdate(k updateKick) {
 		}
 		name := callPeer(p)
 		u.setBusy("正在从 " + name + " 获取新版本信息")
-		if err := a.fetchManifest(u.lan, "http://"+p.Addr+"/peer/update", name); err != nil {
+		if _, err := a.fetchManifest(u.lan, "http://"+p.Addr+"/peer/update", name); err != nil {
 			u.fail(p.Addr, name, err)
 		}
 	}
 	// 2. GitHub
 	if k.github {
 		u.setBusy("正在检查新版本")
-		err := a.fetchManifest(u.github, update.LatestURL(), "GitHub")
+		public, err := a.fetchManifest(u.github, update.LatestURL(), "GitHub")
 		now := time.Now()
 		u.mu.Lock()
 		u.checked = now
+		if err == nil {
+			u.public = public
+		}
 		if err != nil {
 			u.next = now.Add(updateRetry)
 			if update.Offline(err) {
@@ -425,6 +436,8 @@ func (a *App) checkUpdate(k updateKick) {
 		u.mu.Unlock()
 		if err != nil {
 			log.Printf("更新：检查 GitHub 失败：%v", err)
+		} else if a.isLibraryAdmin() {
+			a.fetchEarly(public)
 		}
 	}
 	// 3. 下载安装包
@@ -485,30 +498,67 @@ func (a *App) updatePeers(exact string) []Device {
 	return out
 }
 
-// fetchManifest 读取一份更新清单，验过签名、比知道的版本新，就放进缓存。
-func (a *App) fetchManifest(client *http.Client, url, from string) error {
+// fetchEarly 在管理员的电脑上看看有没有比 public 新、还没对大家发布的版本。
+func (a *App) fetchEarly(public string) {
+	u := a.upd
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	data, err := update.Get(ctx, u.github, update.AllURL(), 4<<20)
+	if err == nil {
+		v := update.Newest(data)
+		if !update.Newer(v, public) || !u.wanted(v) {
+			return
+		}
+		_, err = a.fetchManifest(u.github, update.FileURL(v, "update.json"), "GitHub（还没对大家发布）")
+	}
+	if err != nil {
+		log.Printf("更新：没能查到还没发布的版本：%v", err)
+	}
+}
+
+// early：缓存里的版本还没有对大家发布。只有管理员的电脑会有这样的版本；还没查过 GitHub、说不准时也算，先不往外说。
+func (a *App) early() bool {
+	if !a.isLibraryAdmin() {
+		return false
+	}
+	v := a.upd.cache.Version()
+	a.upd.mu.Lock()
+	defer a.upd.mu.Unlock()
+	return v != "" && (a.upd.public == "" || update.Newer(v, a.upd.public))
+}
+
+// offered 是可以给同事的版本，没有时是空的。
+func (a *App) offered() string {
+	if a.early() {
+		return ""
+	}
+	return a.upd.cache.Complete()
+}
+
+// fetchManifest 读取一份更新清单，返回是哪个版本。验过签名、比知道的版本新，就放进缓存。
+func (a *App) fetchManifest(client *http.Client, url, from string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute) // 代理走不通时还要再直接连一次，时间要够
 	defer cancel()
 	raw, err := update.Get(ctx, client, url, 64<<10)
 	if err != nil {
-		return err
+		return "", err
 	}
 	m, err := update.Parse(raw)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !a.upd.wanted(m.Version) {
-		return nil
+		return m.Version, nil
 	}
 	if err := a.upd.cache.Put(raw, m); err != nil {
-		return err
+		return "", err
 	}
 	if update.Newer(m.Version, version) {
 		log.Printf("更新：从 %s 得知新版本 %s", from, m.Version)
 	} else {
 		log.Printf("更新：从 %s 拿到正在运行的版本 %s 的清单，下载安装包给同事用", from, m.Version)
 	}
-	return nil
+	return m.Version, nil
 }
 
 // fetchPackages 下载缓存版本的安装包：先下本机系统的，再下另一个系统的，这样也能给用另一个系统的同事中转。
@@ -669,7 +719,7 @@ func (a *App) applyUpdateFromTray() {
 
 func (a *App) peerUpdate(w http.ResponseWriter, r *http.Request) {
 	raw, _ := a.upd.cache.Manifest()
-	if raw == nil {
+	if raw == nil || a.early() {
 		http.NotFound(w, r)
 		return
 	}
@@ -680,7 +730,7 @@ func (a *App) peerUpdate(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) peerUpdateFile(w http.ResponseWriter, r *http.Request) {
 	path, ok := a.upd.cache.Files()[r.PathValue("name")]
-	if !ok {
+	if !ok || a.early() {
 		http.NotFound(w, r)
 		return
 	}

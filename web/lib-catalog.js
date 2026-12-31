@@ -123,6 +123,12 @@ function onlyOther(S, filters, mode) {
   return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;
 }
 
+// lookPhoto 挑一张代表一套造型的图：分数最高的氛围图，都没有分数时是第一张；没有氛围图时用头部正视图
+function lookPhoto(l) {
+  const best = l.files.mood.reduce((x, f) => (!x || (scoreOf(l, 'mood', f)?.score ?? -1) > (scoreOf(l, 'mood', x)?.score ?? -1) ? f : x), null);
+  return best ? { slot: 'mood', file: best } : l.files.headFront.length ? { slot: 'headFront', file: l.files.headFront[0] } : null;
+}
+
 // photoOf 挑一张代表图，优先头部正视图
 function photoOf(looks) {
   for (const slot of MAIN_SLOTS) {

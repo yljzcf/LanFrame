@@ -83,6 +83,8 @@ jobs:
       - name: 发布
         env:
           GH_TOKEN: ${{ github.token }}
+        # 先标成“预发布”：只有管理员的电脑会收到（app/update.go 的 fetchEarly）。负责人试过、说可以发给大家以后，再运行
+        #   gh release edit v版本号 --prerelease=false --latest
         # 附件名要和下载页一致：guide.go 的 downloadFiles 按 lan-video-review 开头、.exe/.zip 结尾找安装包；
         # 程序检查更新时找的是 update.json（internal/update/fetch.go）
         run: >
@@ -92,3 +94,4 @@ jobs:
           dist/update.json
           --title "$GITHUB_REF_NAME"
           --notes-file packaging/release-notes.md
+          --prerelease

@@ -235,7 +235,7 @@ func reply(w http.ResponseWriter, err error) {
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
 	info := peerInfo{
 		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
-		Version: version, Update: a.upd.cache.Complete(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen, Scores: a.scoresAt(),
+		Version: version, Update: a.offered(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen, Scores: a.scoresAt(),
 	}
 	for _, pj := range a.active() {
 		if len(info.Projects) < maxInfoProjects {

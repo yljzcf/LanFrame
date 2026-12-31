@@ -30,8 +30,8 @@ acts.scores = (el) => scoresDialog(el.dataset.look);
 function assetPage(id) {
   const a = S.byId.get(id);
   if (!a) return `<main class="page"><div class="empty"><h1>找不到这项资产</h1><p>可能已经清理了，或者资料还没传过来。</p><a class="btn" href="#/" title="返回资产库">${ico('undo', 15)}返回</a></div></main>`;
-  const target = ui.route.query.get('look'), image = ui.route.query.get('image');
-  const looks = [...S.looksOf(id)].sort((x, y) => (y.id === target) - (x.id === target) || x.created - y.created);
+  const looks = S.looksOf(id), image = ui.route.query.get('image'); // 从旧到新，新增的在最后
+  const open = looks.find((l) => l.id === ui.route.query.get('look')) ?? looks[0];
   const photo = photoOf(S.looksOf(id));
   const projects = S.projects.filter((p) => a.projects.includes(p.ref));
   return `<main class="page person" data-key="asset-${id}">
@@ -57,7 +57,8 @@ function assetPage(id) {
     </aside>
     <section class="looks">
       <div class="bar"><h2>${looks.length} 套造型</h2>${S.readonly ? '' : btn('plus', '新增', `data-act="new-look" data-id="${id}" title="给这项资产新增一套造型"`)}</div>
-      ${looks.map((l) => lookCard(a, l, l.id === target, image)).join('')}
+      ${looks.length > 1 ? `<div class="look-cards" role="group" aria-label="造型">${looks.map((l) => lookThumb(l, l === open)).join('')}</div>` : ''}
+      ${open ? lookCard(a, open, image) : ''}
     </section>
   </main>`;
 }
@@ -92,14 +93,28 @@ function holdersPanel(a) {
     <ul>${a.holders.map((h) => `<li data-key="${esc(h.id)}"><i class="dot${h.online ? ' on' : ''}" title="${h.online ? '在线' : '不在线'}"></i><span class="grow" title="${h.online ? '在线' : '不在线'}">${esc(who(h.id, h.name))}</span><small class="${h.current ? 'dim' : 'warn'}">${h.current ? '最新' : '未更新'}</small></li>`).join('')}</ul>${safe}${few}</section>`;
 }
 
-function lookCard(a, l, hit, image) {
+// lookThumb 是一套造型的卡片：一样高，宽按图片的比例。点了在下面看它的全部图位
+function lookThumb(l, on) {
+  const p = lookPhoto(l);
+  return `<button type="button" class="look-card" style="--r:${ratioOf(p?.file, 0.75)}" data-key="${l.id}" data-act="open-look" data-id="${l.id}" aria-pressed="${on}">
+    <span class="look-pic">${p ? pic(p.file, '') : ''}${cleanedTag(l.cleaned)}${p ? scoreMark(l, p.slot, p.file) : ''}</span><b title="${esc(l.name)}">${esc(l.name)}</b></button>`;
+}
+acts['open-look'] = (el) => {
+  const l = S.lookById.get(el.dataset.id);
+  history.replaceState(null, '', assetLink(S.byId.get(l.asset), { look: l.id })); // 复制地址、返回时还是这一套
+  ui.route = resolveRoute(location.hash);
+  render();
+  document.getElementById(l.id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); // 造型多时，下面的图位在屏幕外面
+};
+
+function lookCard(a, l, image) {
   const ids = `data-id="${a.id}" data-look="${l.id}"`;
-  return `<article id="${l.id}" data-key="${l.id}" class="look${hit ? ' hit' : ''}"><header>
+  return `<article id="${l.id}" data-key="${l.id}" class="look"><header>
       <div><h3>${esc(l.name)}${cleanedTag(l.cleaned)}</h3><p>${esc(who(l.owner, l.ownerName))} 上传于 ${when(l.created)}${l.cleaned ? `<br>${markText(l.cleaned)}` : ''}</p></div>
       <div class="look-acts">${lookScores(l)}
         ${!l.canEdit ? '' : l.cleaned ? btn('undo', '恢复', `data-act="clean-undo" data-id="${l.id}" title="取消清理这套造型"`, 'quiet') : btn('trash', '清理', `data-act="clean" ${ids} title="清理「${esc(l.name)}」这套造型"`, 'quiet')}
         ${S.me.admin ? btn('trash', '删除', `data-act="purge" ${ids} title="彻底清理「${esc(l.name)}」这套造型，不能恢复"`, 'quiet danger-text') : ''}</div></header>
-    ${lookImages(a, l, hit ? image : '')}
+    ${lookImages(a, l, image)}
     ${l.tags.length ? `<div class="extra">${tagList(l.tags)}</div>` : ''}</article>`;
 }
 

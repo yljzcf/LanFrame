@@ -60,7 +60,7 @@ const scoreMark = (l, slot, f) => {
 
 // gallery 是首页的瀑布流：每张图单独成卡，点击进入资产详情。分配时点击是勾选整项资产
 function gallery({ pictures }, mode) {
-  return `<ul class="cards">${pictures.map(({ a, l, file, index }) => {
+  return `<ul class="cards${ui.cols && !compact.matches ? ' set' : ''}"${ui.cols ? ` style="--cols:${ui.cols}"` : ''}>${pictures.map(({ a, l, file, index }) => {
     const alt = `${a.name} · ${l.name} · ${slotName(mode)}${l.files[mode].length > 1 ? ` ${index + 1}` : ''}`;
     const on = ui.bulk?.has(a.id);
     const body = `<div class="gallery-image ${mode}">${pic(file, alt, true)}${cleanedTag(a.cleaned || l.cleaned)}${on ? pickedMark : ui.bulk ? '' : scoreMark(l, mode, file)}</div>`;
@@ -78,6 +78,28 @@ const otherHint = (n) => {
   return n ? `<button type="button" class="link" data-key="other" data-act="mode" data-mode="${other}">另有 ${n} 项只有${slotName(other)}</button>` : '';
 };
 acts.mode = (el) => { ui.mode = el.dataset.mode; render(); };
+
+// ---------- 列数 ----------
+
+// 左下角的滑杆调瀑布流的列数，记在这台电脑的浏览器里。没调过时按窗口宽度自动排；窄窗口、手机上不用它
+const COLS = 'library-cols', MIN_COLS = 2, MAX_COLS = 12;
+function savedCols() {
+  try { const n = Number(localStorage.getItem(COLS)); return n >= MIN_COLS && n <= MAX_COLS ? Math.round(n) : 0; } catch { return 0; }
+}
+const colsSlider = () => `<label class="cols-slider" title="调节瀑布流的列数">${ico('columns', 16)}<input type="range" min="${MIN_COLS}" max="${MAX_COLS}" step="1" aria-label="瀑布流的列数" data-input="cols"><output></output></label>`;
+inputs.cols = (el) => {
+  ui.cols = Number(el.value);
+  try { localStorage.setItem(COLS, ui.cols); } catch { /* 存不了，这次开着时有效 */ }
+  render();
+};
+// paintCols 每次画完以后叫：没调过时，滑杆停在现在自动排出来的列数上
+function paintCols() {
+  const slider = $('.cols-slider input'), cards = $('.library > .cards');
+  if (!slider) return;
+  const n = ui.cols || (cards ? getComputedStyle(cards).gridTemplateColumns.split(' ').length : 4);
+  slider.value = n;
+  slider.nextElementSibling.textContent = `${n} 列`;
+}
 
 // ---------- 首页 ----------
 

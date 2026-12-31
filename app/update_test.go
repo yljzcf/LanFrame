@@ -7,6 +7,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -384,5 +386,89 @@ func TestUrgeUpdate(t *testing.T) {
 	}
 	if w := localDo(b, "POST", "/api/update/later", "{}"); w.Code != 200 || b.updateState().Urge {
 		t.Fatalf("网页上点了稍后，应该先不提醒：%d", w.Code)
+	}
+}
+
+// 新版本先只给管理员试：同事查不到、管理员的电脑也不往外说；对大家发布以后照常传。
+func TestEarlyRelease(t *testing.T) {
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	t.Cleanup(update.SetPublicKey(pub))
+	oldVersion, oldAdmin := version, libraryAdmin
+	version = "0.3.0"
+	t.Cleanup(func() { version, libraryAdmin = oldVersion, oldAdmin })
+	mo, lin, src := newTestApp(t, "莫"), newTestApp(t, "小林"), newTestApp(t, "源头")
+	libraryAdmin = mo.me().ID
+
+	files := map[string][]byte{} // GitHub 上的文件
+	publish := func(ver string) {
+		for goos, data := range releaseTo(t, src, priv, ver) {
+			files["/download/v"+ver+"/lan-video-review-"+goos+".zip"] = data
+		}
+		raw, _ := src.upd.cache.Manifest()
+		files["/download/v"+ver+"/update.json"] = raw
+	}
+	publish("0.3.0")
+	files["/latest/download/update.json"] = files["/download/v0.3.0/update.json"]
+	publish("0.3.1")
+	files["/all.json"] = []byte(`[{"tag_name":"v0.3.1","prerelease":true},{"tag_name":"v0.3.0"}]`)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if data, ok := files[r.URL.Path]; ok {
+			w.Write(data)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	t.Setenv("LANFRAME_UPDATE_BASE", hub.URL)
+	mo.upd.github, lin.upd.github = http.DefaultClient, http.DefaultClient
+	check := func(a *App) updateState {
+		a.checkUpdate(updateKick{github: true, manual: true})
+		return a.updateState()
+	}
+
+	if st := check(mo); st.Latest != "0.3.1" || !st.Ready || !st.Early {
+		t.Fatalf("管理员应该收到还没发布的 0.3.1：%+v", st)
+	}
+	if st := check(lin); st.Latest != "" || st.Ready {
+		t.Fatalf("同事不该知道：%+v", st)
+	}
+	srv := httptest.NewServer(mo.routes())
+	t.Cleanup(srv.Close)
+	get := func(path string) (int, string) {
+		resp, err := http.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	quiet := func(when string) {
+		t.Helper()
+		if v := mo.offered(); v != "" {
+			t.Errorf("%s：不能告诉同事有 %s", when, v)
+		}
+		for _, p := range []string{"/peer/update", "/peer/update/lan-video-review-plan9.zip", "/download/lan-video-review-plan9.zip"} {
+			if code, _ := get(p); code != http.StatusNotFound {
+				t.Errorf("%s：%s 不能给，回了 %d", when, p, code)
+			}
+		}
+	}
+	quiet("下载好以后")
+	mo.upd.public = "" // 换上新版本刚重启，还没查过 GitHub
+	quiet("重启以后")
+	version = "0.3.1"
+	quiet("自己换上以后")
+	version = "0.3.0"
+
+	files["/latest/download/update.json"] = files["/download/v0.3.1/update.json"] // 对大家发布
+	if st := check(mo); st.Early || mo.offered() != "0.3.1" {
+		t.Errorf("发布以后照常告诉同事：%+v %q", st, mo.offered())
+	}
+	if code, _ := get("/peer/update"); code != http.StatusOK {
+		t.Error("发布以后照常给", code)
+	}
+	if st := check(lin); st.Latest != "0.3.1" || !st.Ready || st.Early {
+		t.Errorf("发布以后同事照常收到：%+v", st)
 	}
 }

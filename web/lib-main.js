@@ -9,6 +9,7 @@ const ui = {
   filters: { ...blankFilters },
   allTags: false,
   mineOnly: '',
+  cols: savedCols(),          // 瀑布流排几列，0 是自动
   seed: Math.floor(Math.random() * 2 ** 32), // 随机顺序用的，每次打开、刷新网页都不同
   batchTab: 'upload',         // 批量管理里在做哪一样：upload 上传，assign 分配创建人和项目，old 旧项目
   bulk: null,                 // 分配时选中的资产编号，不在分配时是空的
@@ -139,7 +140,7 @@ function workspace() {
   const panel = `<div class="side-scroll">${side}</div>`;
   return `<div class="workspace" data-key="work">${topbar(page === 'c' || page === 'new' ? '' : page, side, results)}
     ${!side ? '' : compact.matches ? `<dialog class="drawer" data-key="drawer" aria-label="${isGallery ? '筛选' : '我的项目'}">${panel}<div class="see-results"><span class="grow dim" role="status">${isGallery ? `${results} 个结果` : ''}</span>${isGallery ? btn('check', '查看', 'data-act="drawer-close"', 'primary') : btn('x', '关闭', 'data-act="drawer-close"')}</div></dialog>`
-    : `<aside class="side" data-key="side-${page}">${panel}</aside>`}
+    : `<aside class="side" data-key="side-${page}">${panel}${isGallery ? colsSlider() : ''}</aside>`}
     <div class="content" data-key="content-${page}-${id ?? ''}">${banners()}${content}</div></div>`;
 }
 acts.drawer = () => $('.drawer').showModal();
@@ -163,6 +164,7 @@ function render() {
   if (document.activeElement === document.body) $('.login [autofocus]')?.focus();
   watchCards();
   paintBatch();
+  paintCols();
   mountRater();
   for (const d of [...dialogs]) d.paint();
 }
@@ -199,6 +201,7 @@ addEventListener('hashchange', () => {
   enter();
 });
 compact.addEventListener('change', render);
+addEventListener('resize', () => { if (!ui.cols) paintCols(); });
 // 去审片前记下在看哪一页，回来时接着看
 addEventListener('click', (e) => { if (e.target.closest?.('a[href="/review"]')) rememberPage(); }, true);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });

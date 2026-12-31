@@ -108,7 +108,13 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .looks { grid-area: looks; min-width: 0; container-type: inline-size; }
 .tags button[aria-pressed=true] { background: var(--tint); color: var(--ink); }
 .looks > .bar .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; } .looks > .bar { margin-top: 0; }
-.look { scroll-margin-top: 76px; padding: 14px; margin-bottom: 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); } .look.hit { border-color: var(--accent); }
+.look { scroll-margin-top: 76px; padding: 14px; margin-bottom: 14px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
+/* 造型卡片：一样高（--h），宽跟着图片的比例（--r），不裁也不留边 */
+.look-cards { --h: clamp(120px, 11.5vw, 180px); display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+.look-card { display: grid; gap: 6px; width: calc(var(--h) * var(--r)); max-width: 100%; padding: 0; border: 0; background: none; text-align: center; } .look-card b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 13px; font-weight: 500; }
+.look-pic { position: relative; display: block; aspect-ratio: var(--r); border-radius: 8px; overflow: hidden; background: var(--slot); } .look-pic img, .look-pic .no-pic { display: block; width: 100%; height: 100%; object-fit: cover; }
+.look-card:hover .look-pic { box-shadow: 0 0 0 2px var(--line); } .look-card[aria-pressed=true] .look-pic { box-shadow: 0 0 0 2px var(--accent); } .look-card[aria-pressed=true] b { color: var(--ink); }
+.look-pic .cleaned-tag { position: absolute; left: 6px; top: 6px; z-index: 1; }
 .look > header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; margin-bottom: 14px; } .look > header > div:first-child { min-width: 0; overflow-wrap: anywhere; } .look > header p { color: var(--sub); font-size: 14px; }
 /* 图位排成一行：每格的宽和图片的比例（--r）成正比，所以一样高，图片正好占满，不留边 */
 .strip { --row: 150px; --tallest: 340px; display: flex; gap: 10px; }
@@ -193,7 +199,9 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .workspace:has(> .side) { grid-template-columns: clamp(200px, 20vw, 260px) minmax(0, 1fr); }
 .workspace > .topbar { grid-column: 1 / -1; }
 .side { position: sticky; top: var(--bar); height: calc(100dvh - var(--bar)); min-width: 0; border-right: 1px solid var(--line); background: var(--surface); }
-.side-scroll { height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.side { display: flex; flex-direction: column; }
+.cols-slider { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-top: 1px solid var(--line); color: var(--sub); font-size: 13px; } .cols-slider input { flex: 1; min-width: 0; padding: 0; border: 0; background: none; accent-color: var(--accent); cursor: pointer; } .cols-slider output { min-width: 34px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.side-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .drawer { margin: 0; padding: 0 0 12px; border: 0; background: var(--surface); color: var(--ink); height: 100dvh; max-height: 100dvh; width: min(310px, 88vw); }
 .drawer[open] { display: flex; flex-direction: column; } .drawer .side-scroll { flex: 1; min-height: 0; }
 .see-results { display: flex; align-items: center; gap: 10px; margin: 10px 12px 0; }
@@ -266,6 +274,7 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
   display: grid; align-items: start; grid-auto-rows: 4px; column-gap: var(--gap);
   grid-template-columns: repeat(auto-fill, minmax(clamp(205px, 17vw, 265px), 1fr));
 }
+.cards.set { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
 .cards li { grid-row-end: span 84; position: relative; min-width: 0; padding-bottom: calc(var(--gap) - 2px); }
 .card { display: block; text-decoration: none; border-radius: 8px; }
 .gallery-image { position: relative; border-radius: 8px; overflow: hidden; background: var(--slot); transition: box-shadow .18s; }
@@ -273,7 +282,7 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .gallery-image.mood img { aspect-ratio: auto 3/2; }
 .card:hover .gallery-image { box-shadow: 0 0 0 2px var(--accent); }
 .score-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / .5); color: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; } .score-mark b { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
-@media (hover: hover) { .card:hover .score-mark, .card:focus-visible .score-mark { opacity: 1; } }
+@media (hover: hover) { .card:hover .score-mark, .card:focus-visible .score-mark, .look-card:hover .score-mark { opacity: 1; } }
 @media (max-width: 1180px) {
   .tools { gap: 6px; } .tools .btn { padding-inline: 8px; } .tools .btn span { display: none; }
 }

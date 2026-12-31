@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,31 @@ func releasesURL() string {
 
 // LatestURL 是最新版本的更新清单。用 Release 的下载地址而不是 GitHub API，没有访问次数限制。
 func LatestURL() string { return releasesURL() + "/latest/download/update.json" }
+
+// AllURL 列出最近的几个版本，包括标着“预发布”的。LatestURL 查不到预发布的，所以大家收不到。
+func AllURL() string {
+	if b := os.Getenv("LANFRAME_UPDATE_BASE"); b != "" {
+		return strings.TrimRight(b, "/") + "/all.json"
+	}
+	return "https://api.github.com/repos/" + repo + "/releases?per_page=10"
+}
+
+// Newest 从 AllURL 的回应里找出最新的版本，没有时是空的。
+func Newest(data []byte) string {
+	var list []struct {
+		Tag string `json:"tag_name"`
+	}
+	if json.Unmarshal(data, &list) != nil {
+		return ""
+	}
+	newest := ""
+	for _, r := range list {
+		if v := strings.TrimPrefix(r.Tag, "v"); Valid(v) && (newest == "" || Newer(v, newest)) {
+			newest = v
+		}
+	}
+	return newest
+}
 
 // FileURL 是某个版本的安装包在 GitHub 上的地址。
 func FileURL(version, name string) string {

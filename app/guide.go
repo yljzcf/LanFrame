@@ -36,6 +36,9 @@ type downloadFile struct{ Name, Path string }
 func (a *App) downloadFiles() []downloadFile {
 	var out []downloadFile
 	cached := a.upd.cache.Files()
+	if a.early() {
+		cached = nil // 还没对大家发布的
+	}
 	for name, path := range cached {
 		out = append(out, downloadFile{name, path})
 	}
@@ -83,7 +86,7 @@ func selectPackage(files []downloadFile, suffix string) guidePackage {
 }
 
 func (a *App) guidePackage(files []downloadFile, goos, suffix string) guidePackage {
-	if path, f, ok := a.upd.cache.Path(goos); ok {
+	if path, f, ok := a.upd.cache.Path(goos); ok && !a.early() {
 		return guidePackage{f.Name, filepath.Base(filepath.Dir(path))}
 	}
 	return selectPackage(files, suffix)

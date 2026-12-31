@@ -191,22 +191,30 @@ document.addEventListener('change', (e) => {
 });
 const zoneAt = (e) => {
   const zone = e.target.closest?.('[data-drop]');
-  return zone && !$('.hit', zone).matches(':disabled') ? zone : null;
+  return zone && $('.hit', zone)?.matches(':enabled') ? zone : null;
 };
+// 现在拖在哪一块上面，亮起来的只有它
+let dragAt = null;
+function lightZone(zone) {
+  if (dragAt === zone) return;
+  dragAt?.classList.remove('over');
+  zone?.classList.add('over');
+  dragAt = zone;
+}
 // 拖到别处松手时，浏览器会离开网页去打开那个文件，一律拦下
 document.addEventListener('dragover', (e) => {
   if (!e.dataTransfer.types.includes('Files')) return;
   e.preventDefault();
   const zone = zoneAt(e);
   e.dataTransfer.dropEffect = zone ? 'copy' : 'none';
-  zone?.classList.add('over');
+  lightZone(zone);
 });
-document.addEventListener('dragleave', (e) => e.target.closest?.('[data-drop]')?.classList.remove('over'));
+document.addEventListener('dragleave', (e) => { if (!dragAt?.contains(e.relatedTarget)) lightZone(null); });
 document.addEventListener('drop', (e) => {
   if (!e.dataTransfer.types.includes('Files')) return;
   e.preventDefault();
   const zone = zoneAt(e);
-  zone?.classList.remove('over');
+  lightZone(null);
   if (zone?.hasAttribute('data-folder')) dropFolders(zone, e.dataTransfer); // 见 lib-batch.js
   else if (zone) takeFiles(zone, [...e.dataTransfer.files]);
 });
@@ -266,8 +274,9 @@ function openDialog(o) {
     const body = o.view(d);
     if (!body) { d.close(); return; }
     const title = typeof o.title === 'function' ? o.title(d) : o.title;
+    const note = o.note?.(d); // 标题旁边的小字
     el.setAttribute('aria-label', title);
-    patch(el, `<header><h2>${esc(title)}</h2><button type="button" class="icon-btn" data-act="close" aria-label="关闭"${attr(d.busy, 'disabled')}>${ico('x', 20)}</button></header>${body}`);
+    patch(el, `<header><h2>${note ? `<span>${esc(title)}</span><small>${esc(note)}</small>` : esc(title)}</h2><button type="button" class="icon-btn" data-act="close" aria-label="关闭"${attr(d.busy, 'disabled')}>${ico('x', 20)}</button></header>${body}`);
     o.painted?.(d);
   };
   d.close = () => {

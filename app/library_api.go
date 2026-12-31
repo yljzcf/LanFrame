@@ -28,7 +28,6 @@ import (
 // 资产库给本机网页的接口。网页见 web/assets.html 和 web/lib-*.js。
 //
 //	GET  /api/library                     全部资料，网页每隔几秒问一次，没变时回 304
-//	POST /api/library/launch              管理员对大家开放资产库
 //	POST /api/library/stage?kind=&name=   上传一个图片（image）或音频（audio），内容就是请求体，返回 File
 //	POST /api/library/assets              新建资产和它的第一套造型
 //	POST /api/library/assets/{id}         改资料
@@ -83,6 +82,7 @@ type assetView struct {
 	Voice     string         `json:"voice"`
 	Tags      []string       `json:"tags"`
 	Voices    []library.File `json:"voices"`
+	Clips     []string       `json:"clips"` // 每段声线显示的文件名，和本机的一样
 	Owner     string         `json:"owner"`
 	OwnerName string         `json:"ownerName"`
 	Created   int64          `json:"created"`
@@ -139,7 +139,6 @@ type libraryView struct {
 		personView
 		Admin bool `json:"admin"`
 	} `json:"me"`
-	Opened   bool           `json:"opened"`   // 对大家开放了，见 library_open.go
 	Readonly bool           `json:"readonly"` // 只用浏览器来看的，见 library_site.go
 	Ready    bool           `json:"ready"`
 	NeedHome bool           `json:"needHome"` // 还没选「资产库」文件夹放在哪
@@ -148,6 +147,7 @@ type libraryView struct {
 	Trash    string         `json:"trash"` // 废纸篓还是回收站
 	OS       string         `json:"os"`
 	Low      bool           `json:"low"`         // 磁盘快满了，自动存的停下了
+	Notice   string         `json:"notice"`      // 要告诉用户、看过就收起来的话，和审片顶部的是同一句，见 notice.go
 	AdminOn  bool           `json:"adminOnline"` // 管理员的电脑在线
 	Assets   []assetView    `json:"assets"`
 	Looks    []lookView     `json:"looks"`
@@ -177,7 +177,7 @@ func (a *App) libraryView() *libraryView {
 	me := a.me().ID
 	v.Me.personView = personView{me, a.config().Nickname, store.DeviceCode(me), true}
 	v.Me.Admin = a.isLibraryAdmin()
-	v.Home, v.Opened = a.config().LibraryDir, a.opened()
+	v.Home, v.Notice = a.config().LibraryDir, a.notice.text()
 	l := a.lib
 	l.mu.Lock()
 	lib, files := l.lib, l.files
@@ -245,6 +245,9 @@ func (a *App) libraryView() *libraryView {
 			Holders: []holderView{}, Safe: s.Safe(x.ID), Saves: x.Saves, Auto: a.keeps(s, x),
 		}
 		slices.Sort(av.Projects)
+		if files != nil {
+			av.Clips = files.VoiceNames(x)
+		}
 		for id, h := range x.Holders {
 			part := s.PartOf(x.ID, h)
 			av.Holders = append(av.Holders, holderView{id, name(id, h.Name), h.Have == s.DigestFor(x.ID, part), h.Have == "" || len(part) > 0, online[id]})
@@ -1101,8 +1104,7 @@ func (a *App) libraryAPI(api *http.ServeMux) {
 		})
 	}
 	api.HandleFunc("GET /api/library", a.apiLibrary)
-	api.HandleFunc("POST /api/library/launch", a.apiLaunchLibrary) // 管理员对大家开放
-	api.HandleFunc("POST /api/library/home", a.apiLibraryHome)     // 「资产库」文件夹放在哪，见 library_folder.go
+	api.HandleFunc("POST /api/library/home", a.apiLibraryHome) // 「资产库」文件夹放在哪，见 library_folder.go
 	api.HandleFunc("POST /api/library/stage", a.apiLibraryStage)
 	api.HandleFunc("GET /api/library/thumb/{hash}", a.apiLibraryThumb)
 	api.HandleFunc("GET /api/library/file/{hash}", a.apiLibraryFile)

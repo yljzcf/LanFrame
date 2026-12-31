@@ -41,9 +41,6 @@ func (a *App) movingPath() string { return filepath.Join(a.dataDir, movingName) 
 
 // settleHome 在程序刚打开时叫一次。
 func (a *App) settleHome() {
-	if !a.libraryOn() {
-		return // 还没开放，和没有资产库时一样
-	}
 	a.projMu.Lock()
 	defer a.projMu.Unlock()
 	if err := a.finishMove(); err != nil { // 上次挪到一半，还没收好尾：先不做别的，免得把记号盖掉
@@ -53,9 +50,6 @@ func (a *App) settleHome() {
 	}
 	if a.config().LibraryDir == "" {
 		root := a.homeAt
-		if root == "" && a.isLibraryAdmin() {
-			root = a.oldLib // 以前的资产库就在那里，接着用同一个文件夹
-		}
 		if root == "" {
 			root = a.guessHome()
 		}
@@ -70,7 +64,6 @@ func (a *App) settleHome() {
 	}
 	a.moveProjects()
 	a.tryLibrary()
-	a.importOnce()
 }
 
 // guessHome 是「资产库」该建在哪：最近用的那个项目旁边。

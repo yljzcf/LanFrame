@@ -111,11 +111,7 @@ func reviewPage(w http.ResponseWriter, r *http.Request) { servePage(w, "index.ht
 
 func (a *App) index(w http.ResponseWriter, r *http.Request) {
 	if isLocal(r) {
-		if a.libraryOn() {
-			servePage(w, "home.html")
-		} else {
-			reviewPage(w, r) // 资产库还没开放，首页就是审片
-		}
+		servePage(w, "home.html")
 		return
 	}
 	// 同事用浏览器打开这台电脑的地址时（包括点分享链接），看到的是下载和加入引导。

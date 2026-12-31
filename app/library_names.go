@@ -252,7 +252,7 @@ func (a *App) notesNow(s *library.State) []noteView {
 // libraryUnread 是资产库里没看过、或者等着处理的通知，给托盘看。
 func (a *App) libraryUnread() (n int) {
 	lib, _ := a.lib.now()
-	if lib == nil || !a.libraryOn() {
+	if lib == nil {
 		return 0
 	}
 	for _, x := range a.notesNow(lib.State()) {
@@ -266,7 +266,7 @@ func (a *App) libraryUnread() (n int) {
 // pushLibraryNotes 弹资产库的系统通知，每条只弹一次。有人正看着资产库网页时不弹，右上角的数字他看得到。
 func (a *App) pushLibraryNotes(now time.Time, state platform.PermState) {
 	lib, _ := a.lib.now()
-	if lib == nil || !a.libraryOn() {
+	if lib == nil {
 		return
 	}
 	notes := a.notesNow(lib.State())

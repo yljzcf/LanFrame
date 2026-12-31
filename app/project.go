@@ -275,13 +275,8 @@ func systemFolder(dir string) string {
 	return store.SystemFolder(realPath(dir))
 }
 
-// projectRoot 是审片项目只能放在哪里面：有资产库的，都在「资产库」文件夹里（用户定的）；还没有资产库的，放哪都行，是空的。
-func (a *App) projectRoot() string {
-	if !a.libraryOn() {
-		return ""
-	}
-	return a.config().LibraryDir
-}
+// projectRoot 是审片项目只能放在哪里面：都在「资产库」文件夹里（用户定的）；还没选「资产库」放在哪的，是空的，放哪都行。
+func (a *App) projectRoot() string { return a.config().LibraryDir }
 
 // withinRoot 在用户给项目选文件夹时核对。以前就放在别处的（比如另一块硬盘上）照常能用，要换就得换进来。
 func (a *App) withinRoot(dir string) error {

@@ -1647,7 +1647,7 @@ test('按钮都是图标加两个字，网页里没有已经去掉的功能和�
   for (const f of files) {
     const text = web(f);
     const labels = [...text.matchAll(/\bbtn\((?:'[\w-]+'|[^,()]+), '([^']*)'/g), ...text.matchAll(/<use href="#i-[\w-]+"\/><\/svg><span>([^<$]*)<\/span>/g)].map((m) => m[1]);
-    for (const t of labels) assert.equal([...t].length, 2, `${f}：${t}`);
+    for (const t of labels) if (t !== '提个bug') assert.equal([...t].length, 2, `${f}：${t}`); // 用户点名要这样写
     assert.doesNotMatch(text.replace(/\/\/.*$/gm, ''), /昵称|分享目录|共享目录|备份目录|启动服务|恢复服务|暂停服务|拿一份|S\.paused/, f);
   }
 });
@@ -2347,16 +2347,19 @@ test('从资产库切换回来，接着看刚才的文件和那一帧，只恢�
   assert.equal(load(new Map(), new Map([['assets-back', '坏的']])).run('backTo'), null);
 });
 
-test('资产库还没开放时，左上角只是程序的名字；开放以后换成能点的 logo', () => {
-  assert.match(web('index.html'), /<div id="brand" class="brand">资产与审片<\/div>\s*<button id="btn-assets"[^>]* hidden>MOREnMO<\/button>/);
+test('右上角有“提个bug”，窗口和资产库的是同一份内容', () => {
+  assert.match(web('index.html'), /id="btn-help"[^]*id="btn-people"[^]*id="btn-bug"[^]*提个bug[^]*id="btn-settings"/);
   const { run, el } = load();
-  for (const library of [false, true, false]) {
-    run(`S.library = ${library}; showBrand()`);
-    assert.deepEqual([el('#brand').hidden, el('#btn-assets').hidden], [library, !library]);
-  }
+  run('openBug()');
+  assert.match(el('#modal-box').innerHTML, /提个bug[^]*id="bug-text"[^]*maxlength="1000"[^]*发到 Lark 群[^]*id="bug-ok"/);
 });
 
-test('“设置”从上到下：「资产库」文件夹、各个项目、用户和程序版本；没有资产库的同事看不到第一项', () => {
+test('左上角是能点的 logo，人人都能切换到资产库', () => {
+  assert.match(web('index.html'), /<button id="btn-assets" class="brand" data-tip="切换到资产库"[^>]*>MOREnMO<\/button>/);
+  assert.doesNotMatch(web('index.html'), /id="btn-assets"[^>]* hidden/);
+});
+
+test('“设置”从上到下：「资产库」文件夹、各个项目、用户和程序版本；还没选「资产库」放在哪时没有第一项', () => {
   const { run, el } = load();
   run(`S={...S,me:{id:'me',name:'小林',code:'AAAA-0001'},os:'darwin',home:'/库',project:{},toggles:{},addrs:[],update:{},downloads:[],projects:[{id:'甲',name:'星河',code:'1',shareDir:'/库/内部审片/星河',auto:{on:true,limitMB:500}},{id:'乙',name:'别处的',code:'2',shareDir:'/库2/别处的',auto:{on:true,limitMB:500}}]}; indexPeople?.(); refresh=async()=>{}; openSetup()`);
   const html = el('#modal-box').innerHTML;

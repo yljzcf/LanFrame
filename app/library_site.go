@@ -18,20 +18,21 @@ import (
 	"lanreview/web"
 )
 
-// 给只用浏览器的人看的网页，地址是 http://moreandmo.local ，由管理员的电脑提供：它存着全部原图。
+// 大家共用的入口是 http://MOREnMO.local （不分大小写，浏览器的地址栏里会变成小写），由管理员的电脑提供：它存着全部原图。
 //
 //   - 没装程序的人（包括手机）只能看和下载，这里没有任何能改东西的接口；
-//   - 装了的人打开它，转到自己电脑上的程序，什么都能做。
+//   - 装了的人打开它，转到自己电脑上的程序（localhost），什么都能做。不能留在这个地址上：文件和身份在他自己的电脑上，
+//     浏览器也只在 localhost 上才让网页弹通知、复制链接。
 //
 // 用的还是首页那一套网页，资料里写着 readonly，网页就不显示能改的地方。
 
 const (
-	siteName  = "moreandmo"
+	siteName  = "MOREnMO"
 	siteLabel = "MOREnMO 资产库"
 	siteCheck = 10 * time.Second
 )
 
-var sitePorts = []int{80, 8787} // 前一个地址里不用写端口，后一个是以前发出去的链接用的
+var sitePorts = []int{80} // 地址里不用写端口
 
 // siteLoop 占住端口、广播名字。端口被占着、换了网络时隔一会儿再试。
 func (a *App) siteLoop(ports []int, announce bool) {
@@ -42,8 +43,8 @@ func (a *App) siteLoop(ports []int, announce bool) {
 	ip := ""
 	for wait := time.Duration(0); ; {
 		time.Sleep(wait)
-		if lib, _ := a.lib.now(); lib == nil || !a.isLibraryAdmin() || !a.opened() {
-			wait = time.Second // 刚启动，资产库马上就会打开；还没对大家开放时也不开
+		if lib, _ := a.lib.now(); lib == nil || !a.isLibraryAdmin() {
+			wait = time.Second // 刚启动，资产库马上就会打开
 			continue
 		}
 		wait = siteCheck
@@ -125,7 +126,7 @@ func (a *App) siteRoutes() http.Handler {
 	return safePage(mux)
 }
 
-// libraryPortOf：来访的电脑上开着带资产库的程序时，返回它的端口。自己用 moreandmo.local 打开自己时，来源是本机的局域网地址。
+// libraryPortOf：来访的电脑上开着带资产库的程序时，返回它的端口。自己用 MOREnMO.local 打开自己时，来源是本机的局域网地址。
 func (a *App) libraryPortOf(r *http.Request) int {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {

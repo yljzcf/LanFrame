@@ -7,11 +7,13 @@
 <link rel="icon" href="/favicon.png">
 <link rel="stylesheet" href="/static/style.css">
 <link rel="stylesheet" href="/static/setup.css">
+<link rel="stylesheet" href="/static/steps.css">
 </head>
 <body>
 <!-- 按钮用的线条图标（24×24），按钮里写 <svg class="ico"><use href="#i-名字"/></svg> -->
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.7.3-1 .9-1 1.6V14"/><path d="M12 17.5h.01"/></symbol>
+  <symbol id="i-bug" viewBox="0 0 24 24"><rect x="8" y="8" width="8" height="12" rx="4"/><path d="M9 8a3 3 0 0 1 6 0"/><path d="M8 13H4M20 13h-4M8.6 17 5 20M15.4 17l3.6 3M8.4 10.5 5 7.5M15.6 10.5 19 7.5M12 11v9"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8"/><path d="M18.5 14.2A6.5 6.5 0 0 1 21.5 20"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></symbol>
@@ -62,9 +64,7 @@
   <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
 </svg>
 <header id="topbar">
-  <!-- 资产库开放以后，换成能点的 MOREnMO，见 assets.js -->
-  <div id="brand" class="brand">资产与审片</div>
-  <button id="btn-assets" class="brand" data-tip="切换到资产库" aria-label="切换到资产库" hidden>MOREnMO</button>
+  <button id="btn-assets" class="brand" data-tip="切换到资产库" aria-label="切换到资产库">MOREnMO</button>
   <!-- 每个项目一个标签页，数字是没看的提醒 -->
   <div id="tabs" role="tablist"></div>
   <button id="btn-add" title="换一个项目，加入同事的项目，或者新建一个"><svg class="ico"><use href="#i-plus"/></svg><span>添加</span></button>
@@ -73,6 +73,7 @@
   <label class="media-search"><svg class="ico"><use href="#i-search"/></svg><input type="search" id="media-search" aria-label="搜索文件或成员" placeholder="搜索文件或成员" autocomplete="off" maxlength="160" spellcheck="false"></label>
   <button id="btn-help" title="使用说明：选一个主题，在界面上指给你看"><svg class="ico"><use href="#i-help"/></svg><span>说明</span></button>
   <button id="btn-people" title="看项目里有谁，邀请同事，看他们共享的文件"><svg class="ico"><use href="#i-users"/></svg><span>成员</span></button>
+  <button id="btn-bug" title="遇到问题，写下来发到 Lark 群"><svg class="ico"><use href="#i-bug"/></svg><span>提个bug</span></button>
   <button id="btn-settings" title="查看项目信息、打开“分享”文件夹、设置自动备份和本机选项"><svg class="ico"><use href="#i-settings"/></svg><span>设置</span></button>
 </header>
 <div id="draft-warning" role="alert" hidden>部分草稿或附图仅在本页，刷新或关闭后会丢失。请先发布或另存内容。</div>
@@ -234,6 +235,8 @@
 <div id="help" hidden><div id="help-pop" role="dialog" aria-label="说明"></div></div>
 <script src="/static/app.js"></script>
 <script src="/static/setup.js"></script>
+<script src="/static/steps.js"></script>
+<script src="/static/bug.js"></script>
 <script src="/static/tour.js"></script>
 <script src="/static/projects.js"></script>
 <script src="/static/pick.js"></script>

@@ -98,10 +98,9 @@ const line = (label, body, hint = '') => `<div class="su-line" data-key="${label
 
 // adminCards 只有管理员有。hook 是群通知设好了没有，还没读到时是 null
 function adminCards(hook, off) {
-  return line('开放资产库', `<span class="su-text ${S.opened ? 'su-ok' : ''}">${S.opened ? '已对所有人开放' : '还没开放，现在只有你看得到'}</span>${S.opened ? '' : suBtn('open', '开放', `data-act="launch" title="让所有人都能用资产库"${off}`)}`)
-    + line('群通知', `<input type="password" name="hook" placeholder="${hook ? '已设好，填新的地址会换掉' : '机器人的 Webhook 地址'}" aria-label="群机器人的地址" autocomplete="off">${hook
+  return line('群通知', `<input type="password" name="hook" placeholder="${hook ? '已设好，填新的地址会换掉' : '机器人的 Webhook 地址'}" aria-label="群机器人的地址" autocomplete="off">${hook
       ? suBtn('bell', '测试', `data-act="hook-test" title="发一条测试消息到群里"${off}`) + suBtn('x', '清空', `data-act="hook-clear" title="不再发群通知"${off}`) : ''}`,
-    '同事从资产库里删除资产时，发消息到 Lark 群。在群的“设置 > 机器人”里添加自定义机器人，把它的地址填在这里。')
+    '同事删除资产、提 bug 时，发消息到 Lark 群。在群的“设置 > 机器人”里添加自定义机器人，把它的地址填在这里。')
     + line('管理员恢复文件', `<span class="su-text">这台电脑坏了，靠它在新电脑上恢复管理员身份</span>${suBtn('download', '导出', `data-act="key-export" title="选一个文件夹，把恢复文件存进去"${off}`)}`);
 }
 
@@ -141,9 +140,6 @@ async function setupDialog() {
       },
     },
     acts: {
-      launch: () => confirmDo({ title: '对所有人开放资产库？', icon: 'open', action: '开放', ok: '已开放，同事在线时会陆续收到',
-        body: `<ul class="plain"><li>同事的程序会以资产仓库为首页，点左上角的 logo 进内部审片。</li><li>他们下次打开程序时，审片项目会挪进「资产库」文件夹，剪辑软件里的工程要重新链接一次素材。</li><li>没装程序的人可以打开 moreandmo.local 看和下载。</li></ul><p class="error">开放以后不能收回。还没更新到这一版的同事不受影响，更新后就能看到。</p>`,
-        run: () => post('/api/library/launch') }),
       'hook-test': () => d.run(() => post('/api/library/notify', { test: true }), '已发送，请到群里查看'),
       'hook-clear': () => confirmDo({ title: '不再发群通知？', icon: 'x', action: '清空', danger: true, ok: '已清空群通知的地址',
         body: '<p>会清空存着的地址，以后同事删除资产时不再发消息到群里。</p>', run: () => post('/api/library/notify', { url: '' }), then() { hook = false; d.paint(); } }),

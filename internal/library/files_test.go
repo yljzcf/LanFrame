@@ -71,6 +71,16 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	d.Voices = []File{voice}
 	two := NewLookID(p.ID)
 	p.do(t, Change{Kind: KindAsset, Key: a, Data: d}, Change{Kind: KindLook, Key: two, Data: LookData{Asset: a, Name: "造型 1", Files: map[string][]File{"headFront": {head}}, Owner: p.ID}})
+	clips := func(name, want string) { // 网页上写的和本机的一样
+		t.Helper()
+		x := *p.lib.State().Assets[a]
+		x.Name = name
+		x.Voices = append(slices.Clone(x.Voices), File{Hash: "还没存", Mime: "audio/mpeg"})
+		if got := strings.Join(f.VoiceNames(&x), " "); got != want {
+			t.Errorf("%s：%s", name, got)
+		}
+	}
+	clips("林:晚", "林_晚_VOICE.wav 林_晚_VOICE2.mp3")
 	if err := f.Place(p.lib.State(), a, nil, os.RemoveAll); err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +88,7 @@ func TestOriginalsAreSavedByName(t *testing.T) {
 	if got := tree(root); got != want {
 		t.Fatalf("放成了：\n%s", got)
 	}
+	clips("改过名", "林_晚_VOICE.wav 林_晚_VOICE2.mp3") // 存好的文件不跟着改名
 	if left, _ := os.ReadDir(f.meta(stageDir)); len(left) != 0 || len(f.Missing(p.lib.State(), a, nil)) != 0 {
 		t.Errorf("暂存里还剩 %d 个，缺 %d 个", len(left), len(f.Missing(p.lib.State(), a, nil)))
 	}

@@ -310,7 +310,7 @@ func TestPhoneRating(t *testing.T) {
 	for _, a := range all[1:] {
 		next(t, a)
 	}
-	if code, text := rate(lin, "phone", nil); code == http.StatusOK || !strings.Contains(text, "开放以后") {
+	if code, text := rate(lin, "phone", nil); code == http.StatusOK || !strings.Contains(text, "还没有打开手机网页") {
 		t.Errorf("%d %s", code, text)
 	}
 	mo.sitePort.Store(8787)

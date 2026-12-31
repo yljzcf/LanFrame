@@ -1,6 +1,7 @@
 package library
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -419,11 +421,7 @@ func (f *Files) layout(s *State, a *Asset, folder string, skip Skip, naming bool
 	want, needed, ok = map[string]File{}, map[string]bool{}, true
 	for i, v := range a.Voices {
 		needed[v.Hash] = true
-		code := "VOICE"
-		if i > 0 {
-			code = fmt.Sprintf("VOICE%d", i+1)
-		}
-		want[f.name(want, folder+"/"+voiceDir, fileName(code, folder), mimes[v.Mime])] = v
+		want[f.voiceAt(want, folder, i, v)] = v
 	}
 	for _, l := range s.AllLooks(a.ID) {
 		if name := f.idx.Folders[l.ID]; name != "" && (l.Purged || skip[l.ID]) {
@@ -456,6 +454,32 @@ func (f *Files) layout(s *State, a *Asset, folder string, skip Skip, naming bool
 		}
 	}
 	return want, needed, apart, ok
+}
+
+// voiceAt 是第 i 段声线该放在哪。
+func (f *Files) voiceAt(want map[string]File, folder string, i int, v File) string {
+	code := "VOICE"
+	if i > 0 {
+		code = fmt.Sprintf("VOICE%d", i+1)
+	}
+	return f.name(want, folder+"/"+voiceDir, fileName(code, folder), mimes[v.Mime])
+}
+
+// VoiceNames 是每段声线在网页上显示的文件名：存在本机的写本机的，没存的写存下来会叫什么。
+func (f *Files) VoiceNames(a *Asset) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	folder := cmp.Or(f.idx.Folders[a.ID], SafeName(a.Name))
+	want, out := map[string]File{}, []string{}
+	for i, v := range a.Voices {
+		at := f.voiceAt(want, folder, i, v)
+		want[at] = v
+		if k := slices.IndexFunc(f.idx.Spots, func(sp spot) bool { return sp.Asset == a.ID && sp.Hash == v.Hash }); k >= 0 {
+			at = filepath.ToSlash(f.idx.Spots[k].Rel)
+		}
+		out = append(out, path.Base(at))
+	}
+	return out
 }
 
 // InPlace 判断现在这一版要的图是不是都已经在该在的位置，一个文件也不用动。比如创建人只是删了一套造型。

@@ -189,6 +189,29 @@ function renderSetupProjects() {
   put($('#su-disk'), diskNote(S.projects));
 }
 
+// openBug 是“提个bug”，内容和资产库的一样，见 bug.js
+function openBug() {
+  openModal('bug', `<h2>提个bug</h2>${bugBody()}
+    <div class="modal-actions"><span class="error" id="bug-err"></span><span class="spacer"></span>${btn('x', '取消', 'id="bug-cancel"')}${btn('send', '发送', 'class="primary" id="bug-ok" title="发到 Lark 群"')}</div>`,
+  { dirty: () => !!$('#bug-text')?.value.trim() });
+  const [text, ok] = [$('#bug-text'), $('#bug-ok')];
+  text.focus();
+  $('#bug-cancel').onclick = closeModal;
+  ok.onclick = async () => {
+    ok.disabled = true;
+    $('#bug-err').textContent = '';
+    try {
+      const said = await sendBug(text.value, 'review');
+      if (ok.isConnected) closeModal();
+      toast(said);
+    } catch (e) {
+      if (!ok.isConnected) { toast(e.message); return; }
+      ok.disabled = false;
+      $('#bug-err').textContent = e.message;
+    }
+  };
+}
+
 // openSetup 打开“设置”。改过的点“保存”才生效；打开“分享”文件夹、检查更新是点了就做的。folder 为真时直接换当前项目的共享文件夹
 function openSetup(folder) {
   if (!S.project) return; // 刚换了标签页，程序这时没有回应

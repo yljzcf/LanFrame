@@ -29,7 +29,6 @@ func upgraded(t *testing.T, base string, names ...string) *App {
 		os.WriteFile(filepath.Join(dir, store.OutDirName, n+".txt"), []byte(n), 0o644)
 		pj.rescan()
 	}
-	nowOpen(t, a)
 	return openAgain(t, a)
 }
 
@@ -153,7 +152,6 @@ func TestMoveRetriesLater(t *testing.T) {
 // 用户删掉的备份，挪过以后不能又自动下载回来；挪之前没传完的接着传。
 func TestMoveKeepsBackupMemory(t *testing.T) {
 	a, b := autoPair(t)
-	nowOpen(t, b)
 	addMedia(t, a.pj(), "海报.png", "图")
 	addMedia(t, a.pj(), "片子.mp4", "视频")
 	if got := runAuto(t, a, b); got != "海报.png 片子.mp4" {
@@ -332,12 +330,11 @@ func TestProjectsStayInLibrary(t *testing.T) {
 		t.Error("放在别处的项目要照常打开：", err)
 	}
 
-	setVar(t, &libraryAdmin, "别人") // 还没开放的同事不受限制
-	if err := a.editConfig(func(c *Config) { c.LibraryOpen = nil }); err != nil {
+	if err := a.editConfig(func(c *Config) { c.LibraryDir = "" }); err != nil {
 		t.Fatal(err)
 	}
 	if a.withinRoot(out) != nil || at(out).Path != out {
-		t.Error("还没开放时和以前一样")
+		t.Error("还没选「资产库」放在哪时，放哪都行")
 	}
 }
 

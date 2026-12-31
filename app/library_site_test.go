@@ -15,7 +15,7 @@ import (
 )
 
 func visit(a *App, method, target, from string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, "http://moreandmo.local"+target, nil)
+	r := httptest.NewRequest(method, "http://MOREnMO.local"+target, nil)
 	r.RemoteAddr = from + ":50000"
 	w := httptest.NewRecorder()
 	a.siteRoutes().ServeHTTP(w, r)
@@ -117,7 +117,7 @@ func TestSiteSendsUsersToTheirOwnProgram(t *testing.T) {
 		t.Error("想看只读的也要能看")
 	}
 	mo.port = 28380
-	if to := visit(mo, "GET", "/install", phone).Header().Get("Location"); to != "http://moreandmo.local:28380/" {
+	if to := visit(mo, "GET", "/install", phone).Header().Get("Location"); to != "http://MOREnMO.local:28380/" {
 		t.Error(to)
 	}
 }

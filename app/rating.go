@@ -28,7 +28,7 @@ import (
 //
 //   - 出题、收票、算分都在管理员的电脑上，票只存在那里：走资料的同步记录的话，谁投了什么大家都看得到；
 //   - 别人的网页问自己电脑上的程序，程序用这台电脑的身份签名，转给管理员的电脑；手机直接连管理员的电脑；
-//   - 算好的全库分签上名，像「开放」的说明那样在同事之间转发，只留最新的一份，管理员关机时也看得到。
+//   - 算好的全库分签上名，在同事之间转发，只留最新的一份，管理员关机时也看得到。
 
 const (
 	rateDomain  = "lanreview-rating-1"
@@ -337,16 +337,6 @@ func (a *App) apiRate(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var admin *Device
-	for _, d := range a.peers.Snapshot() {
-		if d.ID == libraryAdmin && d.Online {
-			admin = &d
-		}
-	}
-	if admin == nil {
-		httpErr(w, errRateOff, http.StatusServiceUnavailable)
-		return
-	}
 	var small bytes.Buffer
 	if json.Compact(&small, body) != nil {
 		reply(w, rating.ErrVote)
@@ -358,14 +348,7 @@ func (a *App) apiRate(w http.ResponseWriter, r *http.Request) {
 		small.Reset()
 		fmt.Fprintf(&small, `{"id":%q}`, hashOf(invite.code))
 	}
-	resp, err := a.callAdmin(r.Context(), *admin, op, small.Bytes())
-	if err == nil && resp.StatusCode == http.StatusConflict && resp.Header.Get(timeHeader) != "" { // 两边的时间差太多，对准了再来
-		if at, e := strconv.ParseInt(resp.Header.Get(timeHeader), 10, 64); e == nil {
-			resp.Body.Close()
-			a.rater.ahead.Store(at - time.Now().UnixMilli())
-			resp, err = a.callAdmin(r.Context(), *admin, op, small.Bytes())
-		}
-	}
+	resp, err := a.askAdmin(r.Context(), "/peer/rating/"+op, op, small.Bytes())
 	if err != nil {
 		httpErr(w, errRateOff, http.StatusServiceUnavailable)
 		return
@@ -391,14 +374,14 @@ func (a *App) apiRate(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *App) callAdmin(ctx context.Context, admin Device, op string, body []byte) (*http.Response, error) {
+func (a *App) callAdmin(ctx context.Context, admin Device, path, op string, body []byte) (*http.Response, error) {
 	call := rateCall{From: a.me().ID, At: time.Now().UnixMilli() + a.rater.ahead.Load(), Nonce: store.RandomHex(16), Body: body}
 	call.Sig = a.me().SignBytes(rateDomain, call.payload(op))
 	data, err := json.Marshal(call)
 	if err != nil {
 		return nil, err
 	}
-	return a.libRequest(ctx, a.client, http.MethodPost, admin, "/peer/rating/"+op, http.Header{"Content-Type": {"application/json"}}, bytes.NewReader(data))
+	return a.libRequest(ctx, a.client, http.MethodPost, admin, path, http.Header{"Content-Type": {"application/json"}}, bytes.NewReader(data))
 }
 
 // ownPhone 是管理员给自己绑手机。
@@ -434,33 +417,40 @@ func (a *App) answerRate(w http.ResponseWriter, who, op string, body []byte) {
 	}
 }
 
+// checkCall 在管理员的电脑上核对同事送来的请求：签名、时间，还有是不是用过。不对的已经回了，返回空的。
+func (a *App) checkCall(w http.ResponseWriter, r *http.Request, op string) *rateCall {
+	if !a.isLibraryAdmin() {
+		httpErr(w, errAdmin, http.StatusForbidden)
+		return nil
+	}
+	var c rateCall
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxRateBody)).Decode(&c); err != nil {
+		httpErr(w, rating.ErrVote, http.StatusBadRequest)
+		return nil
+	}
+	if !store.ValidDeviceID(c.From) || !store.VerifyBytes(c.From, c.Sig, rateDomain, c.payload(op)) {
+		httpErr(w, errors.New("签名不对"), http.StatusForbidden)
+		return nil
+	}
+	now := time.Now()
+	if gap := now.Sub(time.UnixMilli(c.At)); gap > callLife || gap < -callLife {
+		w.Header().Set(timeHeader, strconv.FormatInt(now.UnixMilli(), 10))
+		httpErr(w, errors.New("两台电脑的时间差得太多"), http.StatusConflict)
+		return nil
+	}
+	if !a.rater.fresh(&c, now) {
+		httpErr(w, errors.New("这个请求已经用过了"), http.StatusForbidden)
+		return nil
+	}
+	return &c
+}
+
 func (a *App) ratingRoutes(peer *http.ServeMux) {
 	peer.HandleFunc("POST /peer/rating/{op}", func(w http.ResponseWriter, r *http.Request) {
-		if !a.isLibraryAdmin() {
-			httpErr(w, errAdmin, http.StatusForbidden)
-			return
-		}
-		var c rateCall
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2*maxRateBody)).Decode(&c); err != nil {
-			httpErr(w, rating.ErrVote, http.StatusBadRequest)
-			return
-		}
 		op := r.PathValue("op")
-		if !store.ValidDeviceID(c.From) || !store.VerifyBytes(c.From, c.Sig, rateDomain, c.payload(op)) {
-			httpErr(w, errors.New("签名不对"), http.StatusForbidden)
-			return
+		if c := a.checkCall(w, r, op); c != nil {
+			a.answerRate(w, c.From, op, c.Body)
 		}
-		now := time.Now()
-		if gap := now.Sub(time.UnixMilli(c.At)); gap > callLife || gap < -callLife {
-			w.Header().Set(timeHeader, strconv.FormatInt(now.UnixMilli(), 10))
-			httpErr(w, errors.New("两台电脑的时间差得太多"), http.StatusConflict)
-			return
-		}
-		if !a.rater.fresh(&c, now) {
-			httpErr(w, errors.New("这个请求已经用过了"), http.StatusForbidden)
-			return
-		}
-		a.answerRate(w, c.From, op, c.Body)
 	})
 	peer.HandleFunc("GET /peer/scores", func(w http.ResponseWriter, r *http.Request) {
 		doc, _ := a.scoreDoc()

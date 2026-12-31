@@ -55,6 +55,7 @@ func (a *App) routes() http.Handler {
 	peer.HandleFunc("GET /peer/update/{name}", a.peerUpdateFile)
 	a.libraryRoutes(peer)
 	a.ratingRoutes(peer)
+	peer.HandleFunc("POST /peer/bug", a.peerBug) // 同事提的 bug，见 bug.go
 	mux.Handle("/peer/", onlyPrograms(peer))
 	mux.HandleFunc("GET /download/{name}", a.download)
 	mux.HandleFunc("GET /guide/status", a.guideStatus)
@@ -64,8 +65,9 @@ func (a *App) routes() http.Handler {
 	api.HandleFunc("GET /api/state", a.apiState)
 	api.HandleFunc("GET /api/here", a.apiHere)
 	api.HandleFunc("POST /api/setup", a.apiSetup)
-	a.libraryAPI(api) // 资产库，见 library_api.go
-	a.ratingAPI(api)  // 评分，见 rating.go、rating_admin.go
+	api.HandleFunc("POST /api/bug", a.apiBug) // 提个 bug，见 bug.go
+	a.libraryAPI(api)                         // 资产库，见 library_api.go
+	a.ratingAPI(api)                          // 评分，见 rating.go、rating_admin.go
 	api.HandleFunc("GET /api/fs", a.apiFS)
 	api.HandleFunc("POST /api/peers", a.apiAddPeer)
 	api.HandleFunc("POST /api/toggle", a.apiToggle)
@@ -236,7 +238,7 @@ func reply(w http.ResponseWriter, err error) {
 func (a *App) peerInfo(w http.ResponseWriter, r *http.Request) {
 	info := peerInfo{
 		App: appName, ID: a.me().ID, Name: a.config().Nickname, Port: a.port,
-		Version: version, Update: a.offered(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), LibOpen: a.config().LibraryOpen, Scores: a.scoresAt(),
+		Version: version, Update: a.offered(), Rev: a.rev(), Proto: protocol, Lib: a.lib.info(), Scores: a.scoresAt(),
 	}
 	for _, pj := range a.active() {
 		if len(info.Projects) < maxInfoProjects {
@@ -408,10 +410,6 @@ func (pj *Project) peerAddImage(w http.ResponseWriter, r *http.Request) {
 // here 是这台电脑的情况，资产库和审片的“设置”都要：版本和更新、用户、地址、启动选项，见 web/setup.js。
 func (a *App) here() map[string]any {
 	c, me := a.config(), a.me()
-	home := ""
-	if a.libraryOn() { // 还没开放的同事不知道有资产库
-		home = c.LibraryDir
-	}
 	return map[string]any{
 		"me": map[string]string{"id": me.ID, "code": store.DeviceCode(me.ID), "name": c.Nickname},
 		"toggles": map[string]bool{
@@ -419,7 +417,7 @@ func (a *App) here() map[string]any {
 			"autostartSupported": platform.AutostartSupported(),
 			"silentStart":        c.SilentStart,
 		},
-		"home":     home, // 「资产库」文件夹
+		"home":     c.LibraryDir, // 「资产库」文件夹
 		"addrs":    a.lanAddrs(),
 		"os":       runtime.GOOS,
 		"version":  version,
@@ -480,7 +478,6 @@ func (a *App) apiState(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := a.here()
 	resp["formats"] = media.Formats()
-	resp["library"] = a.libraryOn() // 有没有资产库，没有时左上角不能切换
 	resp["port"] = a.port
 	resp["perms"] = a.permsView()
 	resp["notify"] = a.push.now() // 程序自己能不能弹系统通知，见 notify_push.go

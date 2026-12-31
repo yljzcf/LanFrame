@@ -428,7 +428,7 @@ test('批量上传：拖一个文件夹进来当作选中的，一次拖几个�
 });
 
 // 用户点名要写清楚的几个按钮，不受两个字的限制
-const LONGER = ['选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
+const LONGER = ['提个bug', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
 test('按钮都是图标加两个字，用户点名写清楚的除外', () => {
   const code = names.map(web).join('\n');
   const texts = [...code.matchAll(/\bbtn\([^,()]+, '([^']+)'/g), ...code.matchAll(/\b(?:okBtn|submitBtn)\(\w+, [^,]+, '([^']+)'/g)].map(([, text]) => text);
@@ -571,6 +571,8 @@ test('图位每格的宽按图片比例分，没有图的按常见比例占位',
   const html = page.run('lookImages(S.byId.get("甲"), S.lookById.get("l1"), "")');
   assert.deepEqual([...html.matchAll(/--r:([\d.]+)/g)].map((m) => Number(m[1])), [0.75, 1.778], '空图位不显示');
   assert.doesNotMatch(html, /三视图|全身正视图/);
+  assert.match(html, /<button type="button" class="shot" data-act="see-image"/, '点图片就打开窗口');
+  assert.doesNotMatch(html, /查看|修改/, '没有遮罩和两个按钮');
   const card = () => page.run('lookCard(S.byId.get("甲"), S.lookById.get("l1"), "")');
   assert.match(card(), /data-act="fill-look"/, '空着的从「补图」加');
   assert.match(card(), /data-act="rename-look"/, '造型能改名');
@@ -585,14 +587,13 @@ test('图位每格的宽按图片比例分，没有图的按常见比例占位',
   assert.doesNotMatch(card(), /第 4|别人|上传于/, '不写名次和署名');
 });
 
-test('只有管理员能开放资产库，开放前要确认，开放后按钮就没有了', () => {
-  const src = web('lib-setup.js');
-  assert.match(src, /S\.me\.admin \? adminCards\(/);
+test('管理员的设置里多群通知和恢复文件，没有别的开关', () => {
+  assert.match(web('lib-setup.js'), /S\.me\.admin \? adminCards\(/);
   const page = load();
-  const cards = (more) => { page.run('setState(lib)', { lib: library([], [], more) }); return page.run("adminCards(true, '')"); };
-  assert.match(cards({ opened: false }), /开放资产库[^]*还没开放[^]*data-act="launch"[^]*群通知[^]*data-act="hook-test"[^]*管理员恢复文件[^]*data-act="key-export"/);
-  assert.doesNotMatch(cards({ opened: true }), /data-act="launch"/);
-  assert.match(src, /launch: \(\) => confirmDo\(\{[\s\S]*?重新链接一次素材[\s\S]*?不能收回[\s\S]*?post\('\/api\/library\/launch'\)/);
+  page.run('setState(lib)', { lib: library([], []) });
+  const cards = page.run("adminCards(true, '')");
+  assert.match(cards, /群通知[^]*data-act="hook-test"[^]*管理员恢复文件[^]*data-act="key-export"/);
+  assert.doesNotMatch(cards, /开放/);
 });
 
 test('“设置”两边用同一套卡片，资产库也能检查和换上新版本', () => {
@@ -646,4 +647,61 @@ test('默认随机顺序', () => {
   const page = load();
   assert.equal(page.run('ui.filters.sort'), 'random');
   assert.match(page.run('setState(lib); filtersPanel([])', { lib: library([], []) }), /value="random" selected>随机顺序/);
+});
+
+test('顶栏有“说明”“提个bug”“设置”，只用浏览器来看的没有', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  assert.match(page.run("topbar('')"), /data-act="help"[^]*说明[^]*data-act="bug"[^]*提个bug[^]*data-act="setup"/);
+  page.run('setState(lib)', { lib: library([], [], { readonly: true }) });
+  assert.doesNotMatch(page.run("topbar('')"), /data-act="(help|bug|setup)"/);
+});
+
+test('“说明”的每张卡片都有图标、标题和要指的按钮', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  const icons = new Set([...web('home.html').matchAll(/symbol id="i-([a-z-]+)"/g)].map(([, name]) => name));
+  const topics = page.json('helpTopics()');
+  assert.ok(topics.length >= 5);
+  for (const t of topics) {
+    assert.ok(icons.has(t.icon) && t.title && t.brief && t.steps.length, t.title);
+    for (const s of t.steps) assert.ok(icons.has(s.icon) && s.at && s.title && s.html, s.title);
+  }
+});
+
+test('项目挪了位置这类要告诉用户的话，资产库里也显示，用户的内容不当成网页', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], [], { notice: '项目「<b>星河」挪好了\n第二句' }) });
+  assert.match(page.run('banners()'), /项目「&lt;b&gt;星河」挪好了<br>第二句[^]*data-act="notice-ok"/);
+  page.run('setState(lib)', { lib: library([], []) });
+  assert.doesNotMatch(page.run('banners()'), /notice-ok/);
+});
+
+test('提个bug：空的不发，没发出去时说明原因', async () => {
+  const page = load();
+  const say = async (answer) => page.run('fetch = async (url, o) => { asked = [url, JSON.parse(o.body)]; return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => answer, text: async () => JSON.stringify(answer) }; }; sendBug("点了没反应", "assets")', { answer });
+  assert.match(await say({ sent: true }), /已发到 Lark 群/);
+  assert.deepEqual(page.json('asked'), ['/api/bug', { text: '点了没反应', page: 'assets' }]);
+  assert.match(await say({ sent: false, why: '管理员的电脑现在不在线' }), /已经记下，之后会自动发送：管理员的电脑现在不在线/);
+  await assert.rejects(async () => page.run('sendBug("  ", "assets")'), /请写下遇到的问题/);
+});
+
+test('声线的名字和存在本机的文件一样，不写上传时的原名', () => {
+  const page = load();
+  const v = (hash, name) => ({ hash, name, mime: 'audio/mpeg', size: 1 });
+  page.run('setState(lib)', { lib: library([asset('甲', { voices: [v('a', '录音 1.mp3'), v('b', '录音 2.mp3')], clips: ['甲_VOICE.mp3', '甲_VOICE2.mp3'] })], []) });
+  const html = page.run('voicePanel(S.byId.get("甲"))');
+  assert.match(html, /甲_VOICE\.mp3[^]*甲_VOICE2\.mp3/);
+  assert.doesNotMatch(html, /录音/);
+});
+
+test('补图：空着的每种一格，都能点击和拖入，齐了就没有', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲')], [look('l1', '甲', { headFront: ['h1'], mood: ['m1'] })]) });
+  page.run('let shown; openDialog = (o) => { shown = o; return { paint() {} }; }; fillDialog("l1")');
+  const html = page.run('shown.view({})');
+  assert.deepEqual([...html.matchAll(/data-drop="put" data-arg="(\w+)"/g)].map((m) => m[1]), ['headTurn', 'bodyFront', 'bodyTurn']);
+  assert.equal(html.match(/点击或拖入/g).length, 3);
+  page.run('Object.assign(S.lookById.get("l1").files, Object.fromEntries(SLOTS.map((x) => [x.key, [{ hash: x.key }]])))');
+  assert.equal(page.run('shown.view({})'), '');
 });

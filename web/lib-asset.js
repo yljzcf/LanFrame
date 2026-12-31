@@ -189,13 +189,14 @@ function lookCard(a, l, image) {
 
 // ---------- 声线试听 ----------
 
+const clipName = (a, i) => a.clips?.[i] || a.voices[i].name; // 和存在本机的文件名一样（用户定的）
 const voiceBusy = new Map(); // 正在上传音频的资产 -> 进度
 function voicePanel(a) {
   const busy = voiceBusy.get(a.id);
   return `<section class="voice" aria-label="声线试听"><h2>${ico('music', 17)}声线试听</h2>
-    ${a.voices.map((v) => `<div class="clip" data-key="${v.hash}"><span title="${esc(v.name)}">${esc(v.name)}</span>
+    ${a.voices.map((v, i) => `<div class="clip" data-key="${v.hash}"><span title="${esc(clipName(a, i))}">${esc(clipName(a, i))}</span>
       ${a.canEdit ? btn('x', '移除', `data-act="drop-voice" data-id="${a.id}" data-hash="${v.hash}"${attr(busy, 'disabled')}`, 'quiet') : ''}
-      <audio controls controlslist="nodownload" preload="${a.local ? 'metadata' : 'none'}" aria-label="${esc(v.name)}" src="${fileUrl(v)}"></audio></div>`).join('')}
+      <audio controls controlslist="nodownload" preload="${a.local ? 'metadata' : 'none'}" aria-label="${esc(clipName(a, i))}" src="${fileUrl(v)}"></audio></div>`).join('')}
     ${!a.voices.length && !a.canEdit ? '<p class="dim">暂无试听音频</p>' : ''}
     ${a.canEdit ? dropZone('voice', { accept: AUDIO_ACCEPT, multiple: true, label: '添加声线音频', cls: 'line', disabled: !!busy, arg: a.id }, busy || `${ico('upload', 15)}点击或拖入音频`) : ''}</section>`;
 }
@@ -218,10 +219,10 @@ drops.voice = async (files, id) => {
   }, `已添加 ${files.length} 段音频`);
 };
 acts['drop-voice'] = ({ dataset: x }) => {
-  const v = S.byId.get(x.id).voices.find((f) => f.hash === x.hash);
+  const a = S.byId.get(x.id), name = clipName(a, a.voices.findIndex((f) => f.hash === x.hash));
   confirmDo({
     title: '移除试听音频？', icon: 'x', action: '移除', danger: true, ok: '已移除音频',
-    body: `<p>「${esc(v.name)}」会从这项资产里去掉。</p>`,
+    body: `<p>「${esc(name)}」会从这项资产里去掉。</p>`,
     run: () => { const a = S.byId.get(x.id); return saveAsset(a, { voices: a.voices.filter((f) => f.hash !== x.hash) }); },
   });
 };

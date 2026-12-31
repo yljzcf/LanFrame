@@ -1,0 +1,47 @@
+/* 引导卡片和“说明”的样式（steps.js），资产库和审片共用 */
+/* 在弹窗下面，开着弹窗时先藏起来 */
+#tour { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+#tour-shade { position: absolute; inset: 0; background: rgba(0,0,0,.58); pointer-events: auto; }
+#tour.light #tour-shade { display: none; }
+#tour-ring { position: absolute; border: 3px solid var(--accent); border-radius: 9px; box-shadow: 0 0 0 5px rgba(10,132,255,.3); }
+#tour-card {
+  position: absolute; width: min(300px, calc(100vw - 20px)); padding: 14px 16px 12px; pointer-events: auto;
+  background: #2c3038; border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5);
+}
+/* 箭头本来朝左，放在哪边由 steps.js 转 */
+#tour-arrow { position: absolute; left: 0; top: 0; width: 40px; height: 26px; overflow: visible; }
+#tour-arrow path {
+  fill: none; stroke: var(--accent); stroke-width: 5; stroke-linecap: round; stroke-linejoin: round;
+  filter: drop-shadow(0 0 3px rgba(0,0,0,.8)); animation: point 1.1s ease-in-out infinite;
+}
+@keyframes point { 0%, 100% { transform: translateX(4px); } 50% { transform: translateX(-3px); } }
+@media (prefers-reduced-motion: reduce) { #tour-arrow path { animation: none; } }
+.tour-head { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.tour-head .ico { width: 18px; height: 18px; color: var(--accent); }
+#tour-card p { margin: 6px 0 10px; color: #c6c9d0; }
+.tour-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.tour-dots { display: inline-flex; gap: 5px; }
+.tour-dots i { width: 6px; height: 6px; border-radius: 50%; background: #5a5f6b; }
+.tour-dots i.on { background: var(--accent); }
+
+/* 说明：从按钮下面展开的主题 */
+#help { position: fixed; inset: 0; z-index: 45; background: rgba(0,0,0,.35); }
+#help-pop {
+  position: absolute; width: min(440px, calc(100vw - 20px)); max-height: calc(100vh - 80px); padding: 14px;
+  background: #2c3038; border: 1px solid var(--accent); border-radius: 10px; box-shadow: 0 10px 32px rgba(0,0,0,.5);
+}
+#help-pop::before {
+  content: ""; position: absolute; top: -8px; left: calc(var(--arrow) - 7px); width: 14px; height: 14px; background: inherit;
+  transform: rotate(45deg); border: solid var(--accent); border-width: 1px 0 0 1px;
+}
+.help-tip { margin-bottom: 10px; color: #c6c9d0; }
+.help-foot { display: flex; margin-top: 12px; }
+.help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.help-card { color: inherit; background: var(--panel-2, var(--slot)); border: 1px solid var(--line); display: grid; grid-template-columns: auto 1fr; gap: 0 10px; align-items: center; text-align: left; white-space: normal; padding: 9px 12px; border-radius: 9px; }
+.help-card:hover { border-color: var(--accent); }
+.help-card .ico { grid-row: span 2; width: 20px; height: 20px; color: var(--accent); }
+.help-card span { font-size: 12px; color: var(--muted, var(--sub)); }
+@media (max-width: 420px) { .help-grid { grid-template-columns: 1fr; } }
+.tour-foot > .spacer, .help-foot > .spacer { flex: 1; }
+#tour-card .hint { color: var(--muted, var(--sub)); font-size: 12px; }
+#tour-card .btn, #help-pop .btn { padding: 5px 12px; }

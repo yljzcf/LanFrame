@@ -144,8 +144,11 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .dialog { box-shadow: none; width: min(620px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink); } .dialog.wide { width: min(1280px, calc(100vw - 32px)); } .dialog::backdrop, .drawer::backdrop { background: rgb(0 0 0 / .6); }
 .dialog > header, .dialog footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 16px 20px 12px; } .dialog header h2 { font-size: 18px; flex: 1; min-width: 0; overflow-wrap: anywhere; } .dialog footer { justify-content: flex-end; padding: 12px 20px 20px; } .dialog .body { padding: 4px 20px 8px; }
 /* 看图的窗口跟着图片的比例（--r）变，图片正好占满。不放大到比原图（--w）还大，太小的除外 */
-.image-dialog { --stage: calc(100dvh - 190px); } .dialog.image-dialog { width: min(100vw - 32px, max(300px, min(var(--r, 1.5) * var(--stage), max(320px, var(--w, 1200px))))); }
-.image-dialog .stage { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: var(--r, 1.5); overflow: hidden; }
+/* 图片窗口：宽高跟着图片的比例走，尽量占满屏幕。108px 是上下两行，26px 是窗口外面留的 */
+.dialog.image-dialog { --stage: calc(100dvh - 134px); width: min(100vw - 26px, max(340px, var(--r, 1.5) * var(--stage))); max-width: none; max-height: calc(100dvh - 24px); overflow-y: auto; }
+.image-dialog > header, .dialog.image-dialog > footer { padding: 0 14px; min-height: 54px; flex-wrap: nowrap; }
+.image-dialog > header h2 { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; font-size: 16px; } .image-dialog h2 > span { overflow: hidden; text-overflow: ellipsis; } .image-dialog h2 > small { flex: none; color: var(--sub); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.image-dialog .stage { position: relative; display: grid; place-items: center; width: min(100%, var(--r, 1.5) * var(--stage)); margin-inline: auto; aspect-ratio: var(--r, 1.5); overflow: hidden; }
 .image-dialog .stage > img { display: block; width: 100%; height: 100%; object-fit: cover; transform-origin: 0 0; user-select: none; -webkit-user-drag: none; cursor: zoom-in; } .stage.zoomed > img { cursor: grab; } .stage.zoomed:active > img { cursor: grabbing; }
 .step { position: absolute; z-index: 1; left: 12px; font-size: 22px; width: 44px; height: 44px; } .step[data-step="1"] { left: auto; right: 12px; }
 .rows { display: grid; gap: 10px; } .rows > li { display: flex; align-items: center; gap: 14px; }
@@ -285,7 +288,8 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .gallery-image.mood img { aspect-ratio: auto 3/2; }
 .card:hover .gallery-image { box-shadow: 0 0 0 2px var(--accent); }
 .score-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / .5); color: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; } .score-mark b { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
-@media (hover: hover) { .card:hover .score-mark, .card:focus-visible .score-mark, .look-card:hover .score-mark { opacity: 1; } }
+@media (hover: hover) { button.shot:hover { box-shadow: 0 0 0 2px var(--accent); } .card:hover .score-mark, .card:focus-visible .score-mark, .look-card:hover .score-mark { opacity: 1; } }
+@media (max-width: 1400px) { .many .tools { gap: 6px; } .many .tools .btn { padding-inline: 8px; } .many .tools .btn span { display: none; } } /* 管理员的按钮多，早一点只留图标 */
 @media (max-width: 1180px) {
   .tools { gap: 6px; } .tools .btn { padding-inline: 8px; } .tools .btn span { display: none; }
 }
@@ -314,59 +318,18 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .mine-list .complete { margin-top: 9px; color: var(--accent); }
 
 /* ---------- 图位、看图和改图的窗口 ---------- */
-.image-slot { isolation: isolate; container-type: inline-size; }
-.dialog.fill-dialog { width: min(440px, calc(100vw - 32px)); }
+.dialog.fill-dialog { width: min(440px, calc(100vw - 32px)); } .fill-dialog .body { padding-bottom: 18px; } .fill-dialog > .error { padding: 0 20px 16px; }
 .fill-slots { display: grid; grid-template-columns: repeat(var(--n), 1fr); gap: 10px; }
-.fill-slots button { display: grid; justify-items: center; gap: 7px; padding: 18px 8px; border: 1px dashed var(--line); border-radius: 8px; background: var(--bg); color: var(--sub); font-size: 13px; }
-.fill-slots button:hover { color: var(--accent); border-color: var(--accent); }
-.shot-tools {
-  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
-  gap: 8px; background: rgb(16 24 22 / 43%); opacity: 0; pointer-events: none; transition: opacity .15s ease;
-}
-.tap-slot { display: none; }
-@media (hover: hover) {
-  .image-slot:hover .shot-tools { opacity: 1; pointer-events: auto; }
-}
-.shot-tools:has(:focus-visible) { opacity: 1; pointer-events: auto; }
-.shot-tools button {
-  display: inline-flex; align-items: center; gap: 4px;
-  background: #ffffffed; color: #1b2425; font-size: 13px; line-height: 1.3; font-weight: 550;
-  min-height: 32px; padding: 5px 11px; border: 0; border-radius: 7px; white-space: nowrap;
-}
-.shot-tools button:hover, .shot-tools button:focus-visible { background: var(--accent); color: var(--on-accent); }
-@container (max-width: 130px) {
-  .shot-tools { flex-direction: column; }
-  .shot-tools button { min-width: 60px; justify-content: center; }
-}
-@media (hover: none) {
-  .tap-slot { display: block; position: absolute; inset: 0; border: 0; background: transparent; }
-  .image-slot:focus-within .shot-tools { opacity: 1; pointer-events: auto; }
-  .shot-tools button { min-height: 36px; }
-  .image-slot b { top: 6px; bottom: auto; }
-}
-.dialog.image-dialog { overflow-y: auto; }
-/* 改图的窗口下面有一排按钮，不能太窄：图片窄时居中，两边和窗口是同一个底色 */
-.dialog.image-dialog.editing { --stage: min(100dvh - 330px, 560px); width: min(100vw - 26px, max(480px, min(var(--r, 1.5) * var(--stage), 900px))); }
-.image-dialog.editing .stage { width: min(100%, var(--r, 1.5) * var(--stage)); margin-inline: auto; } .image-dialog .stage.none { width: 100%; aspect-ratio: auto; height: 260px; }
+.fill-slots .hit { display: grid; justify-items: center; align-content: center; gap: 7px; min-height: 124px; background: var(--bg); } .fill-slots .hit b { color: var(--ink); font-weight: 600; } .fill-slots .hit > * { pointer-events: none; }
+/* 拖着图停在窗口上：松手会做什么 */
+.dialog[data-drop].over { outline: 3px solid var(--accent); } .image-dialog.over::after { content: attr(data-tip); position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; background: rgb(0 0 0 / .55); color: #fff; font-size: 18px; font-weight: 600; pointer-events: none; }
 .image-dialog > footer { font-size: 14px; }
-.image-dialog .as-btn .hit, .image-dialog .empty-upload .hit {
-  display: inline-flex; gap: 5px; align-items: center; justify-content: center; background: var(--surface); font-size: 14px;
-}
-.empty-upload { width: min(270px, 80%); height: min(180px, 36dvh); }
-.empty-upload .hit { color: var(--accent); border-color: var(--accent); }
-.image-dialog > .error { font-size: 14px; padding: 10px 16px; }
-.filmstrip { display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; }
-.filmstrip button { flex: 0 0 66px; height: 52px; padding: 2px; border-radius: 7px; border: 2px solid transparent; background: var(--bg); }
-.filmstrip button[aria-pressed=true] { border-color: var(--accent); background: var(--surface); }
-.filmstrip img { width: 100%; height: 100%; object-fit: cover; }
-.editor-tip { display: flex; justify-content: space-between; gap: 8px; align-items: center; padding: 0 12px 12px 18px; font-size: 13px; color: var(--sub); }
+.image-dialog .as-btn .hit { display: inline-flex; gap: 5px; align-items: center; justify-content: center; background: var(--surface); font-size: 14px; }
+.image-dialog > footer .error { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 13px; line-height: 1.4; }
 .request-body { display: grid; gap: 14px; }
 .request-body .dim { font-size: 14px; }
 @media (max-width: 610px) {
-  .image-dialog > footer { padding: 12px; gap: 6px; }
-  .image-dialog > footer .grow { flex-basis: 100%; font-size: 13px; }
   .image-dialog > footer .btn, .image-dialog > footer .drop.as-btn .hit { font-size: 13px; padding-inline: 7px; }
-  .editor-tip { font-size: 12px; padding-left: 12px; }
 }
 
 /* ---------- 新建资产、新增造型 ---------- */
@@ -503,7 +466,6 @@ button.card { width: 100%; padding: 0; border: 0; background: none; text-align: 
 .mine-foot { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .mine-foot .btn { padding: 3px 9px; }
 .count { color: var(--sub); font-size: 14px; text-decoration: none; } .count:hover { color: var(--accent); }
 .stage-note { position: absolute; bottom: 10px; padding: 3px 10px; border-radius: 6px; background: rgb(0 0 0 / .66); color: #fff; }
-.editor-tip .grow { flex: 1; }
 @media (max-width: 610px) {
   .batch-look { grid-template-columns: minmax(0, 1fr); gap: 6px; } .batch-pics figure, .batch-pics img { width: 92px; } .batch-pics img { height: 92px; }
   .batch-head .with-dice { flex: 1 1 60%; }

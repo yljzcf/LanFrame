@@ -8,12 +8,6 @@ $('#btn-assets').onclick = () => {
   location.assign('/');
 };
 
-// showBrand：资产库还没开放时，左上角只是程序的名字，不能切换
-function showBrand() {
-  $('#brand').hidden = !!S.library;
-  $('#btn-assets').hidden = !S.library;
-}
-
 // 切换回来：接着看刚才的文件。只用一次，之后刷新照常
 let backTo = null;
 try {

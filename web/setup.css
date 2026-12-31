@@ -65,3 +65,6 @@
 .note-dot.on::before { background: var(--accent); }
 /* 和左边那个点之间的细线 */
 .note-dot + .note-dot::after { content: ""; position: absolute; top: calc(50% - .5px); right: calc(50% + 4px); width: calc(100% - 8px); height: 1px; background: #555; }
+
+/* “提个bug”（bug.js） */
+#bug-text { display: block; min-height: 120px; resize: vertical; } #bug-text + .su-hint { margin: 8px 0 0; }

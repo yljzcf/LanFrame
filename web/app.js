@@ -240,7 +240,6 @@ async function refresh() {
   if (modalKind === 'people') renderPeopleList();
   tryOpenLink();
   tryOpenGone();
-  showBrand();
   resumeView();
   autoStartTour();
   followCurrent();

@@ -399,7 +399,6 @@ type peerInfo struct {
 	Proto    int           `json:"proto,omitempty"`    // 见 protocol
 	Projects []infoProject `json:"projects,omitempty"` // 正在用的项目
 	Lib      *libInfo      `json:"lib,omitempty"`      // 资产库，见 library_sync.go
-	LibOpen  *libOpen      `json:"libOpen,omitempty"`  // 资产库对大家开放了，见 library_open.go
 	Scores   int64         `json:"scores,omitempty"`   // 手上的全库分是什么时候的，见 rating.go
 }
 
@@ -546,7 +545,6 @@ func (a *App) syncPeer(p Device) (more bool) {
 		return a.peers.unreachable(p.ID, p.Addr)
 	}
 	a.peers.met(info, p.Addr)
-	a.heardOpen(info.LibOpen)
 	if a.upd.wanted(info.Update) {
 		a.upd.kick(updateKick{}) // 对方有更新的版本（或者自己缓存里还没有的当前版本），去要一份
 	}

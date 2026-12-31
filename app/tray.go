@@ -54,7 +54,7 @@ func (a *App) runTray(url string) {
 				mAuto.Disable()
 			}
 			// 新提醒：Mac 菜单栏图标旁边显示两边加起来的数字，Windows 托盘不能显示文字，写在悬停提示里
-			n := newsFor(a.unreadTotal(), a.libraryUnread(), a.libraryOn())
+			n := newsFor(a.unreadTotal(), a.libraryUnread())
 			systray.SetTitle(n.count)
 			systray.SetTooltip(strings.Join(append([]string{"资产与审片"}, slices.DeleteFunc([]string{n.review, n.library}, func(s string) bool { return s == "" })...), " · "))
 			show := func(m *systray.MenuItem, text string) {
@@ -114,16 +114,12 @@ func (a *App) runTray(url string) {
 // trayNews 是图标上的数字，和菜单里两边各一行，没有新的是空的。
 type trayNews struct{ count, review, library string }
 
-// newsFor：还没有资产库时，不用说是审片的。
-func newsFor(review, library int, both bool) (n trayNews) {
+func newsFor(review, library int) (n trayNews) {
 	if review+library > 0 {
 		n.count = fmt.Sprint(review + library)
 	}
 	if review > 0 {
-		n.review = fmt.Sprintf("%d 条新提醒", review)
-		if both {
-			n.review = "审片 " + n.review
-		}
+		n.review = fmt.Sprintf("审片 %d 条新提醒", review)
 	}
 	if library > 0 {
 		n.library = fmt.Sprintf("资产库 %d 条新通知", library)

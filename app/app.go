@@ -34,7 +34,6 @@ type Config struct {
 	PermsAsked  bool            `json:"permsAsked,omitempty"`  // 第一次打开时的系统权限已经问过，见 perms.go
 	Webhook     string          `json:"webhook,omitempty"`     // 资产库的群通知，只有管理员的电脑用，见 library_admin.go
 	LibraryDir  string          `json:"libraryDir,omitempty"`  // 「资产库」文件夹在哪，见 library_folder.go
-	LibraryOpen *libOpen        `json:"libraryOpen,omitempty"` // 管理员开放了资产库，见 library_open.go
 }
 
 // loadConfig 读配置，还没有时是空的。坏了就用上一份，上一份也不行就从头开始，notice 是要告诉用户的话。
@@ -60,7 +59,7 @@ type App struct {
 	dataDir  string
 	port     int
 	homeAt   string // 启动参数里指定的「资产库」文件夹
-	oldLib   string // 桌面上旧资产库的文件夹，只有用户平时用的这份程序才找，见 importOnce
+	bugs     bugs   // 提的 bug，见 bug.go
 	peers    *Peers
 	sessions *sessions    // 发给同事的通行证，见 auth.go
 	client   *http.Client // 访问其他电脑的小请求
@@ -385,6 +384,7 @@ func (a *App) start() {
 			a.pushGone(time.Now(), notes)
 			a.pushLibraryNotes(time.Now(), notes)
 			a.publishScores(time.Now())
+			go a.retryBugs(time.Now())
 			a.remindUpdate()
 		}
 	}()

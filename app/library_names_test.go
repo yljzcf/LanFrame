@@ -123,7 +123,6 @@ func TestClashNotes(t *testing.T) {
 	t.Cleanup(func() { postNote = old })
 	var got []platform.Note
 	postNote = func(n platform.Note) error { got = append(got, n); return nil }
-	lin.editConfig(func(c *Config) { c.LibraryOpen = signOpen(mo.me(), 5) })
 	linkAll(t, all...)
 	settleLibs(all...)
 	lin.pushLibraryNotes(time.Now(), platform.PermOK)

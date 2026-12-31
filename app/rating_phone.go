@@ -207,13 +207,11 @@ func (b *phoneBook) unbind(device, id string) error {
 	return nil
 }
 
-// phoneURL 是手机打开的地址。用内网地址，不用 moreandmo.local：有的安卓手机打不开 .local。
+// phoneURL 是手机打开的地址。用内网地址，不用 MOREnMO.local：有的安卓手机打不开 .local。
 func (a *App) phoneURL() (string, error) {
 	port := int(a.sitePort.Load())
 	addrs := a.lanAddrs()
 	switch {
-	case port == 0 && !a.opened():
-		return "", errors.New("资产库开放以后，才能用手机评分")
 	case port == 0 || len(addrs) == 0:
 		return "", errors.New("管理员的电脑还没有打开手机网页，或者没有连上网络，请稍后再试")
 	case port == 80:

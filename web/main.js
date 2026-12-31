@@ -1,6 +1,7 @@
 'use strict';
 
 $('#btn-help').onclick = () => S?.project && openHelp();
+$('#btn-bug').onclick = () => S?.me && openBug();
 $('#btn-settings').onclick = () => S?.project && openSetup();
 
 $('#tour').addEventListener('click', onTourClick);

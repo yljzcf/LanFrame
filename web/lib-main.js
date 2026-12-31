@@ -89,13 +89,13 @@ function topbar(page, side, results) {
       ${compact.matches ? '' : `<a class="btn" href="/install" title="这里只能看和下载。装好程序，才能上传、选用资产和审片">${ico('download', 15)}<span>安装程序</span></a>`}</header>`; // 手机上装不了，不显示
   }
   const uploading = batch.stop ? `上传中 ${batch.at}/${batch.count}` : '批量管理';
-  return `<header class="topbar" data-key="top">
+  return `<header class="topbar${S.me.admin ? ' many' : ''}" data-key="top">
     <a class="brand" href="/review" data-tip="切换到内部审片" aria-label="切换到内部审片">MOREnMO</a>
     <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}${tab('rate', '评分')}</nav>
     ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico(results === undefined ? 'folder' : 'settings', 15)}${results === undefined ? '项目' : '筛选'}</button>` : ''}
     <span class="spacer"></span>
     <span class="me" title="设备码 ${esc(S.me.code)}，重名时用来区分">${esc(S.me.name)}</span>
-    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('rating', 'star', '评分管理') + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}${notesBtn()}${btn('settings', '设置', 'data-act="setup" title="「资产库」文件夹、用户名、程序版本和更新"')}</nav></header>`;
+    <nav class="tools" aria-label="管理">${S.me.admin ? tool('batch', 'layers', uploading) + tool('rating', 'star', '评分管理') + tool('logs', 'history', '操作记录') : ''}${tool('storage', 'backup', '存储空间')}${notesBtn()}${btn('help', '说明', 'data-act="help" title="使用说明：选一个主题，在界面上指给你看"')}${btn('bug', '提个bug', 'data-act="bug" title="遇到问题，写下来发到 Lark 群"')}${btn('settings', '设置', 'data-act="setup" title="「资产库」文件夹、用户名、程序版本和更新"')}</nav></header>`;
 }
 
 function banners() {
@@ -104,6 +104,7 @@ function banners() {
   const gone = S.notes.filter((n) => n.kind === 'gone').length;
   return [
     news && bar('update', esc(news), buttons, 'news'),
+    S.notice && bar('notice', esc(S.notice).replaceAll('\n', '<br>'), btn('check', '好的', 'data-act="notice-ok" title="知道了，不再显示"'), ''),
     fails >= 3 && !updatingTo && bar('off', '连不上程序，可能已经退出了。请重新打开程序，这里会自动恢复。没保存的内容还在，先别关网页。'),
     !S.ready && S.error && bar('home', esc(S.error), btn('folder', '指定', 'data-act="move-home" title="重新指定「资产库」文件夹在哪"')),
     gone && bar('gone', `你下载过的 ${gone} 项已经从资产库里删除，要不要清理本机的？`, btn('search', '查看', 'data-act="notes" title="逐项选清理还是保留"'), ''),
@@ -147,6 +148,7 @@ function workspace() {
     : `<aside class="side" data-key="side-${page}">${panel}${isGallery ? colsSlider() : ''}</aside>`}
     <div class="content" data-key="content-${page}-${id ?? ''}">${banners()}${content}</div></div>`;
 }
+acts['notice-ok'] = () => post('/api/notice/ok').then(refresh, (e) => toast(e.message, true));
 acts.drawer = () => $('.drawer').showModal();
 acts['drawer-close'] = () => $('.drawer').close();
 document.addEventListener('click', (e) => {
@@ -225,6 +227,7 @@ async function begin() {
     ready = true; // 资料第一次读到以后，才打开地址里说的窗口
     enter();
     render();
+    if (!S.readonly && onGallery() && !document.hidden) firstTour();
   };
   await poll();
   setInterval(() => { if (!document.hidden) poll(); }, 2000);

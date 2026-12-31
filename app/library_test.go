@@ -586,15 +586,14 @@ func TestMadeUpDevicesAreForgotten(t *testing.T) {
 func TestTrayCountsBoth(t *testing.T) {
 	for _, c := range []struct {
 		review, library int
-		both            bool
 		want            trayNews
 	}{
-		{0, 0, true, trayNews{}},
-		{3, 0, false, trayNews{"3", "3 条新提醒", ""}}, // 还没开放的同事和以前一样
-		{3, 1, true, trayNews{"4", "审片 3 条新提醒", "资产库 1 条新通知"}},
-		{0, 2, true, trayNews{"2", "", "资产库 2 条新通知"}},
+		{0, 0, trayNews{}},
+		{3, 0, trayNews{"3", "审片 3 条新提醒", ""}},
+		{3, 1, trayNews{"4", "审片 3 条新提醒", "资产库 1 条新通知"}},
+		{0, 2, trayNews{"2", "", "资产库 2 条新通知"}},
 	} {
-		if got := newsFor(c.review, c.library, c.both); got != c.want {
+		if got := newsFor(c.review, c.library); got != c.want {
 			t.Errorf("%+v：%+v", c, got)
 		}
 	}
@@ -612,13 +611,6 @@ func TestTrayCountsBoth(t *testing.T) {
 	}
 	ok(t, lin, "purge/"+id, obj{})
 	settleLibs(all...)
-	if zhe.checkInbox(); shown() != 0 {
-		t.Error("还没开放的同事不知道有资产库，不能显示")
-	}
-	if err := all[0].launchLibrary(); err != nil {
-		t.Fatal(err)
-	}
-	zhe.heardOpen(all[0].config().LibraryOpen)
 	if zhe.checkInbox(); shown() != 1 {
 		t.Errorf("下载过的资产被删除：%d 条", shown())
 	}

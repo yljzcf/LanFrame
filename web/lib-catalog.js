@@ -5,14 +5,15 @@
 
 const SLOTS = [
   { key: 'headFront', name: '头部正视图', wide: false },
-  { key: 'headTurn', name: '头部三视图', wide: true },
+  { key: 'headTurn', name: '头部多视图', wide: true },
   { key: 'bodyFront', name: '全身正视图', wide: false },
-  { key: 'bodyTurn', name: '全身三视图', wide: true },
+  { key: 'bodyTurn', name: '全身多视图', wide: true },
   { key: 'mood', name: '氛围图', wide: true },
 ];
+const slotIcon = (key) => (key === 'mood' ? 'image' : key.startsWith('body') ? 'body' : 'face');
 const slotName = (key) => SLOTS.find((s) => s.key === key).name;
 const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行
-const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种。全身图是全身三视图
+const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种。全身图是全身多视图
 const GENDERS = ['男', '女', '非人'];     // “其他”只有以前的资料里有，不再让人选
 const STYLES = ['写实', '非写实'];
 const MAX_VOICES = 10, MAX_IMAGES = 200, MAX_FILE_MB = 200;
@@ -23,11 +24,11 @@ const MIN_LOOK_IMAGES = '每套造型至少保留一张头部正视图或氛围�
 
 const splitTags = (s = '') => [...new Set(s.split(/[,，、;；\n]/).map((t) => t.trim()).filter(Boolean))];
 
-// guessSlot 按文件名猜图位，例如“林晚_头部三视图.png”
+// guessSlot 按文件名猜图位，例如“林晚_头部多视图.png”
 function guessSlot(fileName) {
   const n = fileName.toLowerCase();
   if (/氛围|mood|场景/.test(n)) return 'mood';
-  const turn = /三视|turn|3view/.test(n);
+  const turn = /[三多]视|turn|3view/.test(n);
   if (/头|脸|面部|head|face/.test(n)) return turn ? 'headTurn' : 'headFront';
   if (/全身|身体|body|full/.test(n)) return turn ? 'bodyTurn' : 'bodyFront';
   return null;
@@ -125,10 +126,11 @@ function onlyOther(S, filters, mode) {
   return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;
 }
 
-// lookPhoto 挑一张代表一套造型的图：分数最高的氛围图，都没有分数时是第一张；没有氛围图时用头部正视图
+// lookPhoto 挑一张代表一套造型的图：头部正视图；没有时用分数最高的氛围图，都没有分数时是第一张
 function lookPhoto(l) {
+  if (l.files.headFront.length) return { slot: 'headFront', file: l.files.headFront[0] };
   const best = l.files.mood.reduce((x, f) => (!x || (scoreOf(l, 'mood', f)?.score ?? -1) > (scoreOf(l, 'mood', x)?.score ?? -1) ? f : x), null);
-  return best ? { slot: 'mood', file: best } : l.files.headFront.length ? { slot: 'headFront', file: l.files.headFront[0] } : null;
+  return best && { slot: 'mood', file: best };
 }
 
 // photoOf 挑一张代表图，优先头部正视图

@@ -130,7 +130,7 @@ func canRate(x *library.Asset) bool {
 	return (x.Gender == "男" || x.Gender == "女") && slices.Contains(styles, x.Style)
 }
 
-// ratedPics 列出参加评分的图和造型。同一项资产的几套造型用同一张头部、同一张全身三视图，只算一张。
+// ratedPics 列出参加评分的图和造型。同一项资产的几套造型用同一张头部、同一张全身多视图，只算一张。
 func ratedPics(s *library.State) (pics []rating.Pic, looks []rating.Look) {
 	list := s.Shown()
 	slices.SortFunc(list, func(a, b *library.Asset) int {

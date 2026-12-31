@@ -20,7 +20,7 @@ import (
 const (
 	Head = "head" // 人像：头部正视图
 	Mood = "mood" // 氛围图
-	Body = "body" // 全身：全身三视图
+	Body = "body" // 全身：全身多视图
 )
 
 // 按北京时间换日。

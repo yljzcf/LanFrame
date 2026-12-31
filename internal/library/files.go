@@ -371,7 +371,7 @@ func (f *Files) Rebuild(s *State) error {
 	return nil
 }
 
-// 存到本机的文件叫 资产名_造型名_类型：HEAD 头部正视图，HEAD3 头部三视图，BODY、BODY3 是全身的，PIC1、PIC2… 是氛围图；
+// 存到本机的文件叫 资产名_造型名_类型：HEAD 头部正视图，HEAD3 头部多视图，BODY、BODY3 是全身的，PIC1、PIC2… 是氛围图；
 // 声线跟着资产走，叫 资产名_VOICE，第二段起是 VOICE2（用户定的）。前两段用的是文件夹名，改名以后不跟着变，免得工程里的素材断开。
 // 0.8.10 以前叫“头部正视图.png”“氛围图_2.png”，见 Misnamed。
 var (
@@ -394,7 +394,7 @@ func fileName(code string, parts ...string) string {
 func slotOf(file string) string {
 	m := reCoded.FindStringSubmatch(strings.TrimSuffix(file, filepath.Ext(file)))
 	for _, slot := range Slots {
-		if m == nil && strings.HasPrefix(file, slot.Name) || m != nil && (m[1] == slot.Code || slot.Key == "mood" && reDigit.ReplaceAllString(m[1], "") == slot.Code) {
+		if m == nil && strings.HasPrefix(file, slot.Old) || m != nil && (m[1] == slot.Code || slot.Key == "mood" && reDigit.ReplaceAllString(m[1], "") == slot.Code) {
 			return slot.Key
 		}
 	}
@@ -604,7 +604,7 @@ func (f *Files) orphan(s *State, a *Asset) string {
 				if slot.Key == "mood" {
 					code = "PIC1"
 				}
-				for _, base := range []string{fileName(code, name, look), slot.Name} {
+				for _, base := range []string{fileName(code, name, look), slot.Old} {
 					if got, err := hashFile(f.abs(name + "/" + look + "/" + base + mimes[x.Mime])); err == nil && got == x.Hash {
 						return name
 					}

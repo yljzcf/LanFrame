@@ -29,7 +29,7 @@ function fillDialog(id, only) {
       const list = slots();
       if (!list.length) return '';
       return `<div class="body"><div class="fill-slots" style="--n:${list.length === 1 ? 1 : list.length === 3 ? 3 : 2}">${list.map(({ key, name }) => dropZone('put', { accept: IMAGE_ACCEPT, multiple: key === 'mood', label: `添加${name}`, disabled: d.busy, arg: key },
-    `${ico(key === 'mood' ? 'image' : 'face', 22)}<b>${name}</b><span>${sending.startsWith(`${key} `) ? sending.slice(key.length + 1) : '点击或拖入'}</span>`)).join('')}</div></div>
+    `${ico(slotIcon(key), 22)}<b>${name}</b><span>${sending.startsWith(`${key} `) ? sending.slice(key.length + 1) : '点击或拖入'}</span>`)).join('')}</div></div>
         ${errorLine(d)}`;
     },
     painted(d) { if (slots().length === 1) Object.assign(d.el.dataset, { drop: 'put', arg: slots()[0].key }); else delete d.el.dataset.drop; },

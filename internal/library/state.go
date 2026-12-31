@@ -13,12 +13,13 @@ import (
 	"lanreview/internal/store"
 )
 
-// Slot 是一套造型的一个图位。Code 用在存到本机的文件名里，见 fileName。
-type Slot struct{ Key, Name, Code string }
+// Slot 是一套造型的一个图位。Code 用在存到本机的文件名里，见 fileName。Old 是 0.8.10 以前存到本机时的文件名，用来认旧文件，不能改。
+type Slot struct{ Key, Name, Code, Old string }
 
 // Slots 是全部图位，顺序和名称都和网页一致。氛围图可以有多张，其他各一张。
 var Slots = []Slot{
-	{"headFront", "头部正视图", "HEAD"}, {"headTurn", "头部三视图", "HEAD3"}, {"bodyFront", "全身正视图", "BODY"}, {"bodyTurn", "全身三视图", "BODY3"}, {"mood", "氛围图", "PIC"},
+	{"headFront", "头部正视图", "HEAD", "头部正视图"}, {"headTurn", "头部多视图", "HEAD3", "头部三视图"},
+	{"bodyFront", "全身正视图", "BODY", "全身正视图"}, {"bodyTurn", "全身多视图", "BODY3", "全身三视图"}, {"mood", "氛围图", "PIC", "氛围图"},
 }
 
 const (

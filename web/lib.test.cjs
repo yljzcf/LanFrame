@@ -152,7 +152,7 @@ test('头部正视图和氛围图至少留一张', () => {
 test('按文件名猜图位', () => {
   const page = load();
   const guess = (name) => page.run('guessSlot(name)', { name });
-  for (const [name, want] of [['林晚_头部三视图.png', 'headTurn'], ['头部正视图.jpg', 'headFront'], ['全身三视图.png', 'bodyTurn'], ['full_body.webp', 'bodyFront'], ['氛围图2.png', 'mood'], ['头部场景.png', 'mood'], ['IMG_01.png', null]]) assert.equal(guess(name), want, name);
+  for (const [name, want] of [['林晚_头部三视图.png', 'headTurn'], ['头部正视图.jpg', 'headFront'], ['全身三视图.png', 'bodyTurn'], ['林晚_头部多视图.png', 'headTurn'], ['全身多视图.jpg', 'bodyTurn'], ['full_body.webp', 'bodyFront'], ['氛围图2.png', 'mood'], ['头部场景.png', 'mood'], ['IMG_01.png', null]]) assert.equal(guess(name), want, name);
 });
 
 // plan 按 “资产/造型/文件” 的写法造一批文件
@@ -284,14 +284,14 @@ test('评分最高：按每张图自己的分数排，没上榜的在最后；�
   assert.doesNotMatch(page.run('lookScores(S.lookById.get("a"))'), /人像/);
 });
 
-test('资产页：造型从旧到新排，每套一张卡片，优先分数最高的氛围图，没有就用头部图', () => {
+test('资产页：造型从旧到新排，每套一张卡片，优先头部正视图，没有就用分数最高的氛围图', () => {
   const page = load('#/c/甲?look=c');
   const cell = (score) => ({ score, status: '正式' });
   page.run('setState(lib)', { lib: library([asset('甲')], [
     look('c', '甲', { headFront: ['h3'] }, { created: 3, name: '新的' }),
     look('a', '甲', { headFront: ['h1'], mood: ['m1', 'm2', 'm3'] }, { created: 1, name: '日常', scores: { 'mood/m1': cell(4), 'mood/m3': cell(7) } }),
-    look('b', '甲', { mood: ['n1', 'n2'] }, { created: 2, name: '晚宴' })]) });
-  assert.deepEqual(page.json("['a','b','c'].map((id) => lookPhoto(S.lookById.get(id))).map((p) => [p.slot, p.file.hash])"), [['mood', 'm3'], ['mood', 'n1'], ['headFront', 'h3']]);
+    look('b', '甲', { mood: ['n1', 'n2', 'n3'] }, { created: 2, name: '晚宴', scores: { 'mood/n2': cell(6), 'mood/n3': cell(5) } })]) });
+  assert.deepEqual(page.json("['a','b','c'].map((id) => lookPhoto(S.lookById.get(id))).map((p) => [p.slot, p.file.hash])"), [['headFront', 'h1'], ['mood', 'n2'], ['headFront', 'h3']]);
   const html = page.run('assetPage("甲")');
   assert.deepEqual([...html.matchAll(/class="look-card"[^>]*data-id="(\w)" aria-pressed="(\w+)"/g)].map((m) => m.slice(1)), [['a', 'false'], ['b', 'false'], ['c', 'true']], '新增的在最后');
   assert.equal((html.match(/<article /g) ?? []).length, 1);
@@ -300,13 +300,23 @@ test('资产页：造型从旧到新排，每套一张卡片，优先分数最�
   assert.match(page.run('assetPage("甲")'), /<article id="a"/, '没指定时看第一套');
 });
 
-test('列数滑杆：默认 5 列，调过以后按选的列数排', () => {
+test('列数滑杆：氛围图、头部图默认 5 列，2 到 9；全身图默认 3 列，2 到 5，各记各的', () => {
   const page = load();
   const list = () => page.run("gallery({ pictures: [] }, 'mood')");
   assert.match(list(), /<ul class="cards set" style="--cols:5">/);
   page.run("inputs.cols({ value: '7' })");
   assert.match(list(), /<ul class="cards set" style="--cols:7">/);
   assert.match(page.run('colsSlider()'), /type="range" min="2" max="9"/);
+  const body = () => page.run("gallery({ pictures: [] }, 'bodyTurn')");
+  assert.match(body(), /--cols:3"/);
+  page.run("ui.mode = 'bodyTurn'");
+  assert.match(page.run('colsSlider()'), /type="range" min="2" max="5"/);
+  page.run("inputs.cols({ value: '4' })");
+  assert.match(body(), /--cols:4"/);
+  assert.match(list(), /--cols:7"/, '另外两种不跟着变');
+  assert.match(page.run("gallery({ pictures: [] }, 'headFront')"), /--cols:7"/);
+  page.run('localStorage = { getItem: (k) => ({ "library-cols": "8", "library-cols-body": "9" })[k] ?? null }');
+  assert.deepEqual(page.json('savedCols()'), { body: 3, rest: 8 }, '超出范围的用默认的');
 });
 
 test('资产仓库先看氛围图，切换按钮写“氛围图”“头部图”“全身图”', () => {
@@ -428,7 +438,7 @@ test('批量上传：拖一个文件夹进来当作选中的，一次拖几个�
 });
 
 // 用户点名要写清楚的几个按钮，不受两个字的限制
-const LONGER = ['提个bug', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
+const LONGER = ['提个bug', '上一步', '下一步', '选用资产', '手机评分', '分配创建人', '分配项目', '已下载', '下载其余', '下载本套'];
 test('按钮都是图标加两个字，用户点名写清楚的除外', () => {
   const code = names.map(web).join('\n');
   const texts = [...code.matchAll(/\bbtn\([^,()]+, '([^']+)'/g), ...code.matchAll(/\b(?:okBtn|submitBtn)\(\w+, [^,]+, '([^']+)'/g)].map(([, text]) => text);
@@ -570,13 +580,13 @@ test('图位每格的宽按图片比例分，没有图的按常见比例占位',
   page.run('S.lookById.get("l1").files.headFront[0].w = 900; S.lookById.get("l1").files.headFront[0].h = 1200; S.lookById.get("l1").files.mood = [{ hash: "m", thumb: "t", w: 1920, h: 1080 }]');
   const html = page.run('lookImages(S.byId.get("甲"), S.lookById.get("l1"), "")');
   assert.deepEqual([...html.matchAll(/--r:([\d.]+)/g)].map((m) => Number(m[1])), [0.75, 1.778], '空图位不显示');
-  assert.doesNotMatch(html, /三视图|全身正视图/);
+  assert.doesNotMatch(html, /多视图|全身正视图/);
   assert.match(html, /<button type="button" class="shot" data-act="see-image"/, '点图片就打开窗口');
   assert.doesNotMatch(html, /查看|修改/, '没有遮罩和两个按钮');
   const card = () => page.run('lookCard(S.byId.get("甲"), S.lookById.get("l1"), "")');
   assert.match(card(), /data-act="fill-look"/, '空着的从「补图」加');
   assert.match(card(), /data-act="rename-look"/, '造型能改名');
-  assert.deepEqual(page.json('emptySlots(S.lookById.get("l1")).map((s) => s.name)'), ['头部三视图', '全身正视图', '全身三视图']);
+  assert.deepEqual(page.json('emptySlots(S.lookById.get("l1")).map((s) => s.name)'), ['头部多视图', '全身正视图', '全身多视图']);
   page.run('S.lookById.get("l1").canEdit = false');
   assert.doesNotMatch(card(), /data-act="fill-look"/, '不能改的人没有');
   assert.doesNotMatch(card(), /data-act="rename-look"/);
@@ -706,7 +716,7 @@ test('补图：空着的每种一格，都能点击和拖入，齐了就没有',
   assert.equal(page.run('shown.view({})'), '');
 });
 
-test('全身图：列全身三视图，没有的不列，也不提醒少了几项；和另外两种一样有分数', () => {
+test('全身图：列全身多视图，没有的不列，也不提醒少了几项；和另外两种一样有分数', () => {
   const page = load();
   const lib = library([asset('甲'), asset('乙')], [look('l1', '甲', { headFront: ['h1'], bodyTurn: ['b1'] }), look('l2', '乙', { mood: ['m1'], bodyFront: ['f1'] })]);
   assert.deepEqual(pictures(page, lib, 'bodyTurn'), ['l1:b1']);
@@ -714,11 +724,11 @@ test('全身图：列全身三视图，没有的不列，也不提醒少了几�
   assert.equal(page.run('onlyOther(S, ui.filters, "bodyTurn")'), 0);
   const html = page.run('libraryPage(catalog(S, ui.filters, ui.mode), { ...galleryImages(catalog(S, ui.filters, ui.mode), ui.mode), only: 0 })');
   assert.match(html, /氛围图<\/button>[^]*头部图<\/button>[^]*aria-pressed="true" data-act="mode" data-mode="bodyTurn"[^]*全身图/);
-  assert.match(html, /全身三视图/);
+  assert.match(html, /全身多视图/);
   assert.match(html, /score-mark[^]*评测中/);
   assert.doesNotMatch(html, /还有/);
   page.run('ui.filters = { ...blankFilters, q: "没有这个" }');
-  assert.match(page.run('libraryPage(catalog(S, ui.filters, ui.mode), { pictures: [], count: 0, only: 0 })'), /没有符合条件的全身三视图/);
+  assert.match(page.run('libraryPage(catalog(S, ui.filters, ui.mode), { pictures: [], count: 0, only: 0 })'), /没有符合条件的全身多视图/);
 });
 
 test('收藏地址：引导和“说明”里都有能拖的链接；没装程序的人在顶部提示，点过不再出现', () => {
@@ -750,7 +760,23 @@ test('全身分：造型卡片有这种图才多一行，明细和榜单里也�
   assert.match(scores('l1'), /人像 <b>6\.00<\/b>[^]*氛围<i>评测中<\/i>[^]*全身 <b>5\.50<\/b>/);
   assert.doesNotMatch(scores('l4'), /全身|氛围/);
   page.run('let shown; openDialog = (o) => { shown = o; }; scoresDialog("l1")');
-  assert.match(page.run('shown.view()'), /全身三视图[^]*5\.50/);
+  assert.match(page.run('shown.view()'), /全身多视图[^]*5\.50/);
   assert.deepEqual(page.json('rankRows(S.looks, S.byId, { kind: "body", style: "写实", gender: "女" }, (l) => l).map((x) => x.l.id)'), ['l1', 'l3']);
   assert.match(page.run('rankPage([], "空", () => "", () => 1)'), /人像[^]*氛围[^]*全身/);
+});
+
+test('新建资产分两步：第一步资产名、造型名、性别画风、主图和标签，第二步是选填的图和声线', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([asset('甲')], [look('l1', '甲', { headFront: ['h1'] })]) });
+  page.run('let shown; openDialog = (o) => { shown = o; return { paint() {}, el: null }; }; createDialog(null)');
+  const view = () => page.run('shown.view({ busy: false, error: "" })');
+  const [one, two] = view().split('data-key="page2"');
+  assert.match(one, /资产名[^]*造型名[^]*value="日常"[^]*性别[^]*画风[^]*头部正视图[^]*角色氛围图[^]*标签/);
+  assert.doesNotMatch(one, /所属项目|更多/);
+  assert.match(two, /^ hidden>[^]*头部多视图[^]*声线[^]*全身正视图[^]*全身多视图[^]*其他氛围图[^]*下一步/, '先显示第一步，还不能创建');
+  assert.doesNotMatch(view(), /<span>创建<\/span>/);
+  assert.equal(page.run('shown.note()'), '第 1 步，共 2 步');
+  page.run('createDialog("甲")');
+  assert.match(view(), /造型名[^]*头部[^]*沿用已有头部[^]*data-key="page2" hidden>[^]*头部多视图[^]*批量选择[^]*全身正视图/);
+  assert.doesNotMatch(view(), /声线/, '声线是资产的，不在造型里');
 });

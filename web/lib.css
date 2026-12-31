@@ -115,10 +115,12 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .look-card { flex: none; display: grid; gap: 6px; align-content: start; width: calc(var(--h) * var(--r)); max-width: 100%; padding: 0; border: 0; background: none; text-align: center; } .look-card b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 13px; font-weight: 500; }
 .look-pic { position: relative; display: block; aspect-ratio: var(--r); border-radius: 8px; overflow: hidden; background: var(--slot); } .look-pic img, .look-pic .no-pic { display: block; width: 100%; height: 100%; object-fit: cover; }
 .look-card:hover .look-pic { box-shadow: 0 0 0 2px var(--line); } .look-card[aria-pressed=true] .look-pic { box-shadow: 0 0 0 2px var(--accent); } .look-card[aria-pressed=true] b { color: var(--ink); }
+/* 头部栏：左边两行，右边最多三行分数，上下两头对齐；卡片够长时分数横着排（.flat，见 paintHead） */
 .look > header { display: flex; justify-content: space-between; gap: 4px 20px; margin-bottom: 10px; }
-.look-info { display: grid; gap: 6px; align-content: start; min-width: 0; overflow-wrap: anywhere; } .look-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.look-info { display: grid; gap: 8px; align-content: space-between; min-width: 0; overflow-wrap: anywhere; } .look-name h3 { font-size: 18px; line-height: 28px; } .look-name .btn.mini { font-size: 13px; } .look-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .look-name .btn.mini.swap { color: var(--sub); } .look-name .btn.mini.danger-text { color: var(--bad); }
-.look .look-score { flex: none; flex-flow: column; align-items: flex-end; align-self: flex-start; padding: 0 6px; margin: 0 -6px 0 0; } .look-score i { margin-left: 6px; }
+.look .look-score { flex: none; flex-flow: column; align-items: flex-end; justify-content: space-between; align-self: stretch; gap: 1px; padding: 0 6px; margin: 0 -6px 0 0; color: var(--sub); font-size: 13px; line-height: 20px; } .look .look-score b { margin-left: 2px; color: var(--ink); font-size: 15px; font-weight: 600; } .look-score i { margin-left: 6px; }
+.look .look-score.flat { flex-flow: row; align-items: baseline; align-self: flex-start; gap: 18px; font-size: 14px; line-height: 28px; } .look .look-score.flat b { font-size: 18px; }
 /* 图排成一行：每格的宽和图片的比例（--r）成正比，所以一样高（--row），放不下时一起缩小。图片正好占满，不留边 */
 .strip { display: flex; gap: 10px; }
 .strip figure { flex: 0 1 auto; width: calc(var(--r) * var(--row)); min-width: 0; }
@@ -285,7 +287,7 @@ form.join { display: grid; gap: 14px; width: min(360px, 86vw); } code { font: 14
 .card { display: block; text-decoration: none; border-radius: 8px; }
 .gallery-image { position: relative; border-radius: 8px; overflow: hidden; background: var(--slot); transition: box-shadow .18s; }
 .gallery-image img { display: block; width: 100%; height: auto; aspect-ratio: auto 3/4; }
-.gallery-image.mood img { aspect-ratio: auto 3/2; }
+.gallery-image.mood img, .gallery-image.bodyTurn img { aspect-ratio: auto 3/2; }
 .card:hover .gallery-image { box-shadow: 0 0 0 2px var(--accent); }
 .score-mark { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; background: rgb(0 0 0 / .5); color: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; } .score-mark b { font-size: 34px; font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (hover: hover) { button.shot:hover { box-shadow: 0 0 0 2px var(--accent); } .card:hover .score-mark, .card:focus-visible .score-mark, .look-card:hover .score-mark { opacity: 1; } }

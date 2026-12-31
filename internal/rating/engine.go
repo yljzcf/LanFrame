@@ -20,6 +20,7 @@ import (
 const (
 	Head = "head" // 人像：头部正视图
 	Mood = "mood" // 氛围图
+	Body = "body" // 全身：全身三视图
 )
 
 // 按北京时间换日。
@@ -31,7 +32,7 @@ func dayOf(ms int64) int { return int((ms + 8*3600_000) / 86400_000) }
 type Pic struct {
 	ID     string   // 见 PicID
 	Hash   string   // 原文件的哈希，按它认图，改文件名不影响
-	Type   string   // Head、Mood
+	Type   string   // Head、Mood、Body
 	Pool   string   // 类型/画风/性别
 	Asset  string   // 角色
 	Owners []string // 创建人、上传人，不评自己的
@@ -40,10 +41,10 @@ type Pic struct {
 func PoolOf(kind, style, gender string) string { return kind + "/" + style + "/" + gender }
 func PicID(pool, hash string) string           { return pool + "/" + hash }
 
-// Look 是一套造型用到的图，算人像分和氛围分用。
+// Look 是一套造型用到的图，算人像分、氛围分和全身分用。
 type Look struct {
 	ID, Asset, Style, Gender string
-	Head                     string   // 图的哈希，没有时是空的
+	Head, Body               string   // 图的哈希，没有时是空的
 	Moods                    []string // 图的哈希
 }
 
@@ -652,11 +653,7 @@ func (e *Engine) draw(id string, p *person, skip []string, now time.Time) *Duel 
 			avoid[x[0]], avoid[x[1]] = true, true
 		}
 		c := e.choices(id, p, skip, avoid, now)
-		kinds := []string{Head, Mood}
-		if e.rand.IntN(100) >= r.HeadShare {
-			kinds = []string{Mood, Head}
-		}
-		for _, kind := range kinds {
+		for _, kind := range e.kinds(r.Params) {
 			if a, b := e.match(p, c, kind); a != nil {
 				if e.rand.IntN(2) == 0 { // 上下位置随机
 					a, b = b, a
@@ -666,6 +663,28 @@ func (e *Engine) draw(id string, p *person, skip []string, now time.Time) *Duel 
 		}
 	}
 	return nil
+}
+
+// kinds 按占比随机定下先试哪一类，没有题时再试哪一类。后面两类之间也按占比，这样全身图还没开始时，人像和氛围不会偏。
+func (e *Engine) kinds(p Params) []string {
+	left := []string{Head, Body, Mood}
+	share := map[string]int{Head: p.HeadShare, Body: p.BodyShare, Mood: 100 - p.HeadShare - p.BodyShare}
+	var out []string
+	for len(left) > 1 {
+		total := 0
+		for _, k := range left {
+			total += share[k]
+		}
+		i := 0
+		if total > 0 {
+			for x := e.rand.IntN(total); x >= share[left[i]]; i++ {
+				x -= share[left[i]]
+			}
+		}
+		out = append(out, left[i])
+		left = slices.Delete(left, i, i+1)
+	}
+	return append(out, left...)
 }
 
 // match 先选首图，再在同池的其他角色里选对手。

@@ -333,19 +333,20 @@ function makeRater({ el, send, src, touch, say, locked }) {
 
 // ---------- 榜单 ----------
 
-const RATE_KINDS = [['head', '人像'], ['mood', '氛围']];
+const RATE_KINDS = [['head', '人像'], ['mood', '氛围'], ['body', '全身']];
+const KIND_SLOT = { head: 'headFront', mood: 'mood', body: 'bodyTurn' }; // 每一类评的是哪个图位
 const rateView = { kind: 'head', style: '写实', gender: '女' };
 const showScore = (n) => n.toFixed(2);
 const trialTag = (c) => (c.status === '暂定' ? '<i class="trial" title="评的人还不够多，分数可能会变">暂定</i>' : '');
 
-// rankRows 列出一个池的名次。cells(l) 返回一套造型的 { head, mood }。几套造型沿用同一个头部，只列最早的那套
+// rankRows 列出一个池的名次。cells(l) 返回一套造型的 { head, mood, body }。几套造型用同一张头部、同一张全身图，只列最早的那套
 function rankRows(looks, byId, v, cells) {
-  const slot = v.kind === 'head' ? 'headFront' : 'mood';
+  const slot = KIND_SLOT[v.kind];
   const rows = looks.flatMap((l) => {
     const a = byId.get(l.asset), c = cells(l)?.[v.kind];
     return a && c && l.rated && a.style === v.style && a.gender === v.gender && l.files[slot].length ? [{ a, l, c, file: l.files[slot][0] }] : [];
   }).sort((x, y) => x.c.rank - y.c.rank || x.l.created - y.l.created);
-  return v.kind === 'head' ? rows.filter((x, i) => rows.findIndex((y) => y.a === x.a && y.file.hash === x.file.hash) === i) : rows;
+  return v.kind !== 'mood' ? rows.filter((x, i) => rows.findIndex((y) => y.a === x.a && y.file.hash === x.file.hash) === i) : rows;
 }
 
 // rankPage 是一张榜。link 返回一行点开去哪里

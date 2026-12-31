@@ -160,7 +160,7 @@ function createDialog(asset) {
     }
     toast(`已创建「${S.byId.get(created.id)?.name ?? values.name.trim()}」`);
     const look = S.lookById.get(created.look);
-    if (look && !look.files[ui.mode].length) ui.mode = ui.mode === 'mood' ? 'headFront' : 'mood'; // 只传了另一类图时，切过去才看得到
+    if (look && !look.files[ui.mode].length) ui.mode = look.files.mood.length ? 'mood' : 'headFront'; // 只传了另一类图时，切过去才看得到
     if (onGallery()) { // 平时是随机顺序，刚建好的换成最新的在前，不然找不到
       const current = ui.filters.project, used = S.byId.get(created.id)?.projects ?? [];
       setFilters({ ...blankFilters, sort: 'new', project: current && (current === 'none' ? !used.length : used.includes(current)) ? current : '' });

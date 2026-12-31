@@ -115,6 +115,7 @@ type lookView struct {
 	Rated     bool                      `json:"rated"`  // 参加评分
 	Head      *rating.Cell              `json:"head"`   // 人像分，还没上榜是空的
 	Mood      *rating.Cell              `json:"mood"`   // 氛围分
+	Body      *rating.Cell              `json:"body"`   // 全身分
 	Scores    map[string]picScore       `json:"scores"` // 图位/哈希 -> 这张图的分数
 }
 
@@ -489,9 +490,9 @@ func (a *App) fillLook(s *library.State, id string, d *library.LookData, b lookB
 	return nil
 }
 
-// onlyHere：头部正视图和氛围图要评分，同一张图不能同时放在两项资产的同一种图位里。已经放着的不管。
+// onlyHere：头部正视图、氛围图和全身三视图要评分，同一张图不能同时放在两项资产的同一种图位里。已经放着的不管。
 func onlyHere(s *library.State, id, slot string, before, list []library.File) error {
-	if slot != "headFront" && slot != "mood" {
+	if slot != "headFront" && slot != "mood" && slot != "bodyTurn" {
 		return nil
 	}
 	for _, f := range list {

@@ -84,14 +84,14 @@ function topbar(page, side, results) {
   const tab = (key, text) => `<a class="tab" href="#/${key}"${now(key)}>${text}</a>`;
   const tool = (key, icon, text) => `<a class="btn" href="#/${key}" title="${text}"${now(key)}>${ico(icon, 15)}<span>${text}</span></a>`;
   if (S.readonly) { // 只用浏览器来看的：没有自己的项目和资产，要改东西得装程序
-    return `<header class="topbar" data-key="top"><span class="brand">MOREnMO</span><nav class="tabs" aria-label="导航">${tab('', '资产仓库')}<a class="tab" href="/rate">评分</a></nav>
+    return `<header class="topbar" data-key="top"><span class="brand">MOREnMO</span><nav class="tabs" aria-label="导航">${tab('', '资产仓库')}<a class="tab" href="/rate">赛个脸吧</a></nav>
       ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico('settings', 15)}筛选</button>` : ''}<span class="spacer"></span>
       ${compact.matches ? '' : `<a class="btn" href="/install" title="这里只能看和下载。装好程序，才能上传、选用资产和审片">${ico('download', 15)}<span>安装程序</span></a>`}</header>`; // 手机上装不了，不显示
   }
   const uploading = batch.stop ? `上传中 ${batch.at}/${batch.count}` : '批量管理';
   return `<header class="topbar${S.me.admin ? ' many' : ''}" data-key="top">
     <a class="brand" href="/review" data-tip="切换到内部审片" aria-label="切换到内部审片">MOREnMO</a>
-    <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}${tab('rate', '评分')}</nav>
+    <nav class="tabs" aria-label="导航">${tab('', '资产仓库')}${tab('projects', '当前项目')}${tab('mine', '我的资产')}${tab('rate', '赛个脸吧')}</nav>
     ${side && compact.matches ? `<button type="button" class="btn" data-act="drawer">${ico(results === undefined ? 'folder' : 'settings', 15)}${results === undefined ? '项目' : '筛选'}</button>` : ''}
     <span class="spacer"></span>
     <span class="me" title="设备码 ${esc(S.me.code)}，重名时用来区分">${esc(S.me.name)}</span>
@@ -108,6 +108,7 @@ function banners() {
     fails >= 3 && !updatingTo && bar('off', '连不上程序，可能已经退出了。请重新打开程序，这里会自动恢复。没保存的内容还在，先别关网页。'),
     !S.ready && S.error && bar('home', esc(S.error), btn('folder', '指定', 'data-act="move-home" title="重新指定「资产库」文件夹在哪"')),
     gone && bar('gone', `你下载过的 ${gone} 项已经从资产库里删除，要不要清理本机的？`, btn('search', '查看', 'data-act="notes" title="逐项选清理还是保留"'), ''),
+    siteTip() && bar('site', siteTip(), btn('check', '好的', 'data-act="site-kept" title="知道了，不再显示"'), ''),
     S.low && bar('low', '磁盘快满了，自动存的资产先停下了。腾出空间以后会接着存。', '<a href="#/storage">看看占了多少</a>', ''),
   ].filter(Boolean).join('');
 }
@@ -172,6 +173,7 @@ function render() {
   paintBatch();
   paintCols();
   paintLooks();
+  paintHead();
   mountRater();
   for (const d of [...dialogs]) d.paint();
 }

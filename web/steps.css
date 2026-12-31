@@ -45,3 +45,5 @@
 .tour-foot > .spacer, .help-foot > .spacer { flex: 1; }
 #tour-card .hint { color: var(--muted, var(--sub)); font-size: 12px; }
 #tour-card .btn, #help-pop .btn { padding: 5px 12px; }
+#tour-card > .row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.site-link { flex: 1; padding: 6px 12px; border-radius: 6px; background: var(--accent); color: #fff; font-weight: 600; text-align: center; text-decoration: none; cursor: grab; }

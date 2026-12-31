@@ -11,7 +11,8 @@ const SLOTS = [
   { key: 'mood', name: '氛围图', wide: true },
 ];
 const slotName = (key) => SLOTS.find((s) => s.key === key).name;
-const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行，瀑布流也只显示它们
+const MAIN_SLOTS = ['headFront', 'mood']; // 这两个有一张就行
+const MODES = [['mood', 'image', '氛围图'], ['headFront', 'face', '头部图'], ['bodyTurn', 'body', '全身图']]; // 瀑布流能看的几种，也是参加评分的几种。全身图是全身三视图
 const GENDERS = ['男', '女', '非人'];     // “其他”只有以前的资料里有，不再让人选
 const STYLES = ['写实', '非写实'];
 const MAX_VOICES = 10, MAX_IMAGES = 200, MAX_FILE_MB = 200;
@@ -116,8 +117,9 @@ function galleryImages(data, mode, sort = '', seed = 0) {
   return { pictures, count: new Set(pictures.map(({ a }) => a.id)).size };
 }
 
-// onlyOther 数一数有几项资产只有另一种图，现在这种图里看不到。mode 是现在看的
+// onlyOther 数一数有几项资产只有另一种主图，现在这种图里看不到。mode 是现在看的。全身图本来就不是都有，不数
 function onlyOther(S, filters, mode) {
+  if (!MAIN_SLOTS.includes(mode)) return 0;
   const ids = (m) => new Set(galleryImages(catalog(S, filters, m), m).pictures.map(({ a }) => a.id));
   const here = ids(mode);
   return [...ids(MAIN_SLOTS.find((m) => m !== mode))].filter((id) => !here.has(id)).length;

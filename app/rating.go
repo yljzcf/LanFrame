@@ -130,7 +130,7 @@ func canRate(x *library.Asset) bool {
 	return (x.Gender == "男" || x.Gender == "女") && slices.Contains(styles, x.Style)
 }
 
-// ratedPics 列出参加评分的图和造型。同一项资产的几套造型沿用同一张头部，只算一张。
+// ratedPics 列出参加评分的图和造型。同一项资产的几套造型用同一张头部、同一张全身三视图，只算一张。
 func ratedPics(s *library.State) (pics []rating.Pic, looks []rating.Look) {
 	list := s.Shown()
 	slices.SortFunc(list, func(a, b *library.Asset) int {
@@ -156,6 +156,10 @@ func ratedPics(s *library.State) (pics []rating.Pic, looks []rating.Look) {
 			for _, f := range l.Files["headFront"] {
 				look.Head = f.Hash
 				add(rating.Head, f.Hash)
+			}
+			for _, f := range l.Files["bodyTurn"] {
+				look.Body = f.Hash
+				add(rating.Body, f.Hash)
 			}
 			for _, f := range l.Files["mood"] {
 				look.Moods = append(look.Moods, f.Hash)
@@ -619,20 +623,23 @@ type picScore struct {
 	Status rating.Status `json:"status"`
 }
 
-// fillScores 给一套造型填上人像分、氛围分和每张图的分数。
+// fillScores 给一套造型填上人像分、氛围分、全身分和每张图的分数。
 func (v *lookView) fillScores(t *rating.Table, x *library.Asset, k *library.Look) {
 	v.Rated = canRate(x)
 	v.Scores = map[string]picScore{}
 	if t == nil || !v.Rated {
 		return
 	}
-	for slot, kind := range map[string]string{"headFront": rating.Head, "mood": rating.Mood} {
+	for slot, kind := range map[string]string{"headFront": rating.Head, "mood": rating.Mood, "bodyTurn": rating.Body} {
 		for _, f := range k.Files[slot] {
 			if s, ok := t.Pics[rating.PicID(rating.PoolOf(kind, x.Style, x.Gender), f.Hash)]; ok {
 				v.Scores[slot+"/"+f.Hash] = picScore{s.Score, s.Status}
-				if c := t.Looks[k.ID]; kind == rating.Head { // 刚换过图、分数还没更新时，不能写着旧图的分
+				switch c := t.Looks[k.ID]; kind { // 刚换过图、分数还没更新时，不能写着旧图的分
+				case rating.Head:
 					v.Head = c.Head
-				} else {
+				case rating.Body:
+					v.Body = c.Body
+				default:
 					v.Mood = c.Mood
 				}
 			}

@@ -22,7 +22,7 @@
 .ranks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 8px 14px; margin: 0; padding: 0; list-style: none; }
 .ranks a { display: flex; align-items: center; gap: 14px; padding: 8px 16px 8px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-decoration: none; } .ranks a:hover { border-color: var(--accent); }
 .rank-no { flex: none; width: 38px; text-align: center; color: var(--sub); font-size: 17px; font-variant-numeric: tabular-nums; } .ranks li:nth-child(-n+3) .rank-no { color: var(--star); }
-.ranks img { flex: none; width: 56px; height: 72px; border-radius: 6px; object-fit: cover; object-position: top; background: var(--slot); } .ranks.mood img { width: 108px; object-position: center; }
+.ranks img { flex: none; width: 56px; height: 72px; border-radius: 6px; object-fit: cover; object-position: top; background: var(--slot); } .ranks.mood img, .ranks.body img { width: 108px; object-position: center; }
 .rank-name { flex: 1; min-width: 0; font-weight: 500; overflow-wrap: anywhere; } .rank-name small { display: block; color: var(--sub); font-weight: 400; }
 .rank-score { display: flex; align-items: center; gap: 8px; font-size: 17px; font-variant-numeric: tabular-nums; }
 .trial { padding: 0 7px; border-radius: 5px; background: var(--warn-bg); color: var(--warn); font-size: 12px; font-style: normal; font-weight: 400; line-height: 20px; }
@@ -44,4 +44,4 @@ body.phone { overscroll-behavior: none; } .phone #root { display: flex; flex-dir
 .phone-tabs { display: flex; flex: 1; justify-content: flex-end; gap: 2px; } .phone-tabs > * { padding: 6px 9px; border: 0; border-radius: 6px; background: none; color: var(--sub); text-decoration: none; font-size: 14px; white-space: nowrap; } .phone-tabs [aria-current] { background: var(--tint); color: var(--ink); }
 .phone-main { flex: 1; min-height: 0; padding: 14px 24px; } /* 两侧留 24 像素，避开系统的返回手势 */
 .phone #root:has(.voting) { height: 100dvh; } .phone-main.voting { display: flex; flex-direction: column; overflow: hidden; } .phone-main.voting .rate { flex: 1; height: auto; }
-.phone-main .ranks a { gap: 10px; } .phone-main .rank-no { width: 28px; } .phone-main .ranks.mood img { width: 88px; height: 60px; }
+.phone-main .ranks a { gap: 10px; } .phone-main .rank-no { width: 28px; } .phone-main .ranks.mood img, .phone-main .ranks.body img { width: 88px; height: 60px; }

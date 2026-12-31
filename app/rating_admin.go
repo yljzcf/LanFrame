@@ -79,7 +79,7 @@ func (a *App) exportVotes(e *rating.Engine, w http.ResponseWriter) {
 		for _, asset := range s.Users(id[at+1:]) {
 			name = s.Assets[asset].Name
 		}
-		return name, strings.NewReplacer("head/", "人像/", "mood/", "氛围/").Replace(id[:at])
+		return name, strings.NewReplacer("head/", "人像/", "mood/", "氛围/", "body/", "全身/").Replace(id[:at])
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="votes.csv"; filename*=UTF-8''%E6%8A%95%E7%A5%A8%E8%AE%B0%E5%BD%95.csv`)

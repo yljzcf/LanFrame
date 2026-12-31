@@ -21,7 +21,7 @@ async function loadRa() {
 acts['ra-load'] = loadRa;
 acts['ra-tab'] = (el) => { Object.assign(ra, { q: '', who: '', valid: '', shown: 100 }); location.hash = `#/rating${el.dataset.value && `/${el.dataset.value}`}`; };
 
-const POOL_NAMES = { head: '人像', mood: '氛围' };
+const POOL_NAMES = Object.fromEntries(RATE_KINDS);
 const poolName = (pool) => { const [kind, style, gender] = pool.split('/'); return `${POOL_NAMES[kind]} · ${style} · ${gender}`; };
 const percent = (n) => `${Math.round(100 * n)}%`;
 const personName = (id) => (S.person.has(id) ? who(id, '') : id === S.me.id ? S.me.name : '不认识的人');
@@ -30,10 +30,10 @@ let picIndex = { of: null };
 function picInfo(id) {
   if (picIndex.of !== S) {
     picIndex = { of: S, map: new Map() };
-    for (const l of S.looks) for (const slot of MAIN_SLOTS) for (const file of l.files[slot]) picIndex.map.set(`${slot}/${file.hash}`, { l, a: S.byId.get(l.asset), file });
+    for (const l of S.looks) for (const slot of Object.values(KIND_SLOT)) for (const file of l.files[slot]) picIndex.map.set(`${slot}/${file.hash}`, { l, a: S.byId.get(l.asset), file });
   }
   const [kind, , , hash] = id.split('/');
-  return picIndex.map.get(`${kind === 'head' ? 'headFront' : 'mood'}/${hash}`);
+  return picIndex.map.get(`${KIND_SLOT[kind]}/${hash}`);
 }
 const picCell = (id) => { const x = picInfo(id); return x ? `<a class="ra-pic" href="${assetLink(x.a, { look: x.l.id })}">${pic(x.file, '')}<span>${esc(x.a.name)}</span></a>` : '<span class="dim">已删除的图</span>'; };
 const table = (heads, rows, none = '还没有') => (rows.length ? `<div class="scroll"><table class="ra-table"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : `<p class="dim">${none}</p>`);
@@ -75,7 +75,7 @@ function raPics(s) {
     && (!words || (x && [x.a.name, x.l.name, x.l.ownerName].join(' ').toLowerCase().includes(words))));
   const by = { need: (p) => (p.need || 1e6), score: (p) => -p.score, low: (p) => p.score || 99, total: (p) => p.total, born: (p) => -p.born }[ra.sort];
   list.sort((a, b) => by(a.p) - by(b.p));
-  return `<div class="rank-tools">${raSearch('搜资产、造型、上传人')}${select2('类型', 'kind', [['', '人像和氛围'], ['head', '人像'], ['mood', '氛围']])}
+  return `<div class="rank-tools">${raSearch('搜资产、造型、上传人')}${select2('类型', 'kind', [['', '全部类型'], ...RATE_KINDS])}
       ${select2('状态', 'status', [['', '全部状态'], ['评测中', '评测中'], ['暂定', '暂定'], ['正式', '正式'], ['quiet', '一周没人评']])}${select2('排序', 'sort', RA_SORTS)}</div>
     ${table(['图', '池', '上传人', '状态', '全库分', '场次', '评满的人', '还差', '同池角色', '每个人的分和场次'], list.slice(0, ra.shown).map(({ p, x }) => cells([picCell(p.id), poolName(p.pool), x ? esc(x.l.ownerName) : '', stateOf(p), p.score ? showScore(p.score) : '—', p.total, p.ready, p.need ? `${p.need} 场` : '—',
     p.rivals + 1, p.people.map((b) => `<span class="ra-each">${esc(personName(b.id))} ${b.score ? showScore(b.score) : '—'}<small>${b.n} 场</small></span>`).join('') || '—'])), '没有符合的图')}${raMore(list.length)}`;
@@ -111,7 +111,7 @@ function raVotes(list) {
 }
 
 const RA_PARAMS = [
-  ['之后发的题开始用', [['minView', '每对最少看多久', '毫秒'], ['pairGap', '同一对隔多久再出', '天'], ['perDay', '每人每天评同一张图', '次'], ['failSkip', '图片加载失败几次换题', '次'], ['recent', '避开最近出现过的角色', '对'], ['headShare', '人像题占比', '%']]],
+  ['之后发的题开始用', [['minView', '每对最少看多久', '毫秒'], ['pairGap', '同一对隔多久再出', '天'], ['perDay', '每人每天评同一张图', '次'], ['failSkip', '图片加载失败几次换题', '次'], ['recent', '避开最近出现过的角色', '对'], ['headShare', '人像题占比', '%'], ['bodyShare', '全身题占比，剩下的是氛围', '%']]],
   ['保存后全部重算', [['decay', '衰减参数', ''], ['floor', '更新系数下限', '%'], ['clamp', '限幅范围', '±'], ['provN', '暂定：人数', '人'], ['provM', '暂定：每人场数', '场'], ['formN', '正式：人数', '人'], ['formM', '正式：每人场数', '场']]],
 ];
 function raParams(s) {

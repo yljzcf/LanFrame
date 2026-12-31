@@ -580,3 +580,82 @@ func TestClockBack(t *testing.T) {
 		t.Error(b.Today)
 	}
 }
+
+// 全身图和人像一样，一张图占一个名次；出题按占比分，哪一类还没有题时，其他两类之间的比例不变。
+func TestBody(t *testing.T) {
+	e := engine(t)
+	for _, p := range people {
+		must(t, e.Join(p, noon))
+	}
+	pics, looks := cast(12, 1, "没人")
+	in := PoolOf(Body, "写实", "女")
+	for i := range looks {
+		looks[i].Body = "身" + looks[i].Asset
+		pics = append(pics, Pic{ID: PicID(in, looks[i].Body), Hash: looks[i].Body, Type: Body, Pool: in, Asset: looks[i].Asset, Owners: []string{"没人"}})
+	}
+	again := looks[3]
+	again.ID, again.Head, again.Moods = "另一套", "", nil // 同一项资产的另一套，用同一张全身图
+	must(t, e.SetPics(pics, append(looks, again), noon))
+	if e.open[in] == 0 {
+		t.Fatal("人和角色都够了，要开始出题")
+	}
+	share := func(p Params) map[string]int {
+		got := map[string]int{}
+		for range 20000 {
+			k := e.kinds(p)
+			if len(k) != 3 || k[0] == k[1] || k[1] == k[2] || k[0] == k[2] {
+				t.Fatalf("每类都要试一次：%v", k)
+			}
+			got[k[0]]++
+			if k[0] == Body { // 没有全身题时轮到谁
+				got["补"+k[1]]++
+			}
+		}
+		return got
+	}
+	near := func(what string, got, want int) {
+		t.Helper()
+		if math.Abs(float64(got-want)) > 500 {
+			t.Errorf("%s：%d，应该约 %d", what, got, want)
+		}
+	}
+	g := share(Defaults())
+	near("人像", g[Head], 8000)
+	near("全身", g[Body], 6000)
+	near("氛围", g[Mood], 6000)
+	near("没有全身题时的人像", g["补"+Head], 6000*4/7)
+	p := Defaults()
+	p.HeadShare, p.BodyShare = 100, 0
+	near("只出人像", share(p)[Head], 20000)
+	p.BodyShare = 1
+	if p.Check() == nil {
+		t.Error("加起来不能超过 100%")
+	}
+	for day := range 8 {
+		now := noon.AddDate(0, 0, day)
+		for _, who := range people {
+			for n := range 30 {
+				b, err := e.Next(who, nil, now)
+				must(t, err)
+				if len(b.Duels) == 0 {
+					break
+				}
+				e.vote(t, e.duels[b.Duels[0].ID], n%3, now)
+			}
+		}
+	}
+	tb := e.Table()
+	a, b := tb.Looks["造型角色03"].Body, tb.Looks["另一套"].Body
+	if a == nil || b == nil || *a != *b || a.Of != 12 || tb.Looks["另一套"].Head != nil {
+		t.Errorf("%+v %+v", a, b)
+	}
+	seen := map[int]bool{}
+	for _, l := range looks {
+		if c := tb.Looks[l.ID].Body; c != nil {
+			seen[c.Rank] = true
+		}
+	}
+	if len(seen) != 12 {
+		t.Errorf("一张图一个名次：%v", seen)
+	}
+}

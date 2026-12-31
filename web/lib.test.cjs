@@ -309,10 +309,10 @@ test('列数滑杆：默认 5 列，调过以后按选的列数排', () => {
   assert.match(page.run('colsSlider()'), /type="range" min="2" max="9"/);
 });
 
-test('资产仓库先看氛围图，切换按钮写“氛围图”“头部图”', () => {
+test('资产仓库先看氛围图，切换按钮写“氛围图”“头部图”“全身图”', () => {
   const page = load();
   assert.equal(page.run('ui.mode'), 'mood');
-  assert.deepEqual([...page.run('modeSwitch()').matchAll(/aria-pressed="(\w+)"[^>]*data-mode="(\w+)"[^]*?<\/svg>([^<]+)</g)].map((m) => m.slice(1)), [['true', 'mood', '氛围图'], ['false', 'headFront', '头部图']]);
+  assert.deepEqual([...page.run('modeSwitch()').matchAll(/aria-pressed="(\w+)"[^>]*data-mode="(\w+)"[^]*?<\/svg>([^<]+)</g)].map((m) => m.slice(1)), [['true', 'mood', '氛围图'], ['false', 'headFront', '头部图'], ['false', 'bodyTurn', '全身图']]);
 });
 
 test('两张图上下排：一样宽、保持比例、放得下', () => {
@@ -704,4 +704,53 @@ test('补图：空着的每种一格，都能点击和拖入，齐了就没有',
   assert.equal(html.match(/点击或拖入/g).length, 3);
   page.run('Object.assign(S.lookById.get("l1").files, Object.fromEntries(SLOTS.map((x) => [x.key, [{ hash: x.key }]])))');
   assert.equal(page.run('shown.view({})'), '');
+});
+
+test('全身图：列全身三视图，没有的不列，也不提醒少了几项；和另外两种一样有分数', () => {
+  const page = load();
+  const lib = library([asset('甲'), asset('乙')], [look('l1', '甲', { headFront: ['h1'], bodyTurn: ['b1'] }), look('l2', '乙', { mood: ['m1'], bodyFront: ['f1'] })]);
+  assert.deepEqual(pictures(page, lib, 'bodyTurn'), ['l1:b1']);
+  page.run('setState(lib); ui.mode = "bodyTurn"', { lib });
+  assert.equal(page.run('onlyOther(S, ui.filters, "bodyTurn")'), 0);
+  const html = page.run('libraryPage(catalog(S, ui.filters, ui.mode), { ...galleryImages(catalog(S, ui.filters, ui.mode), ui.mode), only: 0 })');
+  assert.match(html, /氛围图<\/button>[^]*头部图<\/button>[^]*aria-pressed="true" data-act="mode" data-mode="bodyTurn"[^]*全身图/);
+  assert.match(html, /全身三视图/);
+  assert.match(html, /score-mark[^]*评测中/);
+  assert.doesNotMatch(html, /还有/);
+  page.run('ui.filters = { ...blankFilters, q: "没有这个" }');
+  assert.match(page.run('libraryPage(catalog(S, ui.filters, ui.mode), { pictures: [], count: 0, only: 0 })'), /没有符合条件的全身三视图/);
+});
+
+test('收藏地址：引导和“说明”里都有能拖的链接；没装程序的人在顶部提示，点过不再出现', () => {
+  const page = load();
+  page.run('setState(lib)', { lib: library([], []) });
+  const steps = page.json('helpTopics().flatMap((t) => t.steps)').filter((s) => s.act);
+  assert.equal(steps.length, 1);
+  assert.match(steps[0].act.lead, /<a [^>]*href="http:\/\/MOREnMO\.local\/"/);
+  const kept = new Map();
+  const tip = () => page.run('siteTip()');
+  page.run('localStorage = { getItem: (k) => kept.get(k) ?? null, setItem: (k, v) => kept.set(k, v) }; render = () => {}', { kept });
+  assert.equal(tip(), '', '装了程序的在引导里说');
+  page.run('setState(lib)', { lib: library([], [], { readonly: true }) });
+  assert.match(tip(), /MOREnMO\.local[^]*\+D 收藏/);
+  page.run("acts['site-kept']()");
+  assert.equal(tip(), '');
+});
+
+test('全身分：造型卡片有这种图才多一行，明细和榜单里也有，几套用同一张只排一次', () => {
+  const page = load();
+  const cell = (score, rank) => ({ score, rank, of: 2, status: '正式' });
+  const lib = library([asset('甲'), asset('乙')], [
+    look('l1', '甲', { headFront: ['h1'], mood: ['m1'], bodyTurn: ['b1'] }, { head: cell(6, 1), body: cell(5.5, 1), scores: { 'bodyTurn/b1': { score: 5.5, status: '正式' } }, created: 1 }),
+    look('l2', '甲', { headFront: ['h2'], bodyTurn: ['b1'] }, { body: cell(5.5, 1), created: 2 }),
+    look('l3', '乙', { headFront: ['h3'], bodyTurn: ['b3'] }, { body: cell(4.5, 2) }),
+    look('l4', '乙', { headFront: ['h4'] })]);
+  page.run('setState(lib)', { lib });
+  const scores = (id) => page.run('lookScores(S.lookById.get(id))', { id });
+  assert.match(scores('l1'), /人像 <b>6\.00<\/b>[^]*氛围<i>评测中<\/i>[^]*全身 <b>5\.50<\/b>/);
+  assert.doesNotMatch(scores('l4'), /全身|氛围/);
+  page.run('let shown; openDialog = (o) => { shown = o; }; scoresDialog("l1")');
+  assert.match(page.run('shown.view()'), /全身三视图[^]*5\.50/);
+  assert.deepEqual(page.json('rankRows(S.looks, S.byId, { kind: "body", style: "写实", gender: "女" }, (l) => l).map((x) => x.l.id)'), ['l1', 'l3']);
+  assert.match(page.run('rankPage([], "空", () => "", () => 1)'), /人像[^]*氛围[^]*全身/);
 });

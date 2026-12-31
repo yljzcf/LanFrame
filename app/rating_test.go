@@ -255,14 +255,14 @@ func TestInviteCodeStaysHome(t *testing.T) {
 // 刚换了头部、分数还没更新时，不能还写着旧图的分。
 func TestNoStaleScore(t *testing.T) {
 	x := &library.Asset{ID: "a", AssetData: library.AssetData{Gender: "女", Style: "写实"}}
-	k := &library.Look{ID: "l", LookData: library.LookData{Files: map[string][]library.File{"headFront": {{Hash: "新图"}}, "mood": {{Hash: "m"}}}}}
+	k := &library.Look{ID: "l", LookData: library.LookData{Files: map[string][]library.File{"headFront": {{Hash: "新图"}}, "mood": {{Hash: "m"}}, "bodyTurn": {{Hash: "b"}}}}}
 	pic := func(kind, hash string) string { return rating.PicID(rating.PoolOf(kind, "写实", "女"), hash) }
 	table := &rating.Table{
-		Pics:  map[string]rating.Cell{pic(rating.Head, "旧图"): {Score: 4}, pic(rating.Mood, "m"): {Score: 6}},
-		Looks: map[string]rating.LookCells{"l": {Head: &rating.Cell{Score: 4}, Mood: &rating.Cell{Score: 6}}},
+		Pics:  map[string]rating.Cell{pic(rating.Head, "旧图"): {Score: 4}, pic(rating.Mood, "m"): {Score: 6}, pic(rating.Body, "b"): {Score: 5}},
+		Looks: map[string]rating.LookCells{"l": {Head: &rating.Cell{Score: 4}, Mood: &rating.Cell{Score: 6}, Body: &rating.Cell{Score: 5}}},
 	}
 	var v lookView
-	if v.fillScores(table, x, k); v.Head != nil || v.Mood == nil || len(v.Scores) != 1 {
+	if v.fillScores(table, x, k); v.Head != nil || v.Mood == nil || v.Body == nil || v.Body.Score != 5 || len(v.Scores) != 2 {
 		t.Errorf("%+v", v)
 	}
 }
@@ -276,6 +276,9 @@ func TestSamePictureOnce(t *testing.T) {
 	ok(t, a, "looks", obj{"asset": id, "name": "红裙", "files": obj{"headFront": []any{head}, "mood": []any{mood}}})
 	nora := ok(t, a, "assets", named3("Nora", obj{"mood": []any{head}}))["id"] // 当氛围图用算另一张
 	deny(t, a, "已经在「Clara」里了", "looks", obj{"asset": nora, "name": "x", "files": obj{"mood": []any{mood}}})
+	sheet := stagePic(t, a, picture(color.RGBA{9, 90, 9, 255}), "s.png")
+	ok(t, a, "looks", obj{"asset": id, "name": "白裙", "files": obj{"headFront": []any{head}, "bodyTurn": []any{sheet}}})
+	deny(t, a, "已经在「Clara」里了", "looks", obj{"asset": nora, "name": "y", "files": obj{"mood": []any{head}, "bodyTurn": []any{sheet}}})
 	ok(t, a, "purge/"+id, obj{})
 	ok(t, a, "looks", obj{"asset": nora, "name": "x", "files": obj{"mood": []any{mood}}})
 }

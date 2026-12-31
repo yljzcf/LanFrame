@@ -7,11 +7,11 @@ const saveAsset = (a, change) => post(`/api/library/assets/${a.id}`, { name: a.n
 
 const cover = (f, alt, shape = false) => `<div class="cover">${f ? pic(f, alt, shape) : '<span>还没有图片</span>'}</div>`;
 const tagList = (tags, label = '') => (tags.length ? `<div class="tags"${label && ` aria-label="${label}"`}>${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div>` : '');
-// lookScores 是一套造型的人像分、氛围分，一行一个，名次在榜单里看。没有这种图的不显示，没上榜的写“评测中”；点开看每张图的
+// lookScores 是一套造型的人像分、氛围分、全身分，一行一个，名次在榜单里看。没有这种图的不显示，没上榜的写“评测中”；点开看每张图的
 function lookScores(l) {
   if (!l.rated) return '';
   const item = (c, name, has) => (!has ? '' : c ? `<span>${name} <b>${showScore(c.score)}</b>${c.status === '暂定' ? '<i>暂定</i>' : ''}</span>` : `<span>${name}<i>评测中</i></span>`);
-  return `<button type="button" class="look-score" data-act="scores" data-look="${l.id}" title="看每张图的分数">${item(l.head, '人像', l.files.headFront.length)}${item(l.mood, '氛围', l.files.mood.length)}</button>`;
+  return `<button type="button" class="look-score" data-act="scores" data-look="${l.id}" title="看每张图的分数">${item(l.head, '人像', l.files.headFront.length)}${item(l.mood, '氛围', l.files.mood.length)}${item(l.body, '全身', l.files.bodyTurn.length)}</button>`;
 }
 function scoresDialog(id) {
   openDialog({
@@ -21,7 +21,7 @@ function scoresDialog(id) {
       const l = S.lookById.get(id);
       if (!l) return '';
       const row = (slot) => l.files[slot].map((f, i) => { const c = scoreOf(l, slot, f); return `<li data-key="${slot}-${f.hash}">${pic(f, '')}<span class="grow">${slotName(slot)}${l.files[slot].length > 1 ? ` ${i + 1}` : ''}</span>${c ? `${trialTag(c)}<b>${showScore(c.score)}</b>` : '<span class="dim">评测中</span>'}</li>`; }).join('');
-      return `<div class="body"><ul class="pic-scores">${row('headFront')}${row('mood')}</ul><p class="dim">5 分约为本池平均水平。相差 0.5 分以内，基本分不出高低。</p></div>`;
+      return `<div class="body"><ul class="pic-scores">${row('headFront')}${row('mood')}${row('bodyTurn')}</ul><p class="dim">5 分约为本池平均水平。相差 0.5 分以内，基本分不出高低。</p></div>`;
     },
   });
 }
@@ -149,6 +149,20 @@ function paintLooks() {
   }
   paintNav(row);
 }
+// paintHead 决定造型卡片右上角的分数横排还是竖排：图片那一行够长，放得下名字、按钮和横着的分数时才横排。
+// 按图片的宽算，不按卡片的宽：卡片是包着内容的，分数横过来会把它撑宽
+const headWatcher = new ResizeObserver(() => paintHead());
+function paintHead() {
+  const score = $('.look > header .look-score');
+  if (!score) return;
+  const box = score.closest('.look'), name = $('.look-name', box), pics = box.querySelectorAll('.strip figure');
+  headWatcher.observe(box);
+  const wide = (el) => { el.style.width = 'max-content'; const w = el.offsetWidth; el.style.width = ''; return w; };
+  score.classList.add('flat');
+  const need = wide(name) + 20 + wide(score), room = pics.length ? pics[pics.length - 1].getBoundingClientRect().right - pics[0].getBoundingClientRect().left : 0;
+  const oneLine = pics.length && pics[0].offsetTop === pics[pics.length - 1].offsetTop; // 窄窗口里图会换行，那时卡片占满一行
+  score.classList.toggle('flat', need <= (oneLine ? room : $('.strip', box).clientWidth));
+}
 function paintNav(row) {
   const [left, right] = row.parentElement.querySelectorAll('.look-nav');
   left.hidden = row.scrollLeft < 4;
@@ -174,7 +188,7 @@ acts['rename-look'] = (el) => {
   });
 };
 
-// lookCard 是点开的那套造型：上面是头部栏，左边两行是名字和按钮、标签，右边两行是分数；下面是图片。卡片刚好包住内容，不留空白
+// lookCard 是点开的那套造型：上面是头部栏，左边两行是名字和按钮、标签，右边是分数，一行一个，够长时横着排；下面是图片。卡片刚好包住内容，不留空白
 function lookCard(a, l, image) {
   return `<article id="${l.id}" data-key="${l.id}" class="look"><header>
       <div class="look-info"><div class="look-name"><h3>${esc(l.name)}</h3>
@@ -235,7 +249,7 @@ function editAsset(id) {
   const v = { gender: start.gender, style: start.style, pids: projectsOf(start) };
   const before = JSON.stringify(v);
   const about = (a) => JSON.stringify([a.gender, a.style, a.tags, a.age, a.voice, a.owner]);
-  const repool = () => (v.gender !== start.gender || v.style !== start.style) && S.looksOf(id).some((l) => l.head || l.mood);
+  const repool = () => (v.gender !== start.gender || v.style !== start.style) && S.looksOf(id).some((l) => l.head || l.mood || l.body);
   const stale = () => about(S.byId.get(id)) !== about(start); // 造型、名字变了也会更新时间，资料没变就不要紧
   const tags = tagBox(start.tags, () => d.paint());
   const d = openDialog({

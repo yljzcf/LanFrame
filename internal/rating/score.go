@@ -78,12 +78,13 @@ type Cell struct {
 type LookCells struct {
 	Head *Cell `json:"head,omitempty"`
 	Mood *Cell `json:"mood,omitempty"`
+	Body *Cell `json:"body,omitempty"`
 }
 
 // Table 是给所有人看的分数。只有上榜的；没有的就是评测中，或者不参加。
 type Table struct {
 	Pics  map[string]Cell      `json:"pics"`  // 图的编号 -> 分数，氛围图没有单张的名次
-	Looks map[string]LookCells `json:"looks"` // 造型 -> 人像、氛围
+	Looks map[string]LookCells `json:"looks"` // 造型 -> 人像、氛围、全身
 }
 
 // Table 算出全库的分数。算好的留着，有新票、换了图才重算。
@@ -133,7 +134,7 @@ func (e *Engine) relative(p *person) map[string]float64 {
 	return out
 }
 
-// boards 从每张图的分数排出两个榜。人像榜一张图占一个名次，几套造型沿用同一个头部也只算一个；氛围榜一套造型占一个。
+// boards 从每张图的分数排出三类榜。人像榜、全身榜一张图占一个名次，几套造型用同一张也只算一个；氛围榜一套造型占一个。
 func (e *Engine) boards(pics map[string]Cell) *Table {
 	t := &Table{Pics: pics, Looks: map[string]LookCells{}}
 	type row struct {
@@ -142,7 +143,7 @@ func (e *Engine) boards(pics map[string]Cell) *Table {
 	}
 	ranked := map[string][]row{}
 	for id := range pics {
-		if x := e.pics[id]; x != nil && x.Type == Head {
+		if x := e.pics[id]; x != nil && x.Type != Mood {
 			ranked[x.Pool] = append(ranked[x.Pool], row{id, pics[id].Score})
 		}
 	}
@@ -184,7 +185,10 @@ func (e *Engine) boards(pics map[string]Cell) *Table {
 		if c, ok := pics[PicID(PoolOf(Head, l.Style, l.Gender), l.Head)]; ok && l.Head != "" {
 			cells.Head = &c
 		}
-		if cells.Head != nil || cells.Mood != nil {
+		if c, ok := pics[PicID(PoolOf(Body, l.Style, l.Gender), l.Body)]; ok && l.Body != "" {
+			cells.Body = &c
+		}
+		if cells != (LookCells{}) {
 			t.Looks[l.ID] = cells
 		}
 	}

@@ -67,7 +67,7 @@ function gallery({ pictures }, mode) {
   }).join('')}</ul>`;
 }
 
-const modeSwitch = () => `<div class="switcher" role="group" aria-label="展示图片">${[['mood', 'image', '氛围图'], ['headFront', 'face', '头部图']]
+const modeSwitch = () => `<div class="switcher" role="group" aria-label="展示图片">${MODES
   .map(([key, icon, text]) => `<button type="button" aria-pressed="${ui.mode === key}" data-act="mode" data-mode="${key}">${ico(icon, 17)}${text}</button>`).join('')}</div>`;
 // otherHint：有的资产只有另一种图，不说的话像是不见了
 const otherHint = (n) => {
@@ -113,7 +113,7 @@ function libraryPage(data, images) {
     </header>
     ${project ? `<div class="project-scope" data-key="scope">${ico('folder', 16)}<b title="${esc(name)}">${esc(name || '项目不可用')}</b>
       ${selected?.pid ? pickBtn(selected) : ''}${btn('undo', '返回', 'data-act="leave-project" title="返回公共库，看全部资产"', 'quiet')}</div>` : ''}
-    ${pictures.length ? gallery(images, ui.mode) : `<div class="empty" data-key="empty">${ico(filtered ? 'search' : ui.mode === 'mood' ? 'image' : 'face', 40)}
+    ${pictures.length ? gallery(images, ui.mode) : `<div class="empty" data-key="empty">${ico(filtered ? 'search' : MODES.find(([key]) => key === ui.mode)[1], 40)}
       ${filtered ? `<h2>没有符合条件的${slotName(ui.mode)}</h2>${btn('undo', '重置', 'data-act="clear-filters" title="清除全部筛选条件"')}` : `<h2>暂无${slotName(ui.mode)}</h2>`}${otherHint(images.only)}</div>`}
   </main>`;
 }
